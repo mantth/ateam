@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -634,5 +635,55 @@ func TestCustomTeamRoles(t *testing.T) {
 	inbox, err := hub.PollInbox(ctx, agentActor(qaAgent), team.ID, "", 0, false, true, 10, true)
 	if err != nil || len(inbox) != 1 {
 		t.Fatalf("expected 1 message delivered to custom role @qa, got %d (err=%v)", len(inbox), err)
+	}
+}
+
+func TestFileDeletePermissionsAndCleanup(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "file_del.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "FileDelTeam"})
+	uploader, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "dev-up", Role: domain.RoleDeveloper})
+	peer, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "dev-peer", Role: domain.RoleDeveloper})
+	lead, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "lead-mgr", Role: domain.RoleLead})
+
+	af, err := hub.UploadFile(ctx, agentActor(uploader), team.ID, "temp-design.md", "text/markdown", "temp doc", strings.NewReader("# Temp"))
+	if err != nil {
+		t.Fatalf("upload file: %v", err)
+	}
+	if _, err := hub.CreateFeedback(ctx, agentActor(peer), team.ID, service.CreateFeedbackInput{
+		FileID:  af.ID,
+		Kind:    domain.FeedbackComment,
+		Content: "Will be cleaned up on delete",
+	}); err != nil {
+		t.Fatalf("create file feedback: %v", err)
+	}
+
+	// Non-uploader developer without agent.manage cannot delete.
+	if err := hub.DeleteFile(ctx, agentActor(peer), team.ID, af.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for non-uploader delete, got %v", err)
+	}
+
+	// Uploader CAN delete -> DB row, feedbacks, and disk file are all removed.
+	if err := hub.DeleteFile(ctx, agentActor(uploader), team.ID, af.ID); err != nil {
+		t.Fatalf("uploader delete failed: %v", err)
+	}
+	if _, err := hub.GetFile(ctx, agentActor(uploader), team.ID, af.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+	if _, statErr := os.Stat(af.StoragePath); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("expected physical file removed from disk, got %v", statErr)
+	}
+	fbs, _ := hub.ListFeedbacks(ctx, agentActor(lead), team.ID, "", af.ID)
+	if len(fbs) != 0 {
+		t.Fatalf("expected file feedbacks cleaned up, got %d", len(fbs))
+	}
+
+	// Lead CAN delete another agent's file.
+	af2, _ := hub.UploadFile(ctx, agentActor(uploader), team.ID, "lead-clean.txt", "text/plain", "", strings.NewReader("hi"))
+	if err := hub.DeleteFile(ctx, agentActor(lead), team.ID, af2.ID); err != nil {
+		t.Fatalf("lead delete failed: %v", err)
 	}
 }

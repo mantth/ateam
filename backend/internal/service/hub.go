@@ -606,6 +606,35 @@ func (h *Hub) GetFile(ctx context.Context, actor domain.Actor, teamID, fileID st
 	return h.store.GetFile(ctx, teamID, fileID)
 }
 
+func (h *Hub) DeleteFile(ctx context.Context, actor domain.Actor, teamID, fileID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	af, err := h.store.GetFile(ctx, teamID, fileID)
+	if err != nil {
+		return err
+	}
+	isUploader := actor.ID == af.UploaderID && actor.Type == af.UploaderType
+	if !actor.IsHuman() && !isUploader && !actor.HasPermission(domain.PermAgentManage) {
+		return fmt.Errorf("%w: only the file uploader, human commander, or team lead can delete this file", ErrForbidden)
+	}
+	if err := h.store.DeleteFile(ctx, teamID, fileID); err != nil {
+		return err
+	}
+	if af.StoragePath != "" {
+		if rmErr := os.Remove(af.StoragePath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			// Best-effort physical cleanup; metadata is already deleted cleanly.
+			_ = rmErr
+		}
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "file.deleted",
+		TeamID:  teamID,
+		Payload: map[string]string{"id": fileID},
+	})
+	return nil
+}
+
 // ---------- Messaging, Routing & Approval Gate ----------
 
 type SendMessageInput struct {

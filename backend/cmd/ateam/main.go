@@ -156,7 +156,7 @@ Commands:
   watch          Continuously watch for incoming messages with heartbeat
   ack            Acknowledge a delivery as processed
   nack           Return a delivery to pending queue for redelivery
-  files          Manage team collaboration files (list | upload | download)
+  files          Manage team collaboration files (list | upload | download | delete)
   feedback       Submit bidirectional feedback/suggestion on a message or file
   approvals      List or review pending collaboration approvals (list | review)`)
 }
@@ -701,8 +701,18 @@ func (c *cliClient) cmdFiles(args []string) error {
 		}
 		_, err = io.Copy(os.Stdout, resp.Body)
 		return err
+	case "delete":
+		if len(args) < 2 {
+			return fmt.Errorf("usage: ateam files delete <file_id>")
+		}
+		_, err := c.doJSON(http.MethodDelete, fmt.Sprintf("/api/v1/teams/%s/files/%s", teamID, args[1]), nil)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("deleted file_id=%s\n", args[1])
+		return nil
 	default:
-		return fmt.Errorf("usage: ateam files [list|upload|download]")
+		return fmt.Errorf("usage: ateam files [list|upload|download|delete]")
 	}
 }
 

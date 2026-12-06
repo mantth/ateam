@@ -75,6 +75,7 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("POST /api/v1/teams/{teamID}/files", auth(http.HandlerFunc(s.handleUploadFile)))
 	s.mux.Handle("GET /api/v1/teams/{teamID}/files/{fileID}", auth(http.HandlerFunc(s.handleGetFileMeta)))
 	s.mux.Handle("GET /api/v1/teams/{teamID}/files/{fileID}/content", auth(http.HandlerFunc(s.handleDownloadFile)))
+	s.mux.Handle("DELETE /api/v1/teams/{teamID}/files/{fileID}", auth(http.HandlerFunc(s.handleDeleteFile)))
 
 	// Messages
 	s.mux.Handle("GET /api/v1/teams/{teamID}/messages", auth(http.HandlerFunc(s.handleListMessages)))

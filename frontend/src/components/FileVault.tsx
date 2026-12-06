@@ -9,6 +9,7 @@ import {
   Copy,
   Search,
   X,
+  Trash2,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { ArtifactFile, Feedback, Team } from '../types';
@@ -35,6 +36,7 @@ export function FileVault({ team, files, onRefresh }: Props) {
   const [docDesc, setDocDesc] = useState('');
   const [docBody, setDocBody] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchedFiles, setSearchedFiles] = useState<ArtifactFile[] | null>(null);
   const [error, setError] = useState('');
@@ -64,6 +66,10 @@ export function FileVault({ team, files, onRefresh }: Props) {
   const displayedFiles = searchQuery.trim() ? searchedFiles ?? [] : files;
 
   useEffect(() => {
+    if (selected && !files.some((f) => f.id === selected.id)) {
+      setSelected(files[0] || null);
+      return;
+    }
     if (!selected && files.length > 0) {
       setSelected(files[0]);
     }
@@ -120,6 +126,25 @@ export function FileVault({ team, files, onRefresh }: Props) {
       setSelected(uploaded);
     } catch (err) {
       setError((err as Error).message);
+    }
+  };
+
+  const handleDeleteFile = async (f: ArtifactFile) => {
+    if (!confirm(t('confirmDeleteFile', { name: f.name, version: f.version }))) return;
+    setDeletingId(f.id);
+    setError('');
+    try {
+      await api.deleteFile(team.id, f.id);
+      if (selected?.id === f.id) {
+        setSelected(null);
+        setPreviewText('');
+        setFeedbacks([]);
+      }
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -267,23 +292,37 @@ export function FileVault({ team, files, onRefresh }: Props) {
                       </div>
                     </div>
                   </div>
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      navigator.clipboard.writeText(f.id);
-                      setCopiedId(f.id);
-                      setTimeout(() => setCopiedId(null), 1500);
-                    }}
-                    title={t('copyFileIdTip')}
-                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-500 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-indigo-400"
-                  >
-                    {copiedId === f.id ? (
-                      <Check className="h-3 w-3 text-emerald-500" />
-                    ) : (
-                      <Copy className="h-3 w-3" />
-                    )}
-                    {f.id}
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigator.clipboard.writeText(f.id);
+                        setCopiedId(f.id);
+                        setTimeout(() => setCopiedId(null), 1500);
+                      }}
+                      title={t('copyFileIdTip')}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-500 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:text-indigo-400"
+                    >
+                      {copiedId === f.id ? (
+                        <Check className="h-3 w-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {f.id}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={deletingId === f.id}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleDeleteFile(f);
+                      }}
+                      title={t('deleteFile')}
+                      className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
                 </div>
                 {f.description && (
                   <p className="mt-1.5 text-[11px] text-slate-500 line-clamp-2 dark:text-slate-400">
@@ -319,15 +358,26 @@ export function FileVault({ team, files, onRefresh }: Props) {
                     {new Date(selected.created_at).toLocaleString()}
                   </div>
                 </div>
-                <a
-                  href={api.getFileDownloadUrl(team.id, selected.id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  {t('downloadOriginal')}
-                </a>
+                <div className="flex items-center gap-2">
+                  <a
+                    href={api.getFileDownloadUrl(team.id, selected.id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    {t('downloadOriginal')}
+                  </a>
+                  <button
+                    type="button"
+                    disabled={deletingId === selected.id}
+                    onClick={() => handleDeleteFile(selected)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-rose-700 hover:bg-rose-100 disabled:opacity-40 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {t('deleteFile')}
+                  </button>
+                </div>
               </div>
 
               <CodeDocRenderer

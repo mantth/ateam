@@ -524,6 +524,29 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 		return jsonTextResult(map[string]any{"deleted": true, "message_id": in.MessageID})
 	})
 
+	// 17. delete_file
+	type deleteFileArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		FileID string `json:"file_id" jsonschema:"ID of the team file to delete"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "delete_file",
+		Description: "Delete a shared collaboration file from the team vault along with its file-level feedback and disk artifact (allowed for uploader, human commander, or team lead).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in deleteFileArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.FileID) == "" {
+			return nil, nil, fmt.Errorf("file_id is required")
+		}
+		if err := hub.DeleteFile(ctx, actor, teamID, in.FileID); err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"deleted": true, "file_id": in.FileID})
+	})
+
 	return srv
 }
 

@@ -218,6 +218,8 @@ export const translations = {
     docFeedbackPlaceholder: '对该文档提出建议（将通知上传者 Agent）...',
     submitBtn: '提交',
     clickFileToPreview: '点击左侧文件即可预览内容与评审意见',
+    deleteFile: '删除文件',
+    confirmDeleteFile: '确定删除协作文件「{name}」(v{version}) 吗？磁盘文件与关联文档反馈将一并永久移除。',
 
     // Connect Modal
     connectGuideTitle: '接入指南',
@@ -462,6 +464,8 @@ export const translations = {
     docFeedbackPlaceholder: 'Leave feedback on this file (notifies uploader agent)...',
     submitBtn: 'Submit',
     clickFileToPreview: 'Select a file on the left to preview with syntax highlighting',
+    deleteFile: 'Delete File',
+    confirmDeleteFile: 'Delete collaboration file "{name}" (v{version})? The stored artifact and its file-level feedback will be permanently removed.',
 
     // Connect Modal
     connectGuideTitle: 'Connect Guide',

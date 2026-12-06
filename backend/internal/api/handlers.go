@@ -330,6 +330,14 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, f)
 }
 
+func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	if err := s.hub.DeleteFile(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), r.PathValue("fileID")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ---------- Messages ----------
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {

@@ -183,6 +183,8 @@ export const api = {
   },
   getFileDownloadUrl: (teamId: string, fileId: string) =>
     `/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
+  deleteFile: (teamId: string, fileId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/files/${fileId}`, { method: 'DELETE' }),
 
   listFeedbacks: (teamId: string, params: { message_id?: string; file_id?: string } = {}) => {
     const q = new URLSearchParams();

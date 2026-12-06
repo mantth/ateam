@@ -402,6 +402,22 @@ func (s *Store) GetFilesByIDs(ctx context.Context, teamID string, ids []string) 
 	return out, nil
 }
 
+func (s *Store) DeleteFile(ctx context.Context, teamID, fileID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("team_id = ? AND file_id = ?", teamID, fileID).Delete(&FeedbackModel{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("team_id = ? AND id = ?", teamID, fileID).Delete(&FileModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
 // ---------- Messages + Deliveries + Approvals (Atomic GORM Transaction) ----------
 
 func (s *Store) CreateMessageWithDeliveries(
