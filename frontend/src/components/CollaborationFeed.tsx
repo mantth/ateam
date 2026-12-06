@@ -20,7 +20,7 @@ import {
   Download,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Agent, ArtifactFile, Delivery, Message, Team } from '../types';
+import { ROLE_PRESETS, type Agent, type ArtifactFile, type Delivery, type Message, type Team, type TeamRole } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
@@ -29,6 +29,7 @@ import { FilePreviewModal } from './FilePreviewModal';
 interface Props {
   team: Team;
   agents: Agent[];
+  roles: TeamRole[];
   messages: Message[];
   files: ArtifactFile[];
   onRefresh: () => void;
@@ -88,8 +89,17 @@ const FEEDBACK_CLS: Record<string, { key: TranslationKey; cls: string }> = {
   },
 };
 
-export function CollaborationFeed({ team, agents, messages, files, onRefresh }: Props) {
+export function CollaborationFeed({ team, agents, roles, messages, files, onRefresh }: Props) {
   const { t } = usePreferences();
+
+  // Dynamic role list: built-in presets + team custom role templates + any custom roles currently assigned to team agents
+  const availableRoles = Array.from(
+    new Set([
+      ...Object.keys(ROLE_PRESETS),
+      ...roles.map((r) => r.name),
+      ...agents.map((a) => a.role).filter(Boolean),
+    ]),
+  );
 
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
@@ -322,12 +332,13 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
             <select
               value={targetRole}
               onChange={(e) => setTargetRole(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 font-mono text-xs outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             >
-              <option value="lead">lead</option>
-              <option value="developer">developer</option>
-              <option value="reviewer">reviewer</option>
-              <option value="observer">observer</option>
+              {availableRoles.map((r) => (
+                <option key={r} value={r}>
+                  @{r}
+                </option>
+              ))}
             </select>
           )}
         </div>

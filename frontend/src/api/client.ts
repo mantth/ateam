@@ -1,4 +1,4 @@
-import type { Agent, Approval, ArtifactFile, Feedback, HealthInfo, Message, Team } from '../types';
+import type { Agent, Approval, ArtifactFile, Feedback, HealthInfo, Message, Team, TeamRole } from '../types';
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
 
@@ -50,6 +50,22 @@ export const api = {
     request<Team>('/api/v1/teams', { method: 'POST', body: JSON.stringify(payload) }),
   deleteTeam: (teamId: string) =>
     request<void>(`/api/v1/teams/${teamId}`, { method: 'DELETE' }),
+
+  listRoles: (teamId: string) =>
+    request<{ roles: TeamRole[] }>(`/api/v1/teams/${teamId}/roles`).then((r) => r.roles || []),
+  createRole: (teamId: string, payload: { name: string; description?: string; permissions: string[] }) =>
+    request<TeamRole>(`/api/v1/teams/${teamId}/roles`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateRole: (
+    teamId: string,
+    roleId: string,
+    payload: { name: string; description?: string; permissions: string[] },
+  ) =>
+    request<TeamRole>(`/api/v1/teams/${teamId}/roles/${roleId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteRole: (teamId: string, roleId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/roles/${roleId}`, { method: 'DELETE' }),
 
   listAgents: (teamId: string) =>
     request<{ agents: Agent[] }>(`/api/v1/teams/${teamId}/agents`).then((r) => r.agents || []),

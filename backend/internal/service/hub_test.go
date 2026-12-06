@@ -590,3 +590,49 @@ func TestRealtimePresenceAndTTLExpiry(t *testing.T) {
 		t.Fatalf("expected agent offline after TTL sweeper fired")
 	}
 }
+
+func TestCustomTeamRoles(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "custom_roles.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "RoleTeam"})
+
+	// Create a team-scoped custom role template "qa" with approval.review + file.read + feedback.create.
+	qaRole, err := hub.CreateTeamRole(ctx, humanActor(), team.ID, service.UpsertTeamRoleInput{
+		Name:        "qa",
+		Description: "Quality assurance & verification agents",
+		Permissions: []string{domain.PermMessageSend, domain.PermFileRead, domain.PermApprovalReview, domain.PermFeedbackCreate},
+	})
+	if err != nil {
+		t.Fatalf("create custom role: %v", err)
+	}
+
+	// Register an agent with role="qa" and no explicit permissions -> inherits qaRole permissions automatically!
+	qaAgent, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "qa-bot",
+		Role:         qaRole.Name,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create qa agent: %v", err)
+	}
+	if !qaAgent.HasPermission(domain.PermApprovalReview) {
+		t.Fatalf("expected qa agent to inherit approval.review from custom role template, got %v", qaAgent.Permissions)
+	}
+
+	// Targeting custom role "@qa" delivers directly to qa-bot.
+	if _, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetRole,
+		TargetRole: "qa",
+		Title:      "Run Regression Suite",
+		Body:       "Please verify v2 release candidate",
+	}); err != nil {
+		t.Fatalf("send to custom role failed: %v", err)
+	}
+	inbox, err := hub.PollInbox(ctx, agentActor(qaAgent), team.ID, "", 0, false, true, 10, true)
+	if err != nil || len(inbox) != 1 {
+		t.Fatalf("expected 1 message delivered to custom role @qa, got %d (err=%v)", len(inbox), err)
+	}
+}

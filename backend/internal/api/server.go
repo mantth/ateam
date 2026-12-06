@@ -57,6 +57,12 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("GET /api/v1/teams/{teamID}", auth(http.HandlerFunc(s.handleGetTeam)))
 	s.mux.Handle("DELETE /api/v1/teams/{teamID}", auth(http.HandlerFunc(s.handleDeleteTeam)))
 
+	// Team Custom Roles
+	s.mux.Handle("GET /api/v1/teams/{teamID}/roles", auth(http.HandlerFunc(s.handleListTeamRoles)))
+	s.mux.Handle("POST /api/v1/teams/{teamID}/roles", auth(http.HandlerFunc(s.handleCreateTeamRole)))
+	s.mux.Handle("PATCH /api/v1/teams/{teamID}/roles/{roleID}", auth(http.HandlerFunc(s.handleUpdateTeamRole)))
+	s.mux.Handle("DELETE /api/v1/teams/{teamID}/roles/{roleID}", auth(http.HandlerFunc(s.handleDeleteTeamRole)))
+
 	// Agents
 	s.mux.Handle("GET /api/v1/teams/{teamID}/agents", auth(http.HandlerFunc(s.handleListAgents)))
 	s.mux.Handle("POST /api/v1/teams/{teamID}/agents", auth(http.HandlerFunc(s.handleCreateAgent)))

@@ -26,6 +26,19 @@ type TeamSequenceModel struct {
 
 func (TeamSequenceModel) TableName() string { return "team_sequences" }
 
+type TeamRoleModel struct {
+	ID              string    `gorm:"primaryKey;type:text"`
+	TeamID          string    `gorm:"type:text;not null;index:idx_team_roles_team;uniqueIndex:idx_team_role_name"`
+	Name            string    `gorm:"type:text;not null;uniqueIndex:idx_team_role_name"`
+	Description     string    `gorm:"type:text;not null;default:''"`
+	PermissionsJSON string    `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
+	CreatedAt       time.Time `gorm:"not null"`
+	UpdatedAt       time.Time `gorm:"not null"`
+	Team            TeamModel `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (TeamRoleModel) TableName() string { return "team_roles" }
+
 type AgentModel struct {
 	ID              string     `gorm:"primaryKey;type:text"`
 	TeamID          string     `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
@@ -164,6 +177,23 @@ func (m TeamModel) toDomain(agentCount, pendingApps int) domain.Team {
 		Description: m.Description,
 		AgentCount:  agentCount,
 		PendingApps: pendingApps,
+		CreatedAt:   m.CreatedAt.UTC(),
+		UpdatedAt:   m.UpdatedAt.UTC(),
+	}
+}
+
+func (m TeamRoleModel) toDomain() domain.TeamRole {
+	var perms []string
+	_ = json.Unmarshal([]byte(m.PermissionsJSON), &perms)
+	if perms == nil {
+		perms = []string{}
+	}
+	return domain.TeamRole{
+		ID:          m.ID,
+		TeamID:      m.TeamID,
+		Name:        m.Name,
+		Description: m.Description,
+		Permissions: perms,
 		CreatedAt:   m.CreatedAt.UTC(),
 		UpdatedAt:   m.UpdatedAt.UTC(),
 	}

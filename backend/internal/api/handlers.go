@@ -107,6 +107,53 @@ func (s *Server) handleDeleteTeam(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// ---------- Team Custom Roles ----------
+
+func (s *Server) handleListTeamRoles(w http.ResponseWriter, r *http.Request) {
+	roles, err := s.hub.ListTeamRoles(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"))
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"roles": roles})
+}
+
+func (s *Server) handleCreateTeamRole(w http.ResponseWriter, r *http.Request) {
+	var in service.UpsertTeamRoleInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	role, err := s.hub.CreateTeamRole(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, role)
+}
+
+func (s *Server) handleUpdateTeamRole(w http.ResponseWriter, r *http.Request) {
+	var in service.UpsertTeamRoleInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	role, err := s.hub.UpdateTeamRole(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), r.PathValue("roleID"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, role)
+}
+
+func (s *Server) handleDeleteTeamRole(w http.ResponseWriter, r *http.Request) {
+	if err := s.hub.DeleteTeamRole(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), r.PathValue("roleID")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // ---------- Agents ----------
 
 func (s *Server) handleListAgents(w http.ResponseWriter, r *http.Request) {

@@ -88,6 +88,82 @@ func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 	return nil
 }
 
+// ---------- Team Custom Roles ----------
+
+func (s *Store) CreateTeamRole(ctx context.Context, r *domain.TeamRole) error {
+	permsJSON, _ := json.Marshal(r.Permissions)
+	m := TeamRoleModel{
+		ID:              r.ID,
+		TeamID:          r.TeamID,
+		Name:            r.Name,
+		Description:     r.Description,
+		PermissionsJSON: string(permsJSON),
+		CreatedAt:       r.CreatedAt.UTC(),
+		UpdatedAt:       r.UpdatedAt.UTC(),
+	}
+	return s.db.WithContext(ctx).Create(&m).Error
+}
+
+func (s *Store) ListTeamRoles(ctx context.Context, teamID string) ([]domain.TeamRole, error) {
+	var models []TeamRoleModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ?", teamID).
+		Order("created_at ASC").
+		Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.TeamRole, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+
+func (s *Store) GetTeamRoleByName(ctx context.Context, teamID, name string) (*domain.TeamRole, error) {
+	var m TeamRoleModel
+	err := s.db.WithContext(ctx).
+		Where("team_id = ? AND LOWER(name) = ?", teamID, strings.ToLower(strings.TrimSpace(name))).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	r := m.toDomain()
+	return &r, nil
+}
+
+func (s *Store) UpdateTeamRole(ctx context.Context, r *domain.TeamRole) error {
+	permsJSON, _ := json.Marshal(r.Permissions)
+	res := s.db.WithContext(ctx).Model(&TeamRoleModel{}).
+		Where("id = ? AND team_id = ?", r.ID, r.TeamID).
+		Updates(map[string]any{
+			"name":             r.Name,
+			"description":      r.Description,
+			"permissions_json": string(permsJSON),
+			"updated_at":       r.UpdatedAt.UTC(),
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteTeamRole(ctx context.Context, teamID, roleID string) error {
+	res := s.db.WithContext(ctx).Where("id = ? AND team_id = ?", roleID, teamID).Delete(&TeamRoleModel{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // ---------- Agents ----------
 
 func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {

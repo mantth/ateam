@@ -77,6 +77,7 @@ func Open(driver, dsn string) (*Store, error) {
 	if err := gdb.AutoMigrate(
 		&TeamModel{},
 		&TeamSequenceModel{},
+		&TeamRoleModel{},
 		&AgentModel{},
 		&FileModel{},
 		&MessageModel{},

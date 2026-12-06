@@ -15,7 +15,7 @@ import {
   Languages,
 } from 'lucide-react';
 import { api, createTeamWebSocket, getStoredToken, setStoredToken } from './api/client';
-import type { Agent, Approval, ArtifactFile, HealthInfo, Message, Team } from './types';
+import type { Agent, Approval, ArtifactFile, HealthInfo, Message, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
 import { ApprovalQueue } from './components/ApprovalQueue';
@@ -32,6 +32,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('feed');
 
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [roles, setRoles] = useState<TeamRole[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [files, setFiles] = useState<ArtifactFile[]>([]);
@@ -72,13 +73,15 @@ export default function App() {
     if (!teamId) return;
     setLoading(true);
     try {
-      const [ag, ms, ap, fl] = await Promise.all([
+      const [ag, rl, ms, ap, fl] = await Promise.all([
         api.listAgents(teamId),
+        api.listRoles(teamId).catch(() => []),
         api.listMessages(teamId, { limit: 80 }),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
       ]);
       setAgents(ag);
+      setRoles(rl);
       setMessages(ms);
       setApprovals(ap);
       setFiles(fl);
@@ -400,6 +403,7 @@ export default function App() {
                 <CollaborationFeed
                   team={selectedTeam}
                   agents={agents}
+                  roles={roles}
                   messages={messages}
                   files={files}
                   onRefresh={refreshAll}
@@ -413,7 +417,12 @@ export default function App() {
                 />
               )}
               {activeTab === 'agents' && (
-                <AgentRoster team={selectedTeam} agents={agents} onRefresh={refreshAll} />
+                <AgentRoster
+                  team={selectedTeam}
+                  agents={agents}
+                  roles={roles}
+                  onRefresh={refreshAll}
+                />
               )}
               {activeTab === 'files' && (
                 <FileVault team={selectedTeam} files={files} onRefresh={refreshAll} />

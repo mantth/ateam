@@ -37,6 +37,16 @@ export interface Team {
   updated_at: string;
 }
 
+export interface TeamRole {
+  id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  created_at: string;
+  updated_at: string;
+}
+
 export interface Agent {
   id: string;
   team_id: string;

@@ -11,6 +11,10 @@ import {
   Inbox,
   Clock,
   SlidersHorizontal,
+  Tags,
+  Pencil,
+  Check,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -21,42 +25,74 @@ import {
   type ApprovalMode,
   type ApproverScope,
   type Team,
+  type TeamRole,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { ConnectModal } from './ConnectModal';
 
+const CUSTOM_ROLE_SENTINEL = '__custom__';
+
 interface Props {
   team: Team;
   agents: Agent[];
+  roles: TeamRole[];
   onRefresh: () => void;
 }
 
-export function AgentRoster({ team, agents, onRefresh }: Props) {
+export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
   const { t } = usePreferences();
 
   const [showCreate, setShowCreate] = useState(false);
+  const [showRolesPanel, setShowRolesPanel] = useState(false);
   const [connectAgent, setConnectAgent] = useState<Agent | null>(null);
   const [editingPermsId, setEditingPermsId] = useState<string | null>(null);
+  const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
+  const [editAgentRoleVal, setEditAgentRoleVal] = useState('');
+  const [editAgentRoleCustom, setEditAgentRoleCustom] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Create Agent form
   const [name, setName] = useState('');
-  const [role, setRole] = useState('developer');
+  const [roleChoice, setRoleChoice] = useState('developer');
+  const [customRoleName, setCustomRoleName] = useState('');
   const [perms, setPerms] = useState<string[]>(ROLE_PRESETS.developer.permissions);
   const [description, setDescription] = useState('');
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('auto');
   const [approverScope, setApproverScope] = useState<ApproverScope>('any_member');
 
+  // Custom Role Template form
+  const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null);
+  const [tplName, setTplName] = useState('');
+  const [tplDesc, setTplDesc] = useState('');
+  const [tplPerms, setTplPerms] = useState<string[]>([
+    'message.send',
+    'file.read',
+    'feedback.create',
+  ]);
+
   const permLabel = (key: string) => t(`perm_${key}` as TranslationKey);
-  const roleLabel = (key: string) => t(`role_${key}` as TranslationKey);
+  const roleLabel = (key: string) =>
+    ROLE_PRESETS[key] ? t(`role_${key}` as TranslationKey) : key;
   const scopeLabel = (val: string) => t(`scope_${val}_label` as TranslationKey);
   const scopeDesc = (val: string) => t(`scope_${val}_desc` as TranslationKey);
 
-  const handleRoleChange = (nextRole: string) => {
-    setRole(nextRole);
-    if (ROLE_PRESETS[nextRole]) {
-      setPerms([...ROLE_PRESETS[nextRole].permissions]);
+  const findTemplateByName = (rname: string) =>
+    roles.find((r) => r.name.toLowerCase() === rname.toLowerCase());
+
+  const handleRoleChoiceChange = (nextChoice: string) => {
+    setRoleChoice(nextChoice);
+    if (nextChoice === CUSTOM_ROLE_SENTINEL) {
+      return;
+    }
+    if (ROLE_PRESETS[nextChoice]) {
+      setPerms([...ROLE_PRESETS[nextChoice].permissions]);
+      return;
+    }
+    const tpl = findTemplateByName(nextChoice);
+    if (tpl) {
+      setPerms([...tpl.permissions]);
     }
   };
 
@@ -71,22 +107,111 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const finalRole =
+      roleChoice === CUSTOM_ROLE_SENTINEL ? customRoleName.trim() : roleChoice.trim();
+    if (!finalRole) {
+      setError(t('customRoleInputPlaceholder'));
+      return;
+    }
     try {
       const created = await api.createAgent(team.id, {
         name: name.trim(),
-        role,
+        role: finalRole,
         permissions: perms,
         description: description.trim(),
         approval_mode: approvalMode,
         approver_scope: approverScope,
       });
       setName('');
+      setCustomRoleName('');
       setDescription('');
       setShowCreate(false);
       onRefresh();
       setConnectAgent(created);
     } catch (err) {
       setError((err as Error).message);
+    }
+  };
+
+  const handleSaveRoleTemplate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (!tplName.trim()) return;
+    try {
+      if (editingTemplateId) {
+        await api.updateRole(team.id, editingTemplateId, {
+          name: tplName.trim(),
+          description: tplDesc.trim(),
+          permissions: tplPerms,
+        });
+      } else {
+        await api.createRole(team.id, {
+          name: tplName.trim(),
+          description: tplDesc.trim(),
+          permissions: tplPerms,
+        });
+      }
+      setEditingTemplateId(null);
+      setTplName('');
+      setTplDesc('');
+      setTplPerms(['message.send', 'file.read', 'feedback.create']);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const startEditRoleTemplate = (r: TeamRole) => {
+    setEditingTemplateId(r.id);
+    setTplName(r.name);
+    setTplDesc(r.description);
+    setTplPerms([...r.permissions]);
+  };
+
+  const handleDeleteRoleTemplate = async (r: TeamRole) => {
+    if (!confirm(t('confirmDeleteRole', { name: r.name }))) return;
+    setError('');
+    try {
+      await api.deleteRole(team.id, r.id);
+      if (editingTemplateId === r.id) {
+        setEditingTemplateId(null);
+        setTplName('');
+        setTplDesc('');
+      }
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
+  const startInlineRoleEdit = (agent: Agent) => {
+    setEditingRoleId(agent.id);
+    const isKnown = Boolean(ROLE_PRESETS[agent.role] || findTemplateByName(agent.role));
+    if (isKnown) {
+      setEditAgentRoleVal(agent.role);
+      setEditAgentRoleCustom('');
+    } else {
+      setEditAgentRoleVal(CUSTOM_ROLE_SENTINEL);
+      setEditAgentRoleCustom(agent.role);
+    }
+  };
+
+  const saveInlineAgentRole = async (agent: Agent) => {
+    const finalRole =
+      editAgentRoleVal === CUSTOM_ROLE_SENTINEL
+        ? editAgentRoleCustom.trim()
+        : editAgentRoleVal.trim();
+    if (!finalRole) return;
+    setBusyId(agent.id);
+    setError('');
+    try {
+      await api.updateAgent(team.id, agent.id, { role: finalRole });
+      setEditingRoleId(null);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -170,13 +295,26 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400">{t('rosterSubtitle')}</p>
         </div>
-        <button
-          onClick={() => setShowCreate((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          {t('registerAgentBtn')}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setShowRolesPanel((v) => !v)}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
+              showRolesPanel
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+            }`}
+          >
+            <Tags className="h-3.5 w-3.5" />
+            {t('manageRolesBtn')} ({roles.length})
+          </button>
+          <button
+            onClick={() => setShowCreate((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            {t('registerAgentBtn')}
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -185,6 +323,159 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
         </div>
       )}
 
+      {/* Team Custom Role Templates Manager */}
+      {showRolesPanel && (
+        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between">
+            <div>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
+                {t('customRolesTitle')}
+              </h3>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {t('customRolesSubtitle')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRolesPanel(false)}
+              className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {roles.length > 0 ? (
+            <div className="grid grid-cols-1 gap-2.5 md:grid-cols-2">
+              {roles.map((r) => (
+                <div
+                  key={r.id}
+                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/50"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+                        {r.name}
+                      </div>
+                      {r.description && (
+                        <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {r.description}
+                        </div>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => startEditRoleTemplate(r)}
+                        className="rounded p-1 text-slate-400 hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteRoleTemplate(r)}
+                        className="rounded p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {r.permissions.map((p) => (
+                      <span
+                        key={p}
+                        className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 border border-slate-200 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                      >
+                        {p}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="rounded-xl border border-dashed border-slate-200 px-4 py-4 text-center text-xs text-slate-400 dark:border-slate-800">
+              {t('noCustomRolesYet')}
+            </div>
+          )}
+
+          {/* Create / Edit Role Template Form */}
+          <form
+            onSubmit={handleSaveRoleTemplate}
+            className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3 dark:border-indigo-900/50 dark:bg-indigo-950/20"
+          >
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('roleNameLabel')}
+                </label>
+                <input
+                  required
+                  value={tplName}
+                  onChange={(e) => setTplName(e.target.value)}
+                  placeholder={t('roleNamePlaceholder')}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {t('roleDescLabel')}
+                </label>
+                <input
+                  value={tplDesc}
+                  onChange={(e) => setTplDesc(e.target.value)}
+                  placeholder={t('roleDescPlaceholder')}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {ALL_PERMISSIONS.map((p) => {
+                const active = tplPerms.includes(p.key);
+                return (
+                  <button
+                    key={p.key}
+                    type="button"
+                    onClick={() => togglePerm(tplPerms, setTplPerms, p.key)}
+                    className={`rounded-lg border px-2.5 py-1 text-xs transition ${
+                      active
+                        ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                    }`}
+                  >
+                    {permLabel(p.key)}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex justify-end gap-2">
+              {editingTemplateId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingTemplateId(null);
+                    setTplName('');
+                    setTplDesc('');
+                    setTplPerms(['message.send', 'file.read', 'feedback.create']);
+                  }}
+                  className="rounded-lg px-3 py-1.5 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
+                >
+                  {t('cancel')}
+                </button>
+              )}
+              <button
+                type="submit"
+                className="rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                {t('saveRoleBtn')}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Register Agent Form */}
       {showCreate && (
         <form
           onSubmit={handleCreate}
@@ -220,16 +511,38 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
                 {t('rolePresetLabel')}
               </label>
               <select
-                value={role}
-                onChange={(e) => handleRoleChange(e.target.value)}
+                value={roleChoice}
+                onChange={(e) => handleRoleChoiceChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
               >
-                {Object.keys(ROLE_PRESETS).map((k) => (
-                  <option key={k} value={k}>
-                    {roleLabel(k)}
-                  </option>
-                ))}
+                <optgroup label={t('builtinGroup')}>
+                  {Object.keys(ROLE_PRESETS).map((k) => (
+                    <option key={k} value={k}>
+                      {roleLabel(k)}
+                    </option>
+                  ))}
+                </optgroup>
+                {roles.length > 0 && (
+                  <optgroup label={t('customGroup')}>
+                    {roles.map((r) => (
+                      <option key={r.id} value={r.name}>
+                        {r.name}
+                        {r.description ? ` · ${r.description}` : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                )}
+                <option value={CUSTOM_ROLE_SENTINEL}>{t('customFreeOption')}</option>
               </select>
+              {roleChoice === CUSTOM_ROLE_SENTINEL && (
+                <input
+                  required
+                  value={customRoleName}
+                  onChange={(e) => setCustomRoleName(e.target.value)}
+                  placeholder={t('customRoleInputPlaceholder')}
+                  className="mt-2 w-full rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-indigo-500 dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                />
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -312,10 +625,12 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
         </form>
       )}
 
+      {/* Agent Cards */}
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         {agents.map((agent) => {
           const isAuto = agent.approval_mode === 'auto';
           const isExpanded = editingPermsId === agent.id;
+          const isEditingRole = editingRoleId === agent.id;
           return (
             <div
               key={agent.id}
@@ -323,8 +638,8 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="relative flex h-10 w-10 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                       <Bot className="h-5 w-5" />
                       <span
                         title={agent.online ? t('online') : t('offlineTip')}
@@ -333,14 +648,71 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
                         }`}
                       />
                     </div>
-                    <div>
-                      <div className="flex items-center gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
                           {agent.name}
                         </span>
-                        <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                          {agent.role}
-                        </span>
+                        {!isEditingRole ? (
+                          <button
+                            type="button"
+                            onClick={() => startInlineRoleEdit(agent)}
+                            title={t('changeRoleTip')}
+                            className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
+                          >
+                            {agent.role}
+                            <Pencil className="h-2.5 w-2.5 opacity-60" />
+                          </button>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1">
+                            <select
+                              value={editAgentRoleVal}
+                              onChange={(e) => setEditAgentRoleVal(e.target.value)}
+                              className="rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-[11px] outline-none dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                            >
+                              <optgroup label={t('builtinGroup')}>
+                                {Object.keys(ROLE_PRESETS).map((k) => (
+                                  <option key={k} value={k}>
+                                    {k}
+                                  </option>
+                                ))}
+                              </optgroup>
+                              {roles.length > 0 && (
+                                <optgroup label={t('customGroup')}>
+                                  {roles.map((r) => (
+                                    <option key={r.id} value={r.name}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </optgroup>
+                              )}
+                              <option value={CUSTOM_ROLE_SENTINEL}>{t('customFreeOption')}</option>
+                            </select>
+                            {editAgentRoleVal === CUSTOM_ROLE_SENTINEL && (
+                              <input
+                                value={editAgentRoleCustom}
+                                onChange={(e) => setEditAgentRoleCustom(e.target.value)}
+                                placeholder="qa / devops"
+                                className="w-24 rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 font-mono text-[11px] outline-none dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              disabled={busyId === agent.id}
+                              onClick={() => saveInlineAgentRole(agent)}
+                              className="rounded bg-indigo-600 p-1 text-white hover:bg-indigo-700"
+                            >
+                              <Check className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingRoleId(null)}
+                              className="rounded p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </div>
+                        )}
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
                             agent.online

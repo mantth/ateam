@@ -127,6 +127,97 @@ func (h *Hub) DeleteTeam(ctx context.Context, actor domain.Actor, teamID string)
 	return h.store.DeleteTeam(ctx, teamID)
 }
 
+// ---------- Team Custom Roles ----------
+
+type UpsertTeamRoleInput struct {
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Permissions []string `json:"permissions"`
+}
+
+func (h *Hub) ListTeamRoles(ctx context.Context, actor domain.Actor, teamID string) ([]domain.TeamRole, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListTeamRoles(ctx, teamID)
+}
+
+func (h *Hub) CreateTeamRole(ctx context.Context, actor domain.Actor, teamID string, in UpsertTeamRoleInput) (*domain.TeamRole, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermAgentManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: role name is required", ErrBadRequest)
+	}
+	perms := in.Permissions
+	if perms == nil {
+		perms = []string{}
+	}
+	now := time.Now().UTC()
+	r := &domain.TeamRole{
+		ID:          "rol_" + shortUUID(),
+		TeamID:      teamID,
+		Name:        name,
+		Description: strings.TrimSpace(in.Description),
+		Permissions: perms,
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := h.store.CreateTeamRole(ctx, r); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	h.broker.Publish(domain.Event{Type: "role.created", TeamID: teamID, Payload: r})
+	return r, nil
+}
+
+func (h *Hub) UpdateTeamRole(ctx context.Context, actor domain.Actor, teamID, roleID string, in UpsertTeamRoleInput) (*domain.TeamRole, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermAgentManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: role name is required", ErrBadRequest)
+	}
+	perms := in.Permissions
+	if perms == nil {
+		perms = []string{}
+	}
+	r := &domain.TeamRole{
+		ID:          roleID,
+		TeamID:      teamID,
+		Name:        name,
+		Description: strings.TrimSpace(in.Description),
+		Permissions: perms,
+		UpdatedAt:   time.Now().UTC(),
+	}
+	if err := h.store.UpdateTeamRole(ctx, r); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{Type: "role.updated", TeamID: teamID, Payload: r})
+	return r, nil
+}
+
+func (h *Hub) DeleteTeamRole(ctx context.Context, actor domain.Actor, teamID, roleID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.HasPermission(domain.PermAgentManage) {
+		return fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+	}
+	if err := h.store.DeleteTeamRole(ctx, teamID, roleID); err != nil {
+		return err
+	}
+	h.broker.Publish(domain.Event{Type: "role.deleted", TeamID: teamID, Payload: map[string]string{"id": roleID}})
+	return nil
+}
+
 // ---------- Agents ----------
 
 type CreateAgentInput struct {
@@ -158,7 +249,11 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	}
 	perms := in.Permissions
 	if len(perms) == 0 {
-		perms = domain.DefaultPermissionsForRole(role)
+		if customRole, err := h.store.GetTeamRoleByName(ctx, teamID, role); err == nil && len(customRole.Permissions) > 0 {
+			perms = append([]string{}, customRole.Permissions...)
+		} else {
+			perms = domain.DefaultPermissionsForRole(role)
+		}
 	}
 	approvalMode := in.ApprovalMode
 	if approvalMode == "" {
@@ -227,7 +322,11 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	if in.Role != nil && strings.TrimSpace(*in.Role) != "" {
 		existing.Role = strings.TrimSpace(*in.Role)
 		if in.Permissions == nil {
-			existing.Permissions = domain.DefaultPermissionsForRole(existing.Role)
+			if customRole, err := h.store.GetTeamRoleByName(ctx, teamID, existing.Role); err == nil && len(customRole.Permissions) > 0 {
+				existing.Permissions = append([]string{}, customRole.Permissions...)
+			} else {
+				existing.Permissions = domain.DefaultPermissionsForRole(existing.Role)
+			}
 		}
 	}
 	if in.Permissions != nil {
