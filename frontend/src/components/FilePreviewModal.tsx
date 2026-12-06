@@ -1,0 +1,215 @@
+import { useEffect, useState } from 'react';
+import { Download, FileCode2, MessageSquarePlus, X } from 'lucide-react';
+import { api } from '../api/client';
+import type { ArtifactFile, Feedback } from '../types';
+import { usePreferences } from '../contexts/AppPreferencesContext';
+import { CodeDocRenderer } from './CodeDocRenderer';
+
+interface Props {
+  teamId: string;
+  file: ArtifactFile;
+  onClose: () => void;
+  onFeedbackCreated?: () => void;
+}
+
+export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: Props) {
+  const { t } = usePreferences();
+  const [content, setContent] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [feedbacks, setFeedbacks] = useState<Feedback[]>([]);
+  const [fbKind, setFbKind] = useState('suggestion');
+  const [fbText, setFbText] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setError('');
+    Promise.all([
+      api.getFileContentText(teamId, file.id),
+      api.listFeedbacks(teamId, { file_id: file.id }).catch(() => []),
+    ])
+      .then(([text, fbs]) => {
+        if (cancelled) return;
+        setContent(text);
+        setFeedbacks(fbs);
+      })
+      .catch((err) => {
+        if (!cancelled) setError((err as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [teamId, file.id]);
+
+  const handleSubmitFeedback = async () => {
+    if (!fbText.trim()) return;
+    setSubmitting(true);
+    try {
+      await api.createFeedback(teamId, {
+        file_id: file.id,
+        kind: fbKind,
+        content: fbText.trim(),
+      });
+      setFbText('');
+      const fbs = await api.listFeedbacks(teamId, { file_id: file.id });
+      setFeedbacks(fbs);
+      onFeedbackCreated?.();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const downloadUrl = api.getFileDownloadUrl(teamId, file.id);
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+      >
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
+              <FileCode2 className="h-4 w-4" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <h3 className="truncate font-mono text-sm font-semibold text-slate-900 dark:text-slate-50">
+                  {file.name}
+                </h3>
+                <span className="rounded bg-indigo-50 px-1.5 py-0.5 font-mono text-[10px] font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  v{file.version}
+                </span>
+              </div>
+              <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                {t('uploaderPrefix')}: {file.uploader_name} ·{' '}
+                {new Date(file.created_at).toLocaleString()}
+                {file.description ? ` · ${file.description}` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <a
+              href={downloadUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Download className="h-3.5 w-3.5" />
+              {t('downloadBtn')}
+            </a>
+            <button
+              onClick={onClose}
+              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Content */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {error ? (
+            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+              {t('loadFileError')}
+              {error}
+            </div>
+          ) : (
+            <CodeDocRenderer
+              file={file}
+              content={content}
+              loading={loading}
+              downloadUrl={downloadUrl}
+              maxHeightClass="max-h-[52vh]"
+            />
+          )}
+
+          {/* Inline File Feedback */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
+              {t('previewFeedbackTitle')} ({feedbacks.length})
+            </div>
+            {feedbacks.length > 0 && (
+              <div className="space-y-1.5 max-h-32 overflow-y-auto">
+                {feedbacks.map((fb) => (
+                  <div
+                    key={fb.id}
+                    className="rounded-lg border border-slate-100 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {fb.author_name}
+                      </span>
+                      <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300">
+                        {fb.kind}
+                      </span>
+                      <span className="text-[10px] text-slate-400">
+                        {new Date(fb.created_at).toLocaleString()}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 whitespace-pre-wrap text-slate-700 dark:text-slate-300">
+                      {fb.content}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="flex gap-2">
+              <select
+                value={fbKind}
+                onChange={(e) => setFbKind(e.target.value)}
+                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <option value="suggestion">{t('fb_suggestion')}</option>
+                <option value="change_request">{t('fb_change_request')}</option>
+                <option value="question">{t('fb_question')}</option>
+                <option value="issue">{t('fb_issue')}</option>
+              </select>
+              <input
+                value={fbText}
+                onChange={(e) => setFbText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault();
+                    handleSubmitFeedback();
+                  }
+                }}
+                placeholder={t('previewFeedbackPlaceholder')}
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+              />
+              <button
+                type="button"
+                disabled={submitting || !fbText.trim()}
+                onClick={handleSubmitFeedback}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-40 dark:bg-indigo-600 dark:hover:bg-indigo-500"
+              >
+                <MessageSquarePlus className="h-3.5 w-3.5" />
+                {t('sendBtn')}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

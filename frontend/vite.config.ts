@@ -4,6 +4,16 @@ import tailwindcss from '@tailwindcss/vite'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          highlight: ['highlight.js/lib/common'],
+          markdown: ['react-markdown', 'remark-gfm', 'rehype-highlight'],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {
