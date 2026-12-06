@@ -1,0 +1,63 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ateam
+      POSTGRES_PASSWORD: ateam_password
+      POSTGRES_DB: ateam
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ateam"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  ateam-server:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      ATEAM_ADDR: ":8080"
+      DB_DRIVER: "postgres"
+      DATABASE_URL: "postgres://ateam:ateam_password@postgres:5432/ateam?sslmode=disable"
+      REDIS_URL: "redis://redis:6379/0"
+      ATEAM_STORAGE_DIR: "/app/data/files"
+      ATEAM_ADMIN_TOKEN: "${ATEAM_ADMIN_TOKEN:-ateam-commander-dev}"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ateam_files:/app/data
+
+  ateam-web:
+    build:
+      context: .
+      dockerfile: deploy/Dockerfile.frontend
+    depends_on:
+      - ateam-server
+    ports:
+      - "3000:80"
+
+volumes:
+  pg_data:
+  redis_data:
+  ateam_files:

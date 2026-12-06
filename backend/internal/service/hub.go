@@ -1,0 +1,1085 @@
+package service
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/songsong/ateam/backend/internal/broker"
+	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/ateam/backend/internal/store"
+)
+
+var (
+	ErrForbidden  = errors.New("forbidden")
+	ErrBadRequest = errors.New("bad request")
+	ErrNotFound   = store.ErrNotFound
+	ErrConflict   = store.ErrConflict
+)
+
+type Hub struct {
+	store        *store.Store
+	broker       *broker.Broker
+	storageDir   string
+	leaseTimeout time.Duration
+}
+
+func NewHub(st *store.Store, br *broker.Broker, storageDir string, leaseTimeout time.Duration) (*Hub, error) {
+	if err := os.MkdirAll(storageDir, 0o755); err != nil {
+		return nil, fmt.Errorf("create storage dir: %w", err)
+	}
+	if leaseTimeout <= 0 {
+		leaseTimeout = 5 * time.Minute
+	}
+	return &Hub{
+		store:        st,
+		broker:       br,
+		storageDir:   storageDir,
+		leaseTimeout: leaseTimeout,
+	}, nil
+}
+
+func (h *Hub) Broker() *broker.Broker { return h.broker }
+func (h *Hub) Store() *store.Store    { return h.store }
+
+func (h *Hub) AssertTeamAccess(actor domain.Actor, teamID string) error {
+	if actor.IsHuman() {
+		return nil
+	}
+	if actor.TeamID == "" || actor.TeamID != teamID {
+		return fmt.Errorf("%w: cross-team access denied", ErrForbidden)
+	}
+	return nil
+}
+
+// ---------- Teams ----------
+
+type CreateTeamInput struct {
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	Description string `json:"description"`
+}
+
+func (h *Hub) CreateTeam(ctx context.Context, actor domain.Actor, in CreateTeamInput) (*domain.Team, error) {
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only human commander can create teams", ErrForbidden)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: team name is required", ErrBadRequest)
+	}
+	slug := strings.TrimSpace(in.Slug)
+	if slug == "" {
+		slug = slugify(name)
+	}
+	now := time.Now().UTC()
+	t := &domain.Team{
+		ID:          "team_" + shortUUID(),
+		Name:        name,
+		Slug:        slug,
+		Description: strings.TrimSpace(in.Description),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := h.store.CreateTeam(ctx, t); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	h.broker.Publish(domain.Event{Type: "team.created", TeamID: t.ID, Payload: t})
+	return t, nil
+}
+
+func (h *Hub) ListTeams(ctx context.Context, actor domain.Actor) ([]domain.Team, error) {
+	if !actor.IsHuman() {
+		t, err := h.store.GetTeam(ctx, actor.TeamID)
+		if err != nil {
+			return nil, err
+		}
+		return []domain.Team{*t}, nil
+	}
+	return h.store.ListTeams(ctx)
+}
+
+func (h *Hub) GetTeam(ctx context.Context, actor domain.Actor, teamID string) (*domain.Team, error) {
+	t, err := h.store.GetTeam(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	if err := h.AssertTeamAccess(actor, t.ID); err != nil {
+		return nil, err
+	}
+	return t, nil
+}
+
+func (h *Hub) DeleteTeam(ctx context.Context, actor domain.Actor, teamID string) error {
+	if !actor.IsHuman() {
+		return fmt.Errorf("%w: only human commander can delete teams", ErrForbidden)
+	}
+	return h.store.DeleteTeam(ctx, teamID)
+}
+
+// ---------- Agents ----------
+
+type CreateAgentInput struct {
+	Name          string   `json:"name"`
+	Role          string   `json:"role"`
+	Permissions   []string `json:"permissions"`
+	Description   string   `json:"description"`
+	ApprovalMode  string   `json:"approval_mode"`
+	ApproverScope string   `json:"approver_scope"`
+}
+
+func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string, in CreateAgentInput) (*domain.Agent, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermAgentManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+	}
+	if _, err := h.store.GetTeam(ctx, teamID); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: agent name is required", ErrBadRequest)
+	}
+	role := strings.TrimSpace(in.Role)
+	if role == "" {
+		role = domain.RoleDeveloper
+	}
+	perms := in.Permissions
+	if len(perms) == 0 {
+		perms = domain.DefaultPermissionsForRole(role)
+	}
+	approvalMode := in.ApprovalMode
+	if approvalMode == "" {
+		approvalMode = domain.ApprovalModeAuto
+	}
+	if approvalMode != domain.ApprovalModeAuto && approvalMode != domain.ApprovalModeRequireApproval {
+		return nil, fmt.Errorf("%w: approval_mode must be 'auto' or 'require_approval'", ErrBadRequest)
+	}
+	approverScope := in.ApproverScope
+	if approverScope == "" {
+		approverScope = domain.ApproverScopeHumanOrAgent
+	}
+	if approverScope != domain.ApproverScopeHumanOnly && approverScope != domain.ApproverScopeHumanOrAgent {
+		return nil, fmt.Errorf("%w: approver_scope must be 'human_only' or 'human_or_agent'", ErrBadRequest)
+	}
+
+	now := time.Now().UTC()
+	a := &domain.Agent{
+		ID:            "agt_" + shortUUID(),
+		TeamID:        teamID,
+		Name:          name,
+		Role:          role,
+		Permissions:   perms,
+		Description:   strings.TrimSpace(in.Description),
+		ApprovalMode:  approvalMode,
+		ApproverScope: approverScope,
+		Token:         "at_" + randomHex(24),
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}
+	if err := h.store.CreateAgent(ctx, a); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	h.broker.Publish(domain.Event{Type: "agent.created", TeamID: teamID, Payload: sanitizeAgent(*a, false)})
+	return a, nil
+}
+
+type UpdateAgentInput struct {
+	Name          *string  `json:"name"`
+	Role          *string  `json:"role"`
+	Permissions   []string `json:"permissions"`
+	Description   *string  `json:"description"`
+	ApprovalMode  *string  `json:"approval_mode"`
+	ApproverScope *string  `json:"approver_scope"`
+}
+
+func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agentID string, in UpdateAgentInput) (*domain.Agent, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	existing, err := h.store.GetAgent(ctx, teamID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	// Agents can update their own approval_mode/approver_scope, or full update with agent.manage.
+	isSelf := !actor.IsHuman() && actor.ID == existing.ID
+	if !actor.HasPermission(domain.PermAgentManage) {
+		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil {
+			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+		}
+	}
+
+	if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
+		existing.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Role != nil && strings.TrimSpace(*in.Role) != "" {
+		existing.Role = strings.TrimSpace(*in.Role)
+		if in.Permissions == nil {
+			existing.Permissions = domain.DefaultPermissionsForRole(existing.Role)
+		}
+	}
+	if in.Permissions != nil {
+		existing.Permissions = in.Permissions
+	}
+	if in.Description != nil {
+		existing.Description = strings.TrimSpace(*in.Description)
+	}
+	if in.ApprovalMode != nil {
+		if *in.ApprovalMode != domain.ApprovalModeAuto && *in.ApprovalMode != domain.ApprovalModeRequireApproval {
+			return nil, fmt.Errorf("%w: invalid approval_mode", ErrBadRequest)
+		}
+		existing.ApprovalMode = *in.ApprovalMode
+	}
+	if in.ApproverScope != nil {
+		if *in.ApproverScope != domain.ApproverScopeHumanOnly && *in.ApproverScope != domain.ApproverScopeHumanOrAgent {
+			return nil, fmt.Errorf("%w: invalid approver_scope", ErrBadRequest)
+		}
+		existing.ApproverScope = *in.ApproverScope
+	}
+	existing.UpdatedAt = time.Now().UTC()
+
+	if err := h.store.UpdateAgent(ctx, existing); err != nil {
+		return nil, err
+	}
+	existing.Online = h.broker.IsOnline(existing.ID, existing.LastSeenAt)
+	h.broker.Publish(domain.Event{Type: "agent.updated", TeamID: teamID, Payload: sanitizeAgent(*existing, false)})
+	return sanitizeAgentPtr(existing, actor.IsHuman()), nil
+}
+
+func (h *Hub) RotateAgentToken(ctx context.Context, actor domain.Actor, teamID, agentID string) (*domain.Agent, error) {
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only human commander can rotate tokens", ErrForbidden)
+	}
+	a, err := h.store.GetAgent(ctx, teamID, agentID)
+	if err != nil {
+		return nil, err
+	}
+	newTok := "at_" + randomHex(24)
+	if err := h.store.UpdateAgentToken(ctx, teamID, a.ID, newTok, time.Now().UTC()); err != nil {
+		return nil, err
+	}
+	a.Token = newTok
+	return a, nil
+}
+
+func (h *Hub) DeleteAgent(ctx context.Context, actor domain.Actor, teamID, agentID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.HasPermission(domain.PermAgentManage) {
+		return fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
+	}
+	if err := h.store.DeleteAgent(ctx, teamID, agentID); err != nil {
+		return err
+	}
+	h.broker.Publish(domain.Event{Type: "agent.deleted", TeamID: teamID, Payload: map[string]string{"id": agentID}})
+	return nil
+}
+
+func (h *Hub) ListAgents(ctx context.Context, actor domain.Actor, teamID string) ([]domain.Agent, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	agents, err := h.store.ListAgents(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	for i := range agents {
+		agents[i].Online = h.broker.IsOnline(agents[i].ID, agents[i].LastSeenAt)
+		if !actor.IsHuman() {
+			agents[i].Token = ""
+		}
+	}
+	return agents, nil
+}
+
+func (h *Hub) Heartbeat(ctx context.Context, actor domain.Actor) (*domain.Agent, error) {
+	if actor.IsHuman() || actor.Agent == nil {
+		return nil, fmt.Errorf("%w: heartbeat is only for agents", ErrBadRequest)
+	}
+	now := time.Now().UTC()
+	_ = h.store.TouchAgentLastSeen(ctx, actor.ID, now)
+	wasOnline := h.broker.IsOnline(actor.ID, actor.Agent.LastSeenAt)
+	h.broker.MarkOnline(actor.ID)
+	a, err := h.store.GetAgent(ctx, actor.TeamID, actor.ID)
+	if err != nil {
+		return nil, err
+	}
+	a.Online = true
+	if !wasOnline {
+		h.broker.Publish(domain.Event{
+			Type:   "agent.presence",
+			TeamID: actor.TeamID,
+			Payload: map[string]any{
+				"agent_id": actor.ID,
+				"name":     a.Name,
+				"online":   true,
+			},
+		})
+	}
+	return a, nil
+}
+
+// ---------- Files ----------
+
+func (h *Hub) UploadFile(
+	ctx context.Context,
+	actor domain.Actor,
+	teamID, filename, contentType, description string,
+	r io.Reader,
+) (*domain.ArtifactFile, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermFileUpload) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermFileUpload)
+	}
+	if _, err := h.store.GetTeam(ctx, teamID); err != nil {
+		return nil, err
+	}
+
+	safeName := sanitizeFilename(filename)
+	if safeName == "" {
+		safeName = "artifact.bin"
+	}
+	if contentType == "" {
+		contentType = "application/octet-stream"
+	}
+
+	fileID := "fil_" + shortUUID()
+	teamDir := filepath.Join(h.storageDir, teamID)
+	if err := os.MkdirAll(teamDir, 0o755); err != nil {
+		return nil, err
+	}
+	storagePath := filepath.Join(teamDir, fileID+"_"+safeName)
+	dst, err := os.Create(storagePath)
+	if err != nil {
+		return nil, err
+	}
+	defer dst.Close()
+
+	hasher := sha256.New()
+	n, err := io.Copy(io.MultiWriter(dst, hasher), r)
+	if err != nil {
+		_ = os.Remove(storagePath)
+		return nil, err
+	}
+
+	ver, err := h.store.NextFileVersion(ctx, teamID, safeName)
+	if err != nil {
+		ver = 1
+	}
+
+	af := &domain.ArtifactFile{
+		ID:           fileID,
+		TeamID:       teamID,
+		Name:         safeName,
+		ContentType:  contentType,
+		SizeBytes:    n,
+		SHA256:       hex.EncodeToString(hasher.Sum(nil)),
+		StoragePath:  storagePath,
+		Description:  strings.TrimSpace(description),
+		UploaderType: actor.Type,
+		UploaderID:   actor.ID,
+		UploaderName: actor.Name,
+		Version:      ver,
+		CreatedAt:    time.Now().UTC(),
+	}
+	if err := h.store.CreateFile(ctx, af); err != nil {
+		_ = os.Remove(storagePath)
+		return nil, err
+	}
+
+	h.broker.Publish(domain.Event{Type: "file.uploaded", TeamID: teamID, Payload: af})
+	return af, nil
+}
+
+func (h *Hub) ListFiles(ctx context.Context, actor domain.Actor, teamID string, limit int) ([]domain.ArtifactFile, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermFileRead) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermFileRead)
+	}
+	return h.store.ListFiles(ctx, teamID, limit)
+}
+
+func (h *Hub) GetFile(ctx context.Context, actor domain.Actor, teamID, fileID string) (*domain.ArtifactFile, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermFileRead) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermFileRead)
+	}
+	return h.store.GetFile(ctx, teamID, fileID)
+}
+
+// ---------- Messaging, Routing & Approval Gate ----------
+
+type SendMessageInput struct {
+	TargetType      string         `json:"target_type"`      // "agent", "role", "team"
+	TargetAgentIDs  []string       `json:"target_agent_ids"` // IDs or names within team
+	TargetRole      string         `json:"target_role"`
+	Kind            string         `json:"kind"`
+	Title           string         `json:"title"`
+	Body            string         `json:"body"`
+	FileIDs         []string       `json:"file_ids"`
+	ParentID        string         `json:"parent_id"`
+	Metadata        map[string]any `json:"metadata"`
+	ForceApproval   bool           `json:"force_approval"`
+	BypassApproval  bool           `json:"bypass_approval"` // human-only override
+}
+
+func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string, in SendMessageInput) (*domain.Message, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(in.Body) == "" && strings.TrimSpace(in.Title) == "" && len(in.FileIDs) == 0 {
+		return nil, fmt.Errorf("%w: message body, title, or file_ids is required", ErrBadRequest)
+	}
+
+	targetType := in.TargetType
+	if targetType == "" {
+		if len(in.TargetAgentIDs) > 0 {
+			targetType = domain.TargetAgent
+		} else if in.TargetRole != "" {
+			targetType = domain.TargetRole
+		} else {
+			targetType = domain.TargetTeam
+		}
+	}
+
+	if targetType == domain.TargetTeam {
+		if !actor.HasPermission(domain.PermMessageBroadcast) {
+			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageBroadcast)
+		}
+	} else {
+		if !actor.HasPermission(domain.PermMessageSend) {
+			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageSend)
+		}
+	}
+
+	// Verify all attached files belong to this team (prevent cross-team file leaks).
+	for _, fid := range in.FileIDs {
+		if _, err := h.store.GetFile(ctx, teamID, fid); err != nil {
+			return nil, fmt.Errorf("%w: file %s not found in team", ErrBadRequest, fid)
+		}
+	}
+
+	teamAgents, err := h.store.ListAgents(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	recipients, err := resolveRecipients(teamAgents, actor, targetType, in.TargetAgentIDs, in.TargetRole)
+	if err != nil {
+		return nil, err
+	}
+
+	kind := in.Kind
+	if kind == "" {
+		kind = domain.MessageKindUpdate
+	}
+	now := time.Now().UTC()
+	resolvedIDs := make([]string, 0, len(recipients))
+	for _, r := range recipients {
+		resolvedIDs = append(resolvedIDs, r.ID)
+	}
+
+	msg := &domain.Message{
+		ID:             "msg_" + shortUUID(),
+		TeamID:         teamID,
+		SenderType:     actor.Type,
+		SenderID:       actor.ID,
+		SenderName:     actor.Name,
+		SenderRole:     actor.Role,
+		TargetType:     targetType,
+		TargetAgentIDs: resolvedIDs,
+		TargetRole:     in.TargetRole,
+		Kind:           kind,
+		Title:          strings.TrimSpace(in.Title),
+		Body:           in.Body,
+		FileIDs:        in.FileIDs,
+		ParentID:       in.ParentID,
+		Metadata:       in.Metadata,
+		CreatedAt:      now,
+	}
+
+	deliveries := make([]domain.Delivery, 0, len(recipients))
+	approvals := make([]domain.Approval, 0)
+
+	for _, rec := range recipients {
+		needsApproval := rec.ApprovalMode == domain.ApprovalModeRequireApproval
+		if in.ForceApproval {
+			needsApproval = true
+		}
+		if actor.IsHuman() && in.BypassApproval {
+			needsApproval = false
+		}
+
+		delID := "dlv_" + shortUUID()
+		status := domain.DeliveryPending
+		appID := ""
+
+		if needsApproval {
+			status = domain.DeliveryAwaitingApproval
+			appID = "app_" + shortUUID()
+			approvals = append(approvals, domain.Approval{
+				ID:              appID,
+				TeamID:          teamID,
+				MessageID:       msg.ID,
+				DeliveryID:      delID,
+				SenderType:      actor.Type,
+				SenderID:        actor.ID,
+				SenderName:      actor.Name,
+				TargetAgentID:   rec.ID,
+				TargetAgentName: rec.Name,
+				ApproverScope:   rec.ApproverScope,
+				Status:          domain.ApprovalPending,
+				CreatedAt:       now,
+				UpdatedAt:       now,
+			})
+		}
+
+		deliveries = append(deliveries, domain.Delivery{
+			ID:               delID,
+			TeamID:           teamID,
+			MessageID:        msg.ID,
+			RecipientAgentID: rec.ID,
+			RecipientName:    rec.Name,
+			Status:           status,
+			RequiresApproval: needsApproval,
+			ApprovalID:       appID,
+			CreatedAt:        now,
+			UpdatedAt:        now,
+		})
+	}
+
+	if err := h.store.CreateMessageWithDeliveries(ctx, msg, deliveries, approvals); err != nil {
+		return nil, err
+	}
+
+	fullMsg, err := h.store.GetMessage(ctx, teamID, msg.ID)
+	if err != nil {
+		fullMsg = msg
+	}
+
+	h.broker.Publish(domain.Event{
+		Type:    "message.created",
+		TeamID:  teamID,
+		Payload: fullMsg,
+	})
+	for _, ap := range approvals {
+		apCopy := ap
+		apCopy.Message = fullMsg
+		h.broker.Publish(domain.Event{
+			Type:    "approval.created",
+			TeamID:  teamID,
+			Payload: apCopy,
+		})
+	}
+	return fullMsg, nil
+}
+
+func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, sinceSeq int64, limit int, parentID string) ([]domain.Message, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListMessages(ctx, teamID, sinceSeq, limit, parentID)
+}
+
+func (h *Hub) GetMessage(ctx context.Context, actor domain.Actor, teamID, messageID string) (*domain.Message, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.GetMessage(ctx, teamID, messageID)
+}
+
+// ---------- Durable Inbox Consumption ----------
+
+func (h *Hub) PollInbox(
+	ctx context.Context,
+	actor domain.Actor,
+	teamID, targetAgentID string,
+	sinceSeq int64,
+	includeAcked, includeLeased bool,
+	limit int,
+	markDelivered bool,
+) ([]domain.InboxItem, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	agentID := targetAgentID
+	if !actor.IsHuman() {
+		agentID = actor.ID
+		// Polling counts as liveness heartbeat.
+		now := time.Now().UTC()
+		_ = h.store.TouchAgentLastSeen(ctx, actor.ID, now)
+		h.broker.MarkOnline(actor.ID)
+	}
+	if agentID == "" {
+		return nil, fmt.Errorf("%w: agent_id is required", ErrBadRequest)
+	}
+
+	return h.store.PollInbox(ctx, store.InboxQuery{
+		TeamID:        teamID,
+		AgentID:       agentID,
+		SinceSeq:      sinceSeq,
+		IncludeAcked:  includeAcked,
+		IncludeLeased: includeLeased,
+		Limit:         limit,
+		LeaseTimeout:  h.leaseTimeout,
+		MarkDelivered: markDelivered,
+	})
+}
+
+func (h *Hub) AckDelivery(ctx context.Context, actor domain.Actor, teamID, deliveryID, note string) (*domain.Delivery, error) {
+	if actor.IsHuman() {
+		return nil, fmt.Errorf("%w: ack must be called by the recipient agent", ErrBadRequest)
+	}
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	d, err := h.store.AckDelivery(ctx, teamID, actor.ID, deliveryID, note, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "delivery.acked",
+		TeamID:  teamID,
+		Payload: d,
+	})
+	return d, nil
+}
+
+func (h *Hub) NackDelivery(ctx context.Context, actor domain.Actor, teamID, deliveryID, note string) (*domain.Delivery, error) {
+	if actor.IsHuman() {
+		return nil, fmt.Errorf("%w: nack must be called by the recipient agent", ErrBadRequest)
+	}
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	d, err := h.store.NackDelivery(ctx, teamID, actor.ID, deliveryID, note, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "delivery.nacked",
+		TeamID:  teamID,
+		Payload: d,
+	})
+	return d, nil
+}
+
+// ---------- Approvals ----------
+
+type ReviewApprovalInput struct {
+	Decision string `json:"decision"` // "approved", "rejected", "changes_requested"
+	Note     string `json:"note"`
+}
+
+func (h *Hub) ListApprovals(ctx context.Context, actor domain.Actor, teamID, status string, limit int) ([]domain.Approval, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListApprovals(ctx, teamID, status, limit)
+}
+
+func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, approvalID string, in ReviewApprovalInput) (*domain.Approval, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermApprovalReview) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermApprovalReview)
+	}
+	ap, err := h.store.GetApproval(ctx, teamID, approvalID)
+	if err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() && ap.ApproverScope == domain.ApproverScopeHumanOnly {
+		return nil, fmt.Errorf("%w: this agent requires human_only approval", ErrForbidden)
+	}
+	if in.Decision != domain.ApprovalApproved &&
+		in.Decision != domain.ApprovalRejected &&
+		in.Decision != domain.ApprovalChangesRequested {
+		return nil, fmt.Errorf("%w: decision must be approved, rejected, or changes_requested", ErrBadRequest)
+	}
+
+	now := time.Now().UTC()
+	updated, err := h.store.DecideApproval(ctx, teamID, approvalID, in.Decision, actor.Type, actor.ID, actor.Name, strings.TrimSpace(in.Note), now)
+	if err != nil {
+		return nil, err
+	}
+
+	// If a note was provided, also record it in the Feedback stream so it's visible on the message.
+	if strings.TrimSpace(in.Note) != "" {
+		fbKind := domain.FeedbackComment
+		if in.Decision == domain.ApprovalChangesRequested || in.Decision == domain.ApprovalRejected {
+			fbKind = domain.FeedbackChangeRequest
+		}
+		fb := &domain.Feedback{
+			ID:         "fbk_" + shortUUID(),
+			TeamID:     teamID,
+			MessageID:  updated.MessageID,
+			ApprovalID: updated.ID,
+			AuthorType: actor.Type,
+			AuthorID:   actor.ID,
+			AuthorName: actor.Name,
+			AuthorRole: actor.Role,
+			Kind:       fbKind,
+			Content:    fmt.Sprintf("[%s] %s", strings.ToUpper(in.Decision), strings.TrimSpace(in.Note)),
+			Status:     "open",
+			CreatedAt:  now,
+		}
+		_ = h.store.CreateFeedback(ctx, fb)
+		h.broker.Publish(domain.Event{Type: "feedback.created", TeamID: teamID, Payload: fb})
+	}
+
+	// Notify the original sender agent (bidirectional durable loop!) about the approval outcome.
+	if updated.SenderType == domain.ActorAgent && updated.SenderID != "" && updated.SenderID != actor.ID {
+		h.sendSystemNotice(ctx, teamID, updated.SenderID, updated.MessageID, domain.MessageKindApprovalNotice,
+			fmt.Sprintf("Approval %s for delivery to %s", updated.Status, updated.TargetAgentName),
+			fmt.Sprintf("Reviewer **%s** (%s) marked your message for **%s** as **%s**.\n\nFeedback: %s",
+				actor.Name, actor.Type, updated.TargetAgentName, updated.Status, fallbackStr(updated.ReviewNote, "(no additional note)")),
+			map[string]any{
+				"approval_id": updated.ID,
+				"decision":    updated.Status,
+				"reviewer":    actor.Name,
+			},
+		)
+	}
+
+	h.broker.Publish(domain.Event{
+		Type:    "approval.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
+// ---------- Bidirectional Feedback & Suggestions ----------
+
+type CreateFeedbackInput struct {
+	MessageID string `json:"message_id"`
+	FileID    string `json:"file_id"`
+	Kind      string `json:"kind"` // suggestion, question, issue, change_request, comment, praise
+	Content   string `json:"content"`
+}
+
+func (h *Hub) CreateFeedback(ctx context.Context, actor domain.Actor, teamID string, in CreateFeedbackInput) (*domain.Feedback, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermFeedbackCreate) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermFeedbackCreate)
+	}
+	content := strings.TrimSpace(in.Content)
+	if content == "" {
+		return nil, fmt.Errorf("%w: feedback content is required", ErrBadRequest)
+	}
+	if in.MessageID == "" && in.FileID == "" {
+		return nil, fmt.Errorf("%w: message_id or file_id is required", ErrBadRequest)
+	}
+
+	var notifyAgentIDs []string
+	var subjectTitle string
+	if in.MessageID != "" {
+		msg, err := h.store.GetMessage(ctx, teamID, in.MessageID)
+		if err != nil {
+			return nil, err
+		}
+		subjectTitle = fallbackStr(msg.Title, msg.ID)
+		if msg.SenderType == domain.ActorAgent && msg.SenderID != actor.ID {
+			notifyAgentIDs = append(notifyAgentIDs, msg.SenderID)
+		}
+		for _, d := range msg.Deliveries {
+			if d.RecipientAgentID != actor.ID {
+				notifyAgentIDs = appendUnique(notifyAgentIDs, d.RecipientAgentID)
+			}
+		}
+	}
+	if in.FileID != "" {
+		f, err := h.store.GetFile(ctx, teamID, in.FileID)
+		if err != nil {
+			return nil, err
+		}
+		if subjectTitle == "" {
+			subjectTitle = f.Name
+		}
+		if f.UploaderType == domain.ActorAgent && f.UploaderID != actor.ID {
+			notifyAgentIDs = appendUnique(notifyAgentIDs, f.UploaderID)
+		}
+	}
+
+	kind := in.Kind
+	if kind == "" {
+		kind = domain.FeedbackSuggestion
+	}
+
+	fb := &domain.Feedback{
+		ID:         "fbk_" + shortUUID(),
+		TeamID:     teamID,
+		MessageID:  in.MessageID,
+		FileID:     in.FileID,
+		AuthorType: actor.Type,
+		AuthorID:   actor.ID,
+		AuthorName: actor.Name,
+		AuthorRole: actor.Role,
+		Kind:       kind,
+		Content:    content,
+		Status:     "open",
+		CreatedAt:  time.Now().UTC(),
+	}
+	if err := h.store.CreateFeedback(ctx, fb); err != nil {
+		return nil, err
+	}
+
+	h.broker.Publish(domain.Event{
+		Type:    "feedback.created",
+		TeamID:  teamID,
+		Payload: fb,
+	})
+
+	// Deliver a durable feedback notification into involved agents' inboxes so offline agents receive feedback when back online!
+	for _, recipientID := range notifyAgentIDs {
+		h.sendSystemNotice(ctx, teamID, recipientID, in.MessageID, domain.MessageKindFeedbackNotice,
+			fmt.Sprintf("New %s from %s on %s", kind, actor.Name, subjectTitle),
+			fmt.Sprintf("**%s** (%s) posted a **%s**:\n\n%s", actor.Name, actor.Type, kind, content),
+			map[string]any{
+				"feedback_id": fb.ID,
+				"kind":        fb.Kind,
+				"file_id":     fb.FileID,
+			},
+		)
+	}
+
+	return fb, nil
+}
+
+func (h *Hub) ListFeedbacks(ctx context.Context, actor domain.Actor, teamID, messageID, fileID string) ([]domain.Feedback, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListFeedbacks(ctx, teamID, messageID, fileID)
+}
+
+// sendSystemNotice delivers a durable auto-approved notification message to a specific agent's inbox.
+func (h *Hub) sendSystemNotice(ctx context.Context, teamID, recipientAgentID, parentID, kind, title, body string, meta map[string]any) {
+	rec, err := h.store.GetAgent(ctx, teamID, recipientAgentID)
+	if err != nil {
+		return
+	}
+	now := time.Now().UTC()
+	msg := &domain.Message{
+		ID:             "msg_" + shortUUID(),
+		TeamID:         teamID,
+		SenderType:     domain.ActorSystem,
+		SenderID:       "system",
+		SenderName:     "ATeam Hub",
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{rec.ID},
+		Kind:           kind,
+		Title:          title,
+		Body:           body,
+		ParentID:       parentID,
+		Metadata:       meta,
+		CreatedAt:      now,
+	}
+	del := domain.Delivery{
+		ID:               "dlv_" + shortUUID(),
+		TeamID:           teamID,
+		MessageID:        msg.ID,
+		RecipientAgentID: rec.ID,
+		RecipientName:    rec.Name,
+		Status:           domain.DeliveryPending,
+		RequiresApproval: false,
+		CreatedAt:        now,
+		UpdatedAt:        now,
+	}
+	if err := h.store.CreateMessageWithDeliveries(ctx, msg, []domain.Delivery{del}, nil); err != nil {
+		return
+	}
+	if full, err := h.store.GetMessage(ctx, teamID, msg.ID); err == nil {
+		h.broker.Publish(domain.Event{Type: "message.created", TeamID: teamID, Payload: full})
+	}
+}
+
+// SeedDemoIfEmpty initializes a starter team on first launch so the workspace is immediately interactive.
+func (h *Hub) SeedDemoIfEmpty(ctx context.Context) error {
+	teams, err := h.store.ListTeams(ctx)
+	if err != nil || len(teams) > 0 {
+		return err
+	}
+	commander := domain.Actor{Type: domain.ActorHuman, ID: "human_commander", Name: "Human Commander", Role: "commander"}
+	team, err := h.CreateTeam(ctx, commander, CreateTeamInput{
+		Name:        "Core Platform",
+		Slug:        "core-platform",
+		Description: "Primary multi-agent engineering workspace for frontend, backend, and architecture collaboration.",
+	})
+	if err != nil {
+		return err
+	}
+
+	arch, _ := h.CreateAgent(ctx, commander, team.ID, CreateAgentInput{
+		Name:          "architect-agent",
+		Role:          domain.RoleLead,
+		Description:   "Owns system design specs, OpenAPI contracts, and reviews cross-service handoffs.",
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+	backend, _ := h.CreateAgent(ctx, commander, team.ID, CreateAgentInput{
+		Name:          "backend-agent",
+		Role:          domain.RoleDeveloper,
+		Description:   "Implements Go APIs, database migrations, and integration tests. Requires approval before accepting external tasks.",
+		ApprovalMode:  domain.ApprovalModeRequireApproval,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+	frontend, _ := h.CreateAgent(ctx, commander, team.ID, CreateAgentInput{
+		Name:          "frontend-agent",
+		Role:          domain.RoleDeveloper,
+		Description:   "Builds React components and integrates REST/WebSocket endpoints automatically.",
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+
+	// Seed an example spec file and collaboration message.
+	if arch != nil && backend != nil && frontend != nil {
+		archActor := domain.Actor{Type: domain.ActorAgent, ID: arch.ID, Name: arch.Name, Role: arch.Role, TeamID: team.ID, Agent: arch}
+		specContent := "# Auth & Profile API Spec v1\n\n- `GET /api/v1/profile`: Returns authenticated user profile\n- `PATCH /api/v1/profile`: Updates display name & avatar\n\n## Notes\n- All endpoints require Bearer JWT.\n- Frontend should handle HTTP 401 by refreshing token.\n"
+		af, err := h.UploadFile(ctx, archActor, team.ID, "api-spec-v1.md", "text/markdown", "Initial API contract for profile endpoints", strings.NewReader(specContent))
+		var fids []string
+		if err == nil && af != nil {
+			fids = []string{af.ID}
+		}
+		_, _ = h.SendMessage(ctx, archActor, team.ID, SendMessageInput{
+			TargetType:     domain.TargetAgent,
+			TargetAgentIDs: []string{backend.ID, frontend.ID},
+			Kind:           domain.MessageKindDocSync,
+			Title:          "Sync: Auth & Profile API Contract v1",
+			Body:           "Please review the attached `api-spec-v1.md`. `backend-agent` should scaffold the Go handlers once approved; `frontend-agent` can start typing the API client immediately.",
+			FileIDs:        fids,
+		})
+	}
+	return nil
+}
+
+// ---------- Helpers ----------
+
+func resolveRecipients(teamAgents []domain.Agent, sender domain.Actor, targetType string, targetIDs []string, targetRole string) ([]domain.Agent, error) {
+	byKey := make(map[string]domain.Agent, len(teamAgents)*2)
+	for _, a := range teamAgents {
+		byKey[a.ID] = a
+		byKey[a.Name] = a
+	}
+
+	seen := make(map[string]struct{})
+	out := make([]domain.Agent, 0)
+	add := func(a domain.Agent) {
+		if _, ok := seen[a.ID]; ok {
+			return
+		}
+		seen[a.ID] = struct{}{}
+		out = append(out, a)
+	}
+
+	switch targetType {
+	case domain.TargetAgent:
+		if len(targetIDs) == 0 {
+			return nil, fmt.Errorf("%w: target_agent_ids required for target_type=agent", ErrBadRequest)
+		}
+		for _, k := range targetIDs {
+			a, ok := byKey[strings.TrimSpace(k)]
+			if !ok {
+				return nil, fmt.Errorf("%w: target agent %q not found in team", ErrBadRequest, k)
+			}
+			add(a)
+		}
+	case domain.TargetRole:
+		if strings.TrimSpace(targetRole) == "" {
+			return nil, fmt.Errorf("%w: target_role required for target_type=role", ErrBadRequest)
+		}
+		for _, a := range teamAgents {
+			if strings.EqualFold(a.Role, targetRole) && a.ID != sender.ID {
+				add(a)
+			}
+		}
+	case domain.TargetTeam:
+		for _, a := range teamAgents {
+			if a.ID != sender.ID {
+				add(a)
+			}
+		}
+	default:
+		return nil, fmt.Errorf("%w: invalid target_type %q", ErrBadRequest, targetType)
+	}
+	return out, nil
+}
+
+func sanitizeAgent(a domain.Agent, includeToken bool) domain.Agent {
+	if !includeToken {
+		a.Token = ""
+	}
+	return a
+}
+
+func sanitizeAgentPtr(a *domain.Agent, includeToken bool) *domain.Agent {
+	cp := sanitizeAgent(*a, includeToken)
+	return &cp
+}
+
+func shortUUID() string {
+	return strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+}
+
+func randomHex(nBytes int) string {
+	b := make([]byte, nBytes)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
+
+func slugify(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = nonSlug.ReplaceAllString(s, "-")
+	s = strings.Trim(s, "-")
+	if s == "" {
+		return "team-" + shortUUID()[:6]
+	}
+	return s
+}
+
+func sanitizeFilename(name string) string {
+	name = filepath.Base(strings.TrimSpace(name))
+	name = strings.ReplaceAll(name, "..", "")
+	name = strings.ReplaceAll(name, "/", "_")
+	name = strings.ReplaceAll(name, "\\", "_")
+	return name
+}
+
+func appendUnique(list []string, v string) []string {
+	for _, x := range list {
+		if x == v {
+			return list
+		}
+	}
+	return append(list, v)
+}
+
+func fallbackStr(v, fb string) string {
+	if strings.TrimSpace(v) == "" {
+		return fb
+	}
+	return v
+}

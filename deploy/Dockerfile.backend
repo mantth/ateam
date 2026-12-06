@@ -1,0 +1,16 @@
+FROM golang:1.24-alpine AS builder
+WORKDIR /src
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+COPY backend/ ./
+RUN CGO_ENABLED=0 go build -o /out/ateam-server ./cmd/ateam-server && \
+    CGO_ENABLED=0 go build -o /out/ateam ./cmd/ateam
+
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata
+WORKDIR /app
+COPY --from=builder /out/ateam-server /usr/local/bin/ateam-server
+COPY --from=builder /out/ateam /usr/local/bin/ateam
+VOLUME ["/app/data"]
+EXPOSE 8080
+ENTRYPOINT ["ateam-server"]

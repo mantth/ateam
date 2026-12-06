@@ -1,0 +1,23 @@
+# Binaries & build outputs
+bin/
+backend/bin/
+backend/ateam-server
+backend/ateam
+frontend/dist/
+frontend/node_modules/
+*.tsbuildinfo
+
+# Runtime data
+data/
+*.db
+*.db-wal
+*.db-shm
+
+# Environment
+.env
+.env.local
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/

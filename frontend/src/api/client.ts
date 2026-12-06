@@ -1,0 +1,165 @@
+import type { Agent, Approval, ArtifactFile, Feedback, HealthInfo, Message, Team } from '../types';
+
+const DEFAULT_TOKEN = 'ateam-commander-dev';
+
+export function getStoredToken(): string {
+  return localStorage.getItem('ateam_token') || DEFAULT_TOKEN;
+}
+
+export function setStoredToken(token: string) {
+  localStorage.setItem('ateam_token', token);
+}
+
+export function getApiBase(): string {
+  return '';
+}
+
+async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(init.headers);
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(init.body instanceof FormData) && !headers.has('Content-Type') && init.body) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
+  if (res.status === 204) {
+    return undefined as unknown as T;
+  }
+  const text = await res.text();
+  let data: unknown = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { error: text };
+  }
+  if (!res.ok) {
+    const msg = (data as { error?: string })?.error || `HTTP ${res.status}`;
+    throw new Error(msg);
+  }
+  return data as T;
+}
+
+export const api = {
+  health: () => request<HealthInfo>('/api/v1/health'),
+
+  listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
+  createTeam: (payload: { name: string; slug?: string; description?: string }) =>
+    request<Team>('/api/v1/teams', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteTeam: (teamId: string) =>
+    request<void>(`/api/v1/teams/${teamId}`, { method: 'DELETE' }),
+
+  listAgents: (teamId: string) =>
+    request<{ agents: Agent[] }>(`/api/v1/teams/${teamId}/agents`).then((r) => r.agents || []),
+  createAgent: (
+    teamId: string,
+    payload: {
+      name: string;
+      role: string;
+      permissions?: string[];
+      description?: string;
+      approval_mode: string;
+      approver_scope: string;
+    },
+  ) => request<Agent>(`/api/v1/teams/${teamId}/agents`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateAgent: (
+    teamId: string,
+    agentId: string,
+    payload: Partial<{
+      name: string;
+      role: string;
+      permissions: string[];
+      description: string;
+      approval_mode: string;
+      approver_scope: string;
+    }>,
+  ) => request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  rotateAgentToken: (teamId: string, agentId: string) =>
+    request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}/rotate-token`, { method: 'POST' }),
+  deleteAgent: (teamId: string, agentId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'DELETE' }),
+
+  listMessages: (teamId: string, limit = 60) =>
+    request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?limit=${limit}`).then((r) => r.messages || []),
+  sendMessage: (
+    teamId: string,
+    payload: {
+      target_type: 'agent' | 'role' | 'team';
+      target_agent_ids?: string[];
+      target_role?: string;
+      kind: string;
+      title: string;
+      body: string;
+      file_ids?: string[];
+      parent_id?: string;
+      force_approval?: boolean;
+      bypass_approval?: boolean;
+    },
+  ) => request<Message>(`/api/v1/teams/${teamId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+
+  listApprovals: (teamId: string, status = 'all') =>
+    request<{ approvals: Approval[] }>(`/api/v1/teams/${teamId}/approvals?status=${status}`).then(
+      (r) => r.approvals || [],
+    ),
+  reviewApproval: (
+    teamId: string,
+    approvalId: string,
+    payload: { decision: 'approved' | 'rejected' | 'changes_requested'; note?: string },
+  ) =>
+    request<Approval>(`/api/v1/teams/${teamId}/approvals/${approvalId}/review`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listFiles: (teamId: string) =>
+    request<{ files: ArtifactFile[] }>(`/api/v1/teams/${teamId}/files`).then((r) => r.files || []),
+  uploadFile: (teamId: string, file: File, description?: string) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    if (description) fd.append('description', description);
+    return request<ArtifactFile>(`/api/v1/teams/${teamId}/files`, { method: 'POST', body: fd });
+  },
+  uploadTextFile: (teamId: string, payload: { name: string; content: string; description?: string; content_type?: string }) =>
+    request<ArtifactFile>(`/api/v1/teams/${teamId}/files`, { method: 'POST', body: JSON.stringify(payload) }),
+  getFileContentText: async (teamId: string, fileId: string): Promise<string> => {
+    const token = getStoredToken();
+    const res = await fetch(`/api/v1/teams/${teamId}/files/${fileId}/content`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return res.text();
+  },
+  getFileDownloadUrl: (teamId: string, fileId: string) =>
+    `/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
+
+  listFeedbacks: (teamId: string, params: { message_id?: string; file_id?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (params.message_id) q.set('message_id', params.message_id);
+    if (params.file_id) q.set('file_id', params.file_id);
+    return request<{ feedbacks: Feedback[] }>(`/api/v1/teams/${teamId}/feedbacks?${q.toString()}`).then(
+      (r) => r.feedbacks || [],
+    );
+  },
+  createFeedback: (
+    teamId: string,
+    payload: { message_id?: string; file_id?: string; kind: string; content: string },
+  ) => request<Feedback>(`/api/v1/teams/${teamId}/feedbacks`, { method: 'POST', body: JSON.stringify(payload) }),
+};
+
+export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string; team_id: string; payload: unknown }) => void) {
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const token = encodeURIComponent(getStoredToken());
+  const url = `${proto}//${window.location.host}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
+  const ws = new WebSocket(url);
+  ws.onmessage = (evt) => {
+    try {
+      const parsed = JSON.parse(evt.data);
+      onEvent(parsed);
+    } catch {
+      // ignore non-json frames
+    }
+  };
+  return ws;
+}
