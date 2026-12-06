@@ -244,14 +244,17 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 		return jsonTextResult(af)
 	})
 
-	// 8. list_files
+	// 8. list_files (with server-side search & filtering)
 	type listFilesArgs struct {
-		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
-		Limit  int    `json:"limit,omitempty" jsonschema:"Max files to list (default 50)"`
+		TeamID   string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Query    string `json:"query,omitempty" jsonschema:"Case-insensitive search keyword matching filename, description, uploader, or content type"`
+		Name     string `json:"name,omitempty" jsonschema:"Optional filename substring filter"`
+		Uploader string `json:"uploader,omitempty" jsonschema:"Optional uploader name or ID filter"`
+		Limit    int    `json:"limit,omitempty" jsonschema:"Max files to list (default 50)"`
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "list_files",
-		Description: "List shared collaboration files in the team vault.",
+		Description: "List and search shared collaboration files in the team vault with optional query, filename, and uploader filters.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listFilesArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -262,11 +265,16 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 		if limit <= 0 {
 			limit = 50
 		}
-		files, err := hub.ListFiles(ctx, actor, teamID, limit)
+		files, err := hub.ListFiles(ctx, actor, teamID, service.ListFilesInput{
+			Query:    in.Query,
+			Name:     in.Name,
+			Uploader: in.Uploader,
+			Limit:    limit,
+		})
 		if err != nil {
 			return nil, nil, err
 		}
-		return jsonTextResult(map[string]any{"files": files})
+		return jsonTextResult(map[string]any{"count": len(files), "files": files})
 	})
 
 	// 9. download_file
@@ -371,7 +379,7 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "review_approval",
-		Description: "Approve, reject, or request changes on a pending approval item (requires approval.review permission).",
+		Description: "Approve, reject, or request changes on a pending approval item (honors target agent's approver_scope: human_only, human_or_agent, target_self, or any_member).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in reviewApprovalArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -394,7 +402,7 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 	// 13. update_my_policy
 	type updatePolicyArgs struct {
 		ApprovalMode  string `json:"approval_mode,omitempty" jsonschema:"Agent collaboration policy: auto or require_approval"`
-		ApproverScope string `json:"approver_scope,omitempty" jsonschema:"Who can approve: human_only or human_or_agent"`
+		ApproverScope string `json:"approver_scope,omitempty" jsonschema:"Who can approve: human_only, human_or_agent, target_self, or any_member"`
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "update_my_policy",
@@ -418,6 +426,97 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 			return nil, nil, err
 		}
 		return jsonTextResult(a)
+	})
+
+	// 14. search_messages
+	type searchMessagesArgs struct {
+		TeamID   string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Query    string `json:"query,omitempty" jsonschema:"Case-insensitive search keyword matching message title, body, or sender name"`
+		Kind     string `json:"kind,omitempty" jsonschema:"Optional kind filter: task, handoff, doc_sync, question, update, feedback_notice, approval_notice"`
+		Sender   string `json:"sender,omitempty" jsonschema:"Optional sender name or ID filter"`
+		SinceSeq int64  `json:"since_seq,omitempty" jsonschema:"Only return messages with seq > since_seq"`
+		Limit    int    `json:"limit,omitempty" jsonschema:"Max messages to return (default 30)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "search_messages",
+		Description: "Search and filter persisted team collaboration messages by keyword, kind, sender, or sequence cursor.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchMessagesArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 30
+		}
+		msgs, err := hub.ListMessages(ctx, actor, teamID, service.ListMessagesInput{
+			Query:    in.Query,
+			Kind:     in.Kind,
+			Sender:   in.Sender,
+			SinceSeq: in.SinceSeq,
+			Limit:    limit,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"count": len(msgs), "messages": msgs})
+	})
+
+	// 15. edit_message
+	type editMessageArgs struct {
+		TeamID    string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		MessageID string   `json:"message_id" jsonschema:"ID of the message to edit"`
+		Title     *string  `json:"title,omitempty" jsonschema:"Updated title"`
+		Body      *string  `json:"body,omitempty" jsonschema:"Updated Markdown body"`
+		Kind      *string  `json:"kind,omitempty" jsonschema:"Updated kind"`
+		FileIDs   []string `json:"file_ids,omitempty" jsonschema:"Updated list of attached file IDs"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "edit_message",
+		Description: "Edit an existing message's title, body, kind, or file attachments (allowed for the message author, human commander, or team lead).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in editMessageArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.MessageID) == "" {
+			return nil, nil, fmt.Errorf("message_id is required")
+		}
+		msg, err := hub.UpdateMessage(ctx, actor, teamID, in.MessageID, service.UpdateMessageInput{
+			Title:   in.Title,
+			Body:    in.Body,
+			Kind:    in.Kind,
+			FileIDs: in.FileIDs,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(msg)
+	})
+
+	// 16. delete_message
+	type deleteMessageArgs struct {
+		TeamID    string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		MessageID string `json:"message_id" jsonschema:"ID of the message to delete"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "delete_message",
+		Description: "Delete a collaboration message and its deliveries/approvals/feedbacks (allowed for the message author, human commander, or team lead).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in deleteMessageArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.MessageID) == "" {
+			return nil, nil, fmt.Errorf("message_id is required")
+		}
+		if err := hub.DeleteMessage(ctx, actor, teamID, in.MessageID); err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"deleted": true, "message_id": in.MessageID})
 	})
 
 	return srv

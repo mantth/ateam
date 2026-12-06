@@ -15,6 +15,7 @@ import {
 import { api } from '../api/client';
 import {
   ALL_PERMISSIONS,
+  APPROVER_SCOPE_OPTIONS,
   ROLE_PRESETS,
   type Agent,
   type ApprovalMode,
@@ -42,7 +43,7 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
   const [perms, setPerms] = useState<string[]>(ROLE_PRESETS.developer.permissions);
   const [description, setDescription] = useState('');
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>('auto');
-  const [approverScope, setApproverScope] = useState<ApproverScope>('human_or_agent');
+  const [approverScope, setApproverScope] = useState<ApproverScope>('any_member');
 
   const handleRoleChange = (nextRole: string) => {
     setRole(nextRole);
@@ -96,12 +97,10 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
     }
   };
 
-  const handleToggleScope = async (agent: Agent) => {
+  const handleChangeScope = async (agent: Agent, nextScope: ApproverScope) => {
     setBusyId(agent.id);
     setError('');
     try {
-      const nextScope: ApproverScope =
-        agent.approver_scope === 'human_only' ? 'human_or_agent' : 'human_only';
       await api.updateAgent(team.id, agent.id, { approver_scope: nextScope });
       onRefresh();
     } catch (err) {
@@ -248,8 +247,11 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
                 onChange={(e) => setApproverScope(e.target.value as ApproverScope)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500"
               >
-                <option value="human_or_agent">人工或具备审批权的 Agent（Reviewer/Lead）</option>
-                <option value="human_only">仅限人工审批（Human Commander）</option>
+                {APPROVER_SCOPE_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
           </div>
@@ -381,21 +383,25 @@ export function AgentRoster({ team, agents, onRefresh }: Props) {
                       <div className="text-[11px] text-slate-500">
                         {isAuto
                           ? '发往此 Agent 的协作消息自动进入其持久收件箱'
-                          : agent.approver_scope === 'human_only'
-                            ? '需人工审批后方可投递给此 Agent'
-                            : '需人工或 Reviewer Agent 审批后方可投递'}
+                          : APPROVER_SCOPE_OPTIONS.find((o) => o.value === agent.approver_scope)?.desc ||
+                            '需审批通过后方可投递'}
                       </div>
                     </div>
                   </div>
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
                     {!isAuto && (
-                      <button
+                      <select
                         disabled={busyId === agent.id}
-                        onClick={() => handleToggleScope(agent)}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-600 hover:bg-slate-100"
+                        value={agent.approver_scope}
+                        onChange={(e) => handleChangeScope(agent, e.target.value as ApproverScope)}
+                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-500"
                       >
-                        {agent.approver_scope === 'human_only' ? '切为人工/Agent可审' : '切为仅人工可审'}
-                      </button>
+                        {APPROVER_SCOPE_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
                     )}
                     <button
                       disabled={busyId === agent.id}

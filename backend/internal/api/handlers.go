@@ -153,8 +153,12 @@ func (s *Server) handleDeleteAgent(w http.ResponseWriter, r *http.Request) {
 // ---------- Files ----------
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
-	limit := parseIntQuery(r, "limit", 100)
-	files, err := s.hub.ListFiles(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), limit)
+	files, err := s.hub.ListFiles(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), service.ListFilesInput{
+		Query:    r.URL.Query().Get("q"),
+		Name:     r.URL.Query().Get("name"),
+		Uploader: r.URL.Query().Get("uploader"),
+		Limit:    parseIntQuery(r, "limit", 100),
+	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -269,10 +273,14 @@ func (s *Server) handleDownloadFile(w http.ResponseWriter, r *http.Request) {
 // ---------- Messages ----------
 
 func (s *Server) handleListMessages(w http.ResponseWriter, r *http.Request) {
-	sinceSeq := parseInt64Query(r, "since_seq", 0)
-	limit := parseIntQuery(r, "limit", 50)
-	parentID := r.URL.Query().Get("parent_id")
-	msgs, err := s.hub.ListMessages(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), sinceSeq, limit, parentID)
+	msgs, err := s.hub.ListMessages(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), service.ListMessagesInput{
+		Query:    r.URL.Query().Get("q"),
+		Kind:     r.URL.Query().Get("kind"),
+		Sender:   r.URL.Query().Get("sender"),
+		SinceSeq: parseInt64Query(r, "since_seq", 0),
+		Limit:    parseIntQuery(r, "limit", 50),
+		ParentID: r.URL.Query().Get("parent_id"),
+	})
 	if err != nil {
 		writeServiceError(w, err)
 		return
@@ -301,6 +309,28 @@ func (s *Server) handleGetMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, msg)
+}
+
+func (s *Server) handleUpdateMessage(w http.ResponseWriter, r *http.Request) {
+	var in service.UpdateMessageInput
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json body")
+		return
+	}
+	msg, err := s.hub.UpdateMessage(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), r.PathValue("messageID"), in)
+	if err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, msg)
+}
+
+func (s *Server) handleDeleteMessage(w http.ResponseWriter, r *http.Request) {
+	if err := s.hub.DeleteMessage(r.Context(), actorFromCtx(r.Context()), r.PathValue("teamID"), r.PathValue("messageID")); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // ---------- Durable Inbox ----------

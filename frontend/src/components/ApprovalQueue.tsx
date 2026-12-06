@@ -9,7 +9,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Approval, Team } from '../types';
+import { APPROVER_SCOPE_OPTIONS, type Approval, type Team } from '../types';
 
 interface Props {
   team: Team;
@@ -111,7 +111,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
                     <ShieldAlert className="h-3 w-3" />
-                    {ap.approver_scope === 'human_only' ? '仅人工审批' : '人工或审核Agent可审'}
+                    {APPROVER_SCOPE_OPTIONS.find((o) => o.value === ap.approver_scope)?.label || ap.approver_scope}
                   </span>
                 </div>
                 <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">

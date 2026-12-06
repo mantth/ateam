@@ -68,7 +68,7 @@ export default function App() {
     try {
       const [ag, ms, ap, fl] = await Promise.all([
         api.listAgents(teamId),
-        api.listMessages(teamId, 80),
+        api.listMessages(teamId, { limit: 80 }),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
       ]);

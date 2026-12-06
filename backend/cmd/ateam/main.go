@@ -99,6 +99,12 @@ func main() {
 		err = c.cmdAgents(subArgs)
 	case "send":
 		err = c.cmdSend(subArgs)
+	case "search":
+		err = c.cmdSearch(subArgs)
+	case "edit":
+		err = c.cmdEditMessage(subArgs)
+	case "delete":
+		err = c.cmdDeleteMessage(subArgs)
 	case "inbox":
 		err = c.cmdInbox(subArgs)
 	case "watch":
@@ -141,6 +147,9 @@ Commands:
   teams          Manage teams (list | create)
   agents         Manage team agents (list | create | policy)
   send           Send collaboration message/handoff with optional file upload
+  search         Search persisted team messages (--q, --kind, --sender)
+  edit           Edit an existing message (author/human/lead)
+  delete         Delete a message (author/human/lead)
   inbox          Pull persistent inbox (supports offline recovery & replay)
   watch          Continuously watch for incoming messages with heartbeat
   ack            Acknowledge a delivery as processed
@@ -300,7 +309,7 @@ func (c *cliClient) cmdAgents(args []string) error {
 		role := fs.String("role", "developer", "Role (lead|developer|reviewer|observer)")
 		desc := fs.String("desc", "", "Description")
 		approval := fs.String("approval", "auto", "Approval mode (auto|require_approval)")
-		scope := fs.String("scope", "human_or_agent", "Approver scope (human_only|human_or_agent)")
+		scope := fs.String("scope", "any_member", "Approver scope (human_only|human_or_agent|target_self|any_member)")
 		_ = fs.Parse(args[1:])
 		raw, err := c.doJSON(http.MethodPost, "/api/v1/teams/"+teamID+"/agents", map[string]any{
 			"name":           *name,
@@ -317,7 +326,7 @@ func (c *cliClient) cmdAgents(args []string) error {
 		fs := flag.NewFlagSet("agents policy", flag.ExitOnError)
 		agentID := fs.String("agent", "", "Agent ID or name")
 		approval := fs.String("approval", "", "auto|require_approval")
-		scope := fs.String("scope", "", "human_only|human_or_agent")
+		scope := fs.String("scope", "", "human_only|human_or_agent|target_self|any_member")
 		_ = fs.Parse(args[1:])
 		payload := map[string]any{}
 		if *approval != "" {
@@ -392,6 +401,85 @@ func (c *cliClient) cmdSend(args []string) error {
 		return err
 	}
 	return c.printRaw(raw)
+}
+
+func (c *cliClient) cmdSearch(args []string) error {
+	teamID, err := c.resolveTeamID()
+	if err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("search", flag.ExitOnError)
+	query := fs.String("q", "", "Search keyword")
+	kind := fs.String("kind", "", "Filter by message kind")
+	sender := fs.String("sender", "", "Filter by sender name or ID")
+	limit := fs.Int("limit", 30, "Max results")
+	_ = fs.Parse(args)
+
+	q := url.Values{}
+	if *query != "" {
+		q.Set("q", *query)
+	}
+	if *kind != "" {
+		q.Set("kind", *kind)
+	}
+	if *sender != "" {
+		q.Set("sender", *sender)
+	}
+	q.Set("limit", fmt.Sprintf("%d", *limit))
+	raw, err := c.doJSON(http.MethodGet, "/api/v1/teams/"+teamID+"/messages?"+q.Encode(), nil)
+	if err != nil {
+		return err
+	}
+	return c.printRaw(raw)
+}
+
+func (c *cliClient) cmdEditMessage(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: ateam edit <message_id> [--title '...'] [--body '...'] [--kind '...']")
+	}
+	teamID, err := c.resolveTeamID()
+	if err != nil {
+		return err
+	}
+	msgID := args[0]
+	fs := flag.NewFlagSet("edit", flag.ExitOnError)
+	title := fs.String("title", "", "New title")
+	body := fs.String("body", "", "New body")
+	kind := fs.String("kind", "", "New kind")
+	_ = fs.Parse(args[1:])
+
+	payload := map[string]any{}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "title":
+			payload["title"] = *title
+		case "body":
+			payload["body"] = *body
+		case "kind":
+			payload["kind"] = *kind
+		}
+	})
+	raw, err := c.doJSON(http.MethodPatch, fmt.Sprintf("/api/v1/teams/%s/messages/%s", teamID, msgID), payload)
+	if err != nil {
+		return err
+	}
+	return c.printRaw(raw)
+}
+
+func (c *cliClient) cmdDeleteMessage(args []string) error {
+	if len(args) == 0 {
+		return fmt.Errorf("usage: ateam delete <message_id>")
+	}
+	teamID, err := c.resolveTeamID()
+	if err != nil {
+		return err
+	}
+	_, err = c.doJSON(http.MethodDelete, fmt.Sprintf("/api/v1/teams/%s/messages/%s", teamID, args[0]), nil)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("deleted message_id=%s\n", args[0])
+	return nil
 }
 
 func (c *cliClient) cmdInbox(args []string) error {
@@ -516,7 +604,30 @@ func (c *cliClient) cmdFiles(args []string) error {
 		return err
 	}
 	if len(args) == 0 || args[0] == "list" {
-		raw, err := c.doJSON(http.MethodGet, "/api/v1/teams/"+teamID+"/files", nil)
+		q := url.Values{}
+		if len(args) > 1 {
+			fs := flag.NewFlagSet("files list", flag.ExitOnError)
+			query := fs.String("q", "", "Search keyword")
+			name := fs.String("name", "", "Filename filter")
+			uploader := fs.String("uploader", "", "Uploader filter")
+			limit := fs.Int("limit", 50, "Max results")
+			_ = fs.Parse(args[1:])
+			if *query != "" {
+				q.Set("q", *query)
+			}
+			if *name != "" {
+				q.Set("name", *name)
+			}
+			if *uploader != "" {
+				q.Set("uploader", *uploader)
+			}
+			q.Set("limit", fmt.Sprintf("%d", *limit))
+		}
+		path := "/api/v1/teams/" + teamID + "/files"
+		if enc := q.Encode(); enc != "" {
+			path += "?" + enc
+		}
+		raw, err := c.doJSON(http.MethodGet, path, nil)
 		if err != nil {
 			return err
 		}

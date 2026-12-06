@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/songsong/ateam/backend/internal/domain"
@@ -263,16 +264,36 @@ func (s *Store) GetFile(ctx context.Context, teamID, fileID string) (*domain.Art
 	return &f, nil
 }
 
-func (s *Store) ListFiles(ctx context.Context, teamID string, limit int) ([]domain.ArtifactFile, error) {
+type FileFilter struct {
+	TeamID   string
+	Query    string
+	Name     string
+	Uploader string
+	Limit    int
+}
+
+func (s *Store) ListFiles(ctx context.Context, f FileFilter) ([]domain.ArtifactFile, error) {
+	limit := f.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 100
 	}
+	q := s.db.WithContext(ctx).Where("team_id = ?", f.TeamID)
+	if kw := strings.TrimSpace(strings.ToLower(f.Query)); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where(
+			"LOWER(name) LIKE ? OR LOWER(description) LIKE ? OR LOWER(uploader_name) LIKE ? OR LOWER(content_type) LIKE ?",
+			like, like, like, like,
+		)
+	}
+	if name := strings.TrimSpace(strings.ToLower(f.Name)); name != "" {
+		q = q.Where("LOWER(name) LIKE ?", "%"+name+"%")
+	}
+	if up := strings.TrimSpace(strings.ToLower(f.Uploader)); up != "" {
+		q = q.Where("LOWER(uploader_name) = ? OR uploader_id = ?", up, f.Uploader)
+	}
+
 	var models []FileModel
-	if err := s.db.WithContext(ctx).
-		Where("team_id = ?", teamID).
-		Order("created_at DESC").
-		Limit(limit).
-		Find(&models).Error; err != nil {
+	if err := q.Order("created_at DESC").Limit(limit).Find(&models).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.ArtifactFile, 0, len(models))
@@ -425,16 +446,41 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 	return &msg, nil
 }
 
-func (s *Store) ListMessages(ctx context.Context, teamID string, sinceSeq int64, limit int, parentID string) ([]domain.Message, error) {
+type MessageFilter struct {
+	TeamID   string
+	Query    string
+	Kind     string
+	Sender   string
+	SinceSeq int64
+	Limit    int
+	ParentID string
+}
+
+func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Message, error) {
+	limit := f.Limit
 	if limit <= 0 || limit > 200 {
 		limit = 50
 	}
-	q := s.db.WithContext(ctx).Where("team_id = ?", teamID)
+	q := s.db.WithContext(ctx).Where("team_id = ?", f.TeamID)
+	if kw := strings.TrimSpace(strings.ToLower(f.Query)); kw != "" {
+		like := "%" + kw + "%"
+		q = q.Where(
+			"LOWER(title) LIKE ? OR LOWER(body) LIKE ? OR LOWER(sender_name) LIKE ?",
+			like, like, like,
+		)
+	}
+	if kind := strings.TrimSpace(f.Kind); kind != "" && kind != "all" {
+		q = q.Where("kind = ?", kind)
+	}
+	if sender := strings.TrimSpace(strings.ToLower(f.Sender)); sender != "" {
+		q = q.Where("LOWER(sender_name) = ? OR sender_id = ?", sender, f.Sender)
+	}
+
 	switch {
-	case parentID != "":
-		q = q.Where("parent_id = ? AND seq > ?", parentID, sinceSeq).Order("seq ASC")
-	case sinceSeq > 0:
-		q = q.Where("seq > ?", sinceSeq).Order("seq ASC")
+	case f.ParentID != "":
+		q = q.Where("parent_id = ? AND seq > ?", f.ParentID, f.SinceSeq).Order("seq ASC")
+	case f.SinceSeq > 0:
+		q = q.Where("seq > ?", f.SinceSeq).Order("seq ASC")
 	default:
 		q = q.Order("seq DESC")
 	}
@@ -450,6 +496,48 @@ func (s *Store) ListMessages(ctx context.Context, teamID string, sinceSeq int64,
 		out = append(out, msg)
 	}
 	return out, nil
+}
+
+func (s *Store) UpdateMessage(ctx context.Context, msg *domain.Message) error {
+	fileIDsJSON, _ := json.Marshal(msg.FileIDs)
+	res := s.db.WithContext(ctx).Model(&MessageModel{}).
+		Where("team_id = ? AND id = ?", msg.TeamID, msg.ID).
+		Updates(map[string]any{
+			"title":         msg.Title,
+			"body":          msg.Body,
+			"kind":          msg.Kind,
+			"file_ids_json": string(fileIDsJSON),
+			"edited_at":     msg.EditedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteMessage(ctx context.Context, teamID, messageID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("team_id = ? AND message_id = ?", teamID, messageID).Delete(&FeedbackModel{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("team_id = ? AND message_id = ?", teamID, messageID).Delete(&ApprovalModel{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("team_id = ? AND message_id = ?", teamID, messageID).Delete(&DeliveryModel{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("team_id = ? AND id = ?", teamID, messageID).Delete(&MessageModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Store) hydrateMessage(ctx context.Context, m *domain.Message) error {

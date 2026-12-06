@@ -340,3 +340,183 @@ func TestMCPProtocolFlow(t *testing.T) {
 		t.Fatalf("expected MCP poll_inbox to contain 'Hello via Official MCP SDK', got %s", textOut)
 	}
 }
+
+func TestMessageEditDeleteAndSearch(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "edit_search.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "SearchTeam"})
+	dev1, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "dev-one", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	dev2, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "dev-two", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+
+	// Upload 2 distinct files & test server-side file search.
+	_, err := hub.UploadFile(ctx, agentActor(dev1), team.ID, "openapi-auth.yaml", "text/yaml", "OAuth2 login contract", strings.NewReader("openapi: 3.1.0"))
+	if err != nil {
+		t.Fatalf("upload file 1: %v", err)
+	}
+	_, err = hub.UploadFile(ctx, agentActor(dev2), team.ID, "billing-schema.sql", "text/sql", "Invoice tables", strings.NewReader("CREATE TABLE invoices;"))
+	if err != nil {
+		t.Fatalf("upload file 2: %v", err)
+	}
+
+	authFiles, err := hub.ListFiles(ctx, agentActor(dev2), team.ID, service.ListFilesInput{Query: "oauth2"})
+	if err != nil || len(authFiles) != 1 || authFiles[0].Name != "openapi-auth.yaml" {
+		t.Fatalf("expected 1 file matching 'oauth2', got %+v (err=%v)", authFiles, err)
+	}
+	byUploader, err := hub.ListFiles(ctx, agentActor(dev1), team.ID, service.ListFilesInput{Uploader: "dev-two"})
+	if err != nil || len(byUploader) != 1 || byUploader[0].Name != "billing-schema.sql" {
+		t.Fatalf("expected 1 file by dev-two, got %+v (err=%v)", byUploader, err)
+	}
+
+	// Send 2 messages & test server-side message search.
+	m1, err := hub.SendMessage(ctx, agentActor(dev1), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Kind:       domain.MessageKindDocSync,
+		Title:      "Auth API Draft",
+		Body:       "Initial JWT flow",
+	})
+	if err != nil {
+		t.Fatalf("send m1: %v", err)
+	}
+	_, err = hub.SendMessage(ctx, agentActor(dev2), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Kind:       domain.MessageKindUpdate,
+		Title:      "Billing Migration",
+		Body:       "Added invoice index",
+	})
+	if err != nil {
+		t.Fatalf("send m2: %v", err)
+	}
+
+	// Non-author developer cannot edit or delete m1.
+	newBody := "hijacked"
+	if _, err := hub.UpdateMessage(ctx, agentActor(dev2), team.ID, m1.ID, service.UpdateMessageInput{Body: &newBody}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for non-author edit, got %v", err)
+	}
+	if err := hub.DeleteMessage(ctx, agentActor(dev2), team.ID, m1.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for non-author delete, got %v", err)
+	}
+
+	// Author edits m1 -> EditedAt populated and new content searchable.
+	editedTitle := "Auth API Final v2"
+	editedBody := "Updated JWT refresh rotation flow"
+	updated, err := hub.UpdateMessage(ctx, agentActor(dev1), team.ID, m1.ID, service.UpdateMessageInput{
+		Title: &editedTitle,
+		Body:  &editedBody,
+	})
+	if err != nil {
+		t.Fatalf("author edit failed: %v", err)
+	}
+	if updated.EditedAt == nil || updated.Title != editedTitle || updated.Body != editedBody {
+		t.Fatalf("unexpected edited message: %+v", updated)
+	}
+
+	foundMsgs, err := hub.ListMessages(ctx, agentActor(dev2), team.ID, service.ListMessagesInput{
+		Query: "rotation",
+		Kind:  domain.MessageKindDocSync,
+	})
+	if err != nil || len(foundMsgs) != 1 || foundMsgs[0].ID != m1.ID {
+		t.Fatalf("expected 1 message matching 'rotation', got %+v (err=%v)", foundMsgs, err)
+	}
+
+	// Author deletes m1 -> no longer retrievable.
+	if err := hub.DeleteMessage(ctx, agentActor(dev1), team.ID, m1.ID); err != nil {
+		t.Fatalf("author delete failed: %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(dev1), team.ID, m1.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound after delete, got %v", err)
+	}
+}
+
+func TestPeerDeveloperApprovalUnlock(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "peer_unlock.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "PeerTeam"})
+	devSender, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "dev-frontend",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	devTarget, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "dev-backend",
+		Role:          domain.RoleDeveloper,
+		ApprovalMode:  domain.ApprovalModeRequireApproval,
+		ApproverScope: domain.ApproverScopeAnyMember,
+	})
+	devPeer, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "dev-qa",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+
+	// Neither developer has approval.review, yet under any_member peers CAN unlock without lead!
+	_, err := hub.SendMessage(ctx, agentActor(devSender), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{devTarget.Name},
+		Kind:           domain.MessageKindHandoff,
+		Title:          "Peer Handoff",
+		Body:           "Ready for backend integration",
+	})
+	if err != nil {
+		t.Fatalf("send handoff: %v", err)
+	}
+
+	apps, err := hub.ListApprovals(ctx, agentActor(devPeer), team.ID, domain.ApprovalPending, 10)
+	if err != nil || len(apps) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d (err=%v)", len(apps), err)
+	}
+
+	// Sender CANNOT unilaterally self-approve its own outgoing message.
+	if _, err := hub.ReviewApproval(ctx, agentActor(devSender), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for sender self-approving outgoing message, got %v", err)
+	}
+
+	// Peer developer (no approval.review perm!) CAN approve and unlock devTarget!
+	if _, err := hub.ReviewApproval(ctx, agentActor(devPeer), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+		Note:     "Peer dev reviewed and unlocked",
+	}); err != nil {
+		t.Fatalf("peer developer approval failed: %v", err)
+	}
+
+	inbox, err := hub.PollInbox(ctx, agentActor(devTarget), team.ID, "", 0, false, true, 10, true)
+	if err != nil || len(inbox) != 1 {
+		t.Fatalf("expected unlocked message in target developer inbox, got %d (err=%v)", len(inbox), err)
+	}
+
+	// Also test target_self scope: only target agent itself (or reviewer/human), NOT arbitrary peer dev.
+	scope := domain.ApproverScopeTargetSelf
+	if _, err := hub.UpdateAgent(ctx, agentActor(devTarget), team.ID, devTarget.ID, service.UpdateAgentInput{
+		ApproverScope: &scope,
+	}); err != nil {
+		t.Fatalf("update scope to target_self: %v", err)
+	}
+	_, _ = hub.SendMessage(ctx, agentActor(devSender), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{devTarget.Name},
+		Title:          "Target Self Check",
+		Body:           "Accept if ready",
+	})
+	apps2, _ := hub.ListApprovals(ctx, agentActor(devTarget), team.ID, domain.ApprovalPending, 10)
+	if len(apps2) != 1 {
+		t.Fatalf("expected 1 pending approval for target_self, got %d", len(apps2))
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(devPeer), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for unrelated peer under target_self, got %v", err)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(devTarget), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+		Note:     "Accepted by target agent itself",
+	}); err != nil {
+		t.Fatalf("target_self approval by recipient failed: %v", err)
+	}
+}

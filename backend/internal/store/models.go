@@ -78,10 +78,11 @@ type MessageModel struct {
 	Title              string    `gorm:"type:text;not null;default:''"`
 	Body               string    `gorm:"type:text;not null"`
 	FileIDsJSON        string    `gorm:"column:file_ids_json;type:text;not null;default:'[]'"`
-	ParentID           string    `gorm:"type:text;not null;default:'';index:idx_messages_parent"`
-	MetadataJSON       string    `gorm:"column:metadata_json;type:text;not null;default:'{}'"`
-	CreatedAt          time.Time `gorm:"not null"`
-	Team               TeamModel `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	ParentID           string     `gorm:"type:text;not null;default:'';index:idx_messages_parent"`
+	MetadataJSON       string     `gorm:"column:metadata_json;type:text;not null;default:'{}'"`
+	EditedAt           *time.Time
+	CreatedAt          time.Time  `gorm:"not null"`
+	Team               TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 func (MessageModel) TableName() string { return "messages" }
@@ -234,6 +235,7 @@ func (m MessageModel) toDomain() domain.Message {
 		FileIDs:        fileIDs,
 		ParentID:       m.ParentID,
 		Metadata:       meta,
+		EditedAt:       m.EditedAt,
 		CreatedAt:      m.CreatedAt.UTC(),
 	}
 }

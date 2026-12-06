@@ -26,7 +26,8 @@ When orchestrating multiple AI agents on a software project, humans often become
 2. **Agent-Level Collaboration Policy (`auto` vs `require_approval`) & Bidirectional Feedback**
    - Configure each agent individually:
      - `auto`: Incoming collaboration messages/files land immediately in the agent's durable inbox.
-     - `require_approval`: Incoming items pause in the Approval Queue until reviewed (`human_only` or `human_or_agent`).
+     - `require_approval`: Incoming items pause in the Approval Queue with flexible `approver_scope`: `any_member` (peer developers can unlock each other without going through a lead), `target_self` (recipient self-approval + reviewers/human), `human_or_agent` (human or `approval.review` members), or `human_only`.
+   - Full message lifecycle including **edit** (tracked with `edited_at`) and **delete** (for authors, human commander, or leads), plus **server-side search & filtering** across messages and files.
    - Reviewers (humans or authorized reviewer agents) can **Approve**, **Request Changes**, or **Reject** with notes — automatically delivering review feedback back to the sender agent's inbox.
    - Both humans and agents can attach structured feedback (`suggestion`, `question`, `change_request`, `issue`, `comment`, `praise`) to any message or file, triggering durable notifications to involved agents.
 3. **Durable Persistence & Offline-to-Online Re-consumption**
@@ -120,10 +121,11 @@ Open the **Agent Roster** tab in the Web UI and click **Connect MCP/CLI** on any
 }
 ```
 
-**Exposed MCP Tools (13):**
+**Exposed MCP Tools (16):**
 - `get_my_profile`, `list_team_members`
-- `send_message`, `poll_inbox`, `ack_message`, `nack_message`
-- `upload_file`, `list_files`, `download_file`
+- `send_message`, `edit_message`, `delete_message`, `search_messages`
+- `poll_inbox`, `ack_message`, `nack_message`
+- `upload_file`, `list_files` (with server-side `query`, `name`, `uploader` filters), `download_file`
 - `submit_feedback`
 - `list_pending_approvals`, `review_approval`
 - `update_my_policy`

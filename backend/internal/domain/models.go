@@ -75,8 +75,19 @@ const (
 // Who is allowed to review approval requests for an agent.
 const (
 	ApproverScopeHumanOnly    = "human_only"
-	ApproverScopeHumanOrAgent = "human_or_agent"
+	ApproverScopeHumanOrAgent = "human_or_agent" // Human or team agents with approval.review permission
+	ApproverScopeTargetSelf   = "target_self"    // Human, approval.review agents, or the target recipient agent itself
+	ApproverScopeAnyMember    = "any_member"     // Human or any non-sender agent in the same team (developers can unlock each other)
 )
+
+func IsValidApproverScope(scope string) bool {
+	switch scope {
+	case ApproverScopeHumanOnly, ApproverScopeHumanOrAgent, ApproverScopeTargetSelf, ApproverScopeAnyMember:
+		return true
+	default:
+		return false
+	}
+}
 
 // Delivery lifecycle statuses.
 const (
@@ -205,6 +216,7 @@ type Message struct {
 	Metadata       map[string]any `json:"metadata,omitempty"`
 	Deliveries     []Delivery     `json:"deliveries,omitempty"`
 	Feedbacks      []Feedback     `json:"feedbacks,omitempty"`
+	EditedAt       *time.Time     `json:"edited_at,omitempty"`
 	CreatedAt      time.Time      `json:"created_at"`
 }
 

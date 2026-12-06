@@ -73,6 +73,8 @@ func (s *Server) registerRoutes() {
 	s.mux.Handle("GET /api/v1/teams/{teamID}/messages", auth(http.HandlerFunc(s.handleListMessages)))
 	s.mux.Handle("POST /api/v1/teams/{teamID}/messages", auth(http.HandlerFunc(s.handleSendMessage)))
 	s.mux.Handle("GET /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleGetMessage)))
+	s.mux.Handle("PATCH /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleUpdateMessage)))
+	s.mux.Handle("DELETE /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleDeleteMessage)))
 
 	// Durable Inbox (Offline/Online Redelivery & Ack)
 	s.mux.Handle("GET /api/v1/teams/{teamID}/inbox", auth(http.HandlerFunc(s.handlePollInbox)))

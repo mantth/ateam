@@ -7,6 +7,8 @@ import {
   Plus,
   Check,
   Copy,
+  Search,
+  X,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { ArtifactFile, Feedback, Team } from '../types';
@@ -29,8 +31,33 @@ export function FileVault({ team, files, onRefresh }: Props) {
   const [docDesc, setDocDesc] = useState('');
   const [docBody, setDocBody] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchedFiles, setSearchedFiles] = useState<ArtifactFile[] | null>(null);
   const [error, setError] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setSearchedFiles(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await api.listFiles(team.id, { q, limit: 100 });
+        if (!cancelled) setSearchedFiles(res);
+      } catch (err) {
+        if (!cancelled) setError((err as Error).message);
+      }
+    }, 200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [team.id, searchQuery, files]);
+
+  const displayedFiles = searchQuery.trim() ? searchedFiles ?? [] : files;
 
   useEffect(() => {
     if (!selected && files.length > 0) {
@@ -191,9 +218,27 @@ export function FileVault({ team, files, onRefresh }: Props) {
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-        {/* File List */}
-        <div className="space-y-2 lg:col-span-5">
-          {files.map((f) => {
+        {/* File List + Search */}
+        <div className="space-y-2.5 lg:col-span-5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="服务端检索文件名、描述或上传者..."
+              className="w-full rounded-xl border border-slate-200 bg-white py-2 pl-8 pr-8 text-xs outline-none focus:border-indigo-500"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {displayedFiles.map((f) => {
             const active = selected?.id === f.id;
             return (
               <div
@@ -241,9 +286,9 @@ export function FileVault({ team, files, onRefresh }: Props) {
               </div>
             );
           })}
-          {files.length === 0 && (
+          {displayedFiles.length === 0 && (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-xs text-slate-500">
-              当前团队还没有协作文件。
+              {searchQuery.trim() ? '未检索到匹配的协作文件。' : '当前团队还没有协作文件。'}
             </div>
           )}
         </div>

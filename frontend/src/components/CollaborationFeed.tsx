@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Send,
   Paperclip,
@@ -12,6 +12,10 @@ import {
   Loader2,
   X,
   Upload,
+  Search,
+  Pencil,
+  Trash2,
+  Check,
 } from 'lucide-react';
 import { api } from '../api/client';
 import type { Agent, ArtifactFile, Delivery, Message, Team } from '../types';
@@ -55,12 +59,91 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
 
+  // Server-side search & filter
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchKind, setSearchKind] = useState('all');
+  const [filteredMessages, setFilteredMessages] = useState<Message[] | null>(null);
+  const [searching, setSearching] = useState(false);
+
+  // Message edit state
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editBody, setEditBody] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+
   // Per-message bidirectional feedback composer
   const [fbText, setFbText] = useState<Record<string, string>>({});
   const [fbKind, setFbKind] = useState<Record<string, string>>({});
   const [fbBusy, setFbBusy] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isFiltering = searchQuery.trim() !== '' || searchKind !== 'all';
+
+  useEffect(() => {
+    if (!isFiltering) {
+      setFilteredMessages(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      setSearching(true);
+      try {
+        const res = await api.listMessages(team.id, {
+          q: searchQuery.trim() || undefined,
+          kind: searchKind !== 'all' ? searchKind : undefined,
+          limit: 80,
+        });
+        if (!cancelled) setFilteredMessages(res);
+      } catch (err) {
+        if (!cancelled) setError((err as Error).message);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [team.id, searchQuery, searchKind, isFiltering, messages]);
+
+  const displayedMessages = isFiltering ? filteredMessages ?? [] : messages;
+
+  const startEdit = (msg: Message) => {
+    setEditingId(msg.id);
+    setEditTitle(msg.title);
+    setEditBody(msg.body);
+  };
+
+  const handleSaveEdit = async (msgId: string) => {
+    setEditBusy(true);
+    setError('');
+    try {
+      await api.updateMessage(team.id, msgId, {
+        title: editTitle,
+        body: editBody,
+      });
+      setEditingId(null);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setEditBusy(false);
+    }
+  };
+
+  const handleDeleteMessage = async (msg: Message) => {
+    if (!confirm(`确定删除消息 #${msg.seq}「${msg.title || msg.id}」吗？关联投递与审批将一并清理。`)) {
+      return;
+    }
+    setError('');
+    try {
+      await api.deleteMessage(team.id, msg.id);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
 
   const toggleTargetAgent = (id: string) => {
     setSelectedAgents((prev) =>
@@ -343,9 +426,49 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
         </div>
       </form>
 
+      {/* Server-side Message Search & Filter */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-2xs">
+        <div className="relative flex-1 min-w-52">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+          <input
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="服务端检索消息标题、正文或发送者..."
+            className="w-full rounded-xl border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-8 text-xs outline-none focus:border-indigo-500 focus:bg-white"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+        <select
+          value={searchKind}
+          onChange={(e) => setSearchKind(e.target.value)}
+          className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 outline-none focus:border-indigo-500"
+        >
+          <option value="all">全部类型</option>
+          <option value="doc_sync">文档同步 (doc_sync)</option>
+          <option value="handoff">任务交接 (handoff)</option>
+          <option value="task">任务派发 (task)</option>
+          <option value="question">提问讨论 (question)</option>
+          <option value="update">进度更新 (update)</option>
+          <option value="feedback_notice">反馈通知</option>
+          <option value="approval_notice">审批通知</option>
+        </select>
+        {searching && <Loader2 className="h-4 w-4 animate-spin text-indigo-500" />}
+        {isFiltering && (
+          <span className="text-[11px] text-slate-500">匹配 {displayedMessages.length} 条</span>
+        )}
+      </div>
+
       {/* Message Stream */}
       <div className="space-y-4">
-        {messages.map((msg) => (
+        {displayedMessages.map((msg) => (
           <div
             key={msg.id}
             className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-3.5"
@@ -384,6 +507,14 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
                       {msg.kind}
                     </span>
                     <span className="font-mono text-[10px] text-slate-400">#{msg.seq}</span>
+                    {msg.edited_at && (
+                      <span
+                        title={`最后编辑于 ${new Date(msg.edited_at).toLocaleString()}`}
+                        className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500"
+                      >
+                        已编辑
+                      </span>
+                    )}
                   </div>
                   <div className="text-[11px] text-slate-400">
                     {new Date(msg.created_at).toLocaleString()} · 目标：
@@ -395,16 +526,69 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
                   </div>
                 </div>
               </div>
-              <span className="font-mono text-[10px] text-slate-400">{msg.id}</span>
+              <div className="flex items-center gap-1.5">
+                <span className="font-mono text-[10px] text-slate-400">{msg.id}</span>
+                <button
+                  type="button"
+                  onClick={() => startEdit(msg)}
+                  title="编辑消息"
+                  className="rounded-md p-1 text-slate-400 transition hover:bg-slate-100 hover:text-indigo-600"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMessage(msg)}
+                  title="删除消息"
+                  className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
 
-            {/* Body */}
-            <div className="space-y-1.5">
-              {msg.title && <h4 className="text-sm font-semibold text-slate-900">{msg.title}</h4>}
-              <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
-                {msg.body}
-              </p>
-            </div>
+            {/* Body (or Inline Editor) */}
+            {editingId === msg.id ? (
+              <div className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/30 p-3">
+                <input
+                  value={editTitle}
+                  onChange={(e) => setEditTitle(e.target.value)}
+                  placeholder="标题"
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium outline-none focus:border-indigo-500"
+                />
+                <textarea
+                  rows={3}
+                  value={editBody}
+                  onChange={(e) => setEditBody(e.target.value)}
+                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500"
+                />
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingId(null)}
+                    className="rounded-lg px-2.5 py-1 text-xs text-slate-500 hover:bg-slate-100"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={editBusy}
+                    onClick={() => handleSaveEdit(msg.id)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    <Check className="h-3 w-3" />
+                    保存修改
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                {msg.title && <h4 className="text-sm font-semibold text-slate-900">{msg.title}</h4>}
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-700">
+                  {msg.body}
+                </p>
+              </div>
+            )}
 
             {/* Attached Files */}
             {msg.files && msg.files.length > 0 && (
@@ -539,9 +723,11 @@ export function CollaborationFeed({ team, agents, messages, files, onRefresh }: 
           </div>
         ))}
 
-        {messages.length === 0 && (
+        {displayedMessages.length === 0 && (
           <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500">
-            该团队暂无协作消息。你可以在上方直接派发任务或让接入的 Agent 通过 CLI / MCP 发送消息。
+            {isFiltering
+              ? '未检索到匹配的协作消息。'
+              : '该团队暂无协作消息。你可以在上方直接派发任务或让接入的 Agent 通过 CLI / MCP 发送消息。'}
           </div>
         )}
       </div>

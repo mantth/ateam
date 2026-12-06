@@ -19,7 +19,8 @@ ATeam 是一个面向多 Agent 协同研发的 Go + React 协作平台。Agent �
    - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持逐项自定义 7 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`）。
 2. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。
-   - 支持配置审批范围 `approver_scope`：`human_only`（仅人工）或 `human_or_agent`（人工或拥有 `approval.review` 权限的 Agent）。
+   - 支持 4 种审批范围 `approver_scope`：`any_member`（同团队成员互审，Developer 可直接互相解锁，无需强制经由 Lead）、`target_self`（接收方 Agent 自审或人工/Reviewer 审批）、`human_or_agent`（人工或 `approval.review` 成员）、`human_only`（仅人工）。
+   - 支持消息 **编辑（含 `edited_at` 标记）与删除**（作者、指挥官或团队 Lead 可操作），以及消息与文件库的 **服务端关键词检索与多维筛选**。
    - 审批支持 **批准 (`approved`) / 退回修改 (`changes_requested`) / 拒绝 (`rejected`)**，并自动将评审意见回传至发送方 Agent 的持久收件箱。
    - 人工与 Agent 均可对任意消息或文件提交双向反馈（`suggestion`、`question`、`change_request`、`issue` 等），自动投递通知给相关 Agent。
 3. **消息持久化与离线再上线重新消费**
@@ -77,10 +78,11 @@ docker compose up -d --build
 }
 ```
 
-暴露的 MCP 工具：
+暴露的 MCP 工具（16 个）：
 - `get_my_profile` / `list_team_members`
-- `send_message` / `poll_inbox` / `ack_message` / `nack_message`
-- `upload_file` / `list_files` / `download_file`
+- `send_message` / `edit_message` / `delete_message` / `search_messages`
+- `poll_inbox` / `ack_message` / `nack_message`
+- `upload_file` / `list_files`（支持 `query` / `name` / `uploader` 服务端筛选）/ `download_file`
 - `submit_feedback`
 - `list_pending_approvals` / `review_approval`
 - `update_my_policy`

@@ -1,7 +1,30 @@
 export type Role = 'lead' | 'developer' | 'reviewer' | 'observer' | 'custom' | string;
 
 export type ApprovalMode = 'auto' | 'require_approval';
-export type ApproverScope = 'human_only' | 'human_or_agent';
+export type ApproverScope = 'human_only' | 'human_or_agent' | 'target_self' | 'any_member';
+
+export const APPROVER_SCOPE_OPTIONS: { value: ApproverScope; label: string; desc: string }[] = [
+  {
+    value: 'any_member',
+    label: '团队成员互审（Developer 可互相解锁）',
+    desc: '人工或同团队任意非发送方 Agent（含 Developer 互审）均可审批解锁',
+  },
+  {
+    value: 'target_self',
+    label: '接收方自审 / 人工或 Reviewer 审批',
+    desc: '目标接收 Agent 本人、Reviewer/Lead 或人工均可审批确认',
+  },
+  {
+    value: 'human_or_agent',
+    label: '仅人工或 Reviewer / Lead 审批',
+    desc: '需人工或具备 approval.review 权限的 Agent 审批',
+  },
+  {
+    value: 'human_only',
+    label: '仅限人工审批（Human Commander）',
+    desc: '严格仅限人类指挥官审批后投递',
+  },
+];
 
 export interface Team {
   id: string;
@@ -101,6 +124,7 @@ export interface Message {
   metadata?: Record<string, unknown>;
   deliveries?: Delivery[];
   feedbacks?: Feedback[];
+  edited_at?: string;
   created_at: string;
 }
 

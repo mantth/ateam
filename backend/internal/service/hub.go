@@ -169,10 +169,10 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	}
 	approverScope := in.ApproverScope
 	if approverScope == "" {
-		approverScope = domain.ApproverScopeHumanOrAgent
+		approverScope = domain.ApproverScopeAnyMember
 	}
-	if approverScope != domain.ApproverScopeHumanOnly && approverScope != domain.ApproverScopeHumanOrAgent {
-		return nil, fmt.Errorf("%w: approver_scope must be 'human_only' or 'human_or_agent'", ErrBadRequest)
+	if !domain.IsValidApproverScope(approverScope) {
+		return nil, fmt.Errorf("%w: approver_scope must be 'human_only', 'human_or_agent', 'target_self', or 'any_member'", ErrBadRequest)
 	}
 
 	now := time.Now().UTC()
@@ -243,7 +243,7 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 		existing.ApprovalMode = *in.ApprovalMode
 	}
 	if in.ApproverScope != nil {
-		if *in.ApproverScope != domain.ApproverScopeHumanOnly && *in.ApproverScope != domain.ApproverScopeHumanOrAgent {
+		if !domain.IsValidApproverScope(*in.ApproverScope) {
 			return nil, fmt.Errorf("%w: invalid approver_scope", ErrBadRequest)
 		}
 		existing.ApproverScope = *in.ApproverScope
@@ -406,14 +406,27 @@ func (h *Hub) UploadFile(
 	return af, nil
 }
 
-func (h *Hub) ListFiles(ctx context.Context, actor domain.Actor, teamID string, limit int) ([]domain.ArtifactFile, error) {
+type ListFilesInput struct {
+	Query    string
+	Name     string
+	Uploader string
+	Limit    int
+}
+
+func (h *Hub) ListFiles(ctx context.Context, actor domain.Actor, teamID string, in ListFilesInput) ([]domain.ArtifactFile, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
 	if !actor.HasPermission(domain.PermFileRead) {
 		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermFileRead)
 	}
-	return h.store.ListFiles(ctx, teamID, limit)
+	return h.store.ListFiles(ctx, store.FileFilter{
+		TeamID:   teamID,
+		Query:    in.Query,
+		Name:     in.Name,
+		Uploader: in.Uploader,
+		Limit:    in.Limit,
+	})
 }
 
 func (h *Hub) GetFile(ctx context.Context, actor domain.Actor, teamID, fileID string) (*domain.ArtifactFile, error) {
@@ -592,11 +605,28 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	return fullMsg, nil
 }
 
-func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, sinceSeq int64, limit int, parentID string) ([]domain.Message, error) {
+type ListMessagesInput struct {
+	Query    string
+	Kind     string
+	Sender   string
+	SinceSeq int64
+	Limit    int
+	ParentID string
+}
+
+func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, in ListMessagesInput) ([]domain.Message, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.ListMessages(ctx, teamID, sinceSeq, limit, parentID)
+	return h.store.ListMessages(ctx, store.MessageFilter{
+		TeamID:   teamID,
+		Query:    in.Query,
+		Kind:     in.Kind,
+		Sender:   in.Sender,
+		SinceSeq: in.SinceSeq,
+		Limit:    in.Limit,
+		ParentID: in.ParentID,
+	})
 }
 
 func (h *Hub) GetMessage(ctx context.Context, actor domain.Actor, teamID, messageID string) (*domain.Message, error) {
@@ -604,6 +634,87 @@ func (h *Hub) GetMessage(ctx context.Context, actor domain.Actor, teamID, messag
 		return nil, err
 	}
 	return h.store.GetMessage(ctx, teamID, messageID)
+}
+
+type UpdateMessageInput struct {
+	Title   *string  `json:"title"`
+	Body    *string  `json:"body"`
+	Kind    *string  `json:"kind"`
+	FileIDs []string `json:"file_ids"`
+}
+
+func (h *Hub) UpdateMessage(ctx context.Context, actor domain.Actor, teamID, messageID string, in UpdateMessageInput) (*domain.Message, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	msg, err := h.store.GetMessage(ctx, teamID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	isAuthor := actor.ID == msg.SenderID && actor.Type == msg.SenderType
+	if !actor.IsHuman() && !isAuthor && !actor.HasPermission(domain.PermAgentManage) {
+		return nil, fmt.Errorf("%w: only the message author, human commander, or team lead can edit this message", ErrForbidden)
+	}
+
+	if in.Title != nil {
+		msg.Title = strings.TrimSpace(*in.Title)
+	}
+	if in.Body != nil {
+		msg.Body = *in.Body
+	}
+	if in.Kind != nil && strings.TrimSpace(*in.Kind) != "" {
+		msg.Kind = strings.TrimSpace(*in.Kind)
+	}
+	if in.FileIDs != nil {
+		for _, fid := range in.FileIDs {
+			if _, err := h.store.GetFile(ctx, teamID, fid); err != nil {
+				return nil, fmt.Errorf("%w: file %s not found in team", ErrBadRequest, fid)
+			}
+		}
+		msg.FileIDs = in.FileIDs
+	}
+	if strings.TrimSpace(msg.Body) == "" && strings.TrimSpace(msg.Title) == "" && len(msg.FileIDs) == 0 {
+		return nil, fmt.Errorf("%w: message cannot be completely empty", ErrBadRequest)
+	}
+
+	now := time.Now().UTC()
+	msg.EditedAt = &now
+	if err := h.store.UpdateMessage(ctx, msg); err != nil {
+		return nil, err
+	}
+	updated, err := h.store.GetMessage(ctx, teamID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "message.updated",
+		TeamID:  teamID,
+		Payload: updated,
+	})
+	return updated, nil
+}
+
+func (h *Hub) DeleteMessage(ctx context.Context, actor domain.Actor, teamID, messageID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	msg, err := h.store.GetMessage(ctx, teamID, messageID)
+	if err != nil {
+		return err
+	}
+	isAuthor := actor.ID == msg.SenderID && actor.Type == msg.SenderType
+	if !actor.IsHuman() && !isAuthor && !actor.HasPermission(domain.PermAgentManage) {
+		return fmt.Errorf("%w: only the message author, human commander, or team lead can delete this message", ErrForbidden)
+	}
+	if err := h.store.DeleteMessage(ctx, teamID, messageID); err != nil {
+		return err
+	}
+	h.broker.Publish(domain.Event{
+		Type:    "message.deleted",
+		TeamID:  teamID,
+		Payload: map[string]string{"id": messageID},
+	})
+	return nil
 }
 
 // ---------- Durable Inbox Consumption ----------
@@ -700,15 +811,12 @@ func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, ap
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	if !actor.HasPermission(domain.PermApprovalReview) {
-		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermApprovalReview)
-	}
 	ap, err := h.store.GetApproval(ctx, teamID, approvalID)
 	if err != nil {
 		return nil, err
 	}
-	if !actor.IsHuman() && ap.ApproverScope == domain.ApproverScopeHumanOnly {
-		return nil, fmt.Errorf("%w: this agent requires human_only approval", ErrForbidden)
+	if !canReviewApproval(actor, ap) {
+		return nil, fmt.Errorf("%w: caller is not authorized to review this approval (scope=%s)", ErrForbidden, ap.ApproverScope)
 	}
 	if in.Decision != domain.ApprovalApproved &&
 		in.Decision != domain.ApprovalRejected &&
@@ -941,9 +1049,9 @@ func (h *Hub) SeedDemoIfEmpty(ctx context.Context) error {
 	backend, _ := h.CreateAgent(ctx, commander, team.ID, CreateAgentInput{
 		Name:          "backend-agent",
 		Role:          domain.RoleDeveloper,
-		Description:   "Implements Go APIs, database migrations, and integration tests. Requires approval before accepting external tasks.",
+		Description:   "Implements Go APIs, database migrations, and integration tests. Requires approval (peers or human can unlock).",
 		ApprovalMode:  domain.ApprovalModeRequireApproval,
-		ApproverScope: domain.ApproverScopeHumanOrAgent,
+		ApproverScope: domain.ApproverScopeAnyMember,
 	})
 	frontend, _ := h.CreateAgent(ctx, commander, team.ID, CreateAgentInput{
 		Name:          "frontend-agent",
@@ -972,6 +1080,31 @@ func (h *Hub) SeedDemoIfEmpty(ctx context.Context) error {
 		})
 	}
 	return nil
+}
+
+// canReviewApproval evaluates flexible per-agent approval scope rules.
+func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {
+	if actor.IsHuman() {
+		return true
+	}
+	// Prevent an agent from unilaterally approving its own outgoing message.
+	if ap.SenderType == domain.ActorAgent && actor.ID == ap.SenderID {
+		return false
+	}
+	switch ap.ApproverScope {
+	case domain.ApproverScopeHumanOnly:
+		return false
+	case domain.ApproverScopeAnyMember:
+		// Any non-sender team member (including developers & target agent) can review and unlock.
+		return true
+	case domain.ApproverScopeTargetSelf:
+		// The target recipient agent itself, or any member with approval.review.
+		return actor.ID == ap.TargetAgentID || actor.HasPermission(domain.PermApprovalReview)
+	case domain.ApproverScopeHumanOrAgent, "":
+		return actor.HasPermission(domain.PermApprovalReview)
+	default:
+		return actor.HasPermission(domain.PermApprovalReview)
+	}
 }
 
 // ---------- Helpers ----------

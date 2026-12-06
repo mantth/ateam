@@ -81,8 +81,19 @@ export const api = {
   deleteAgent: (teamId: string, agentId: string) =>
     request<void>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'DELETE' }),
 
-  listMessages: (teamId: string, limit = 60) =>
-    request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?limit=${limit}`).then((r) => r.messages || []),
+  listMessages: (
+    teamId: string,
+    params: { q?: string; kind?: string; sender?: string; limit?: number } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    sp.set('limit', String(params.limit || 60));
+    if (params.q) sp.set('q', params.q);
+    if (params.kind && params.kind !== 'all') sp.set('kind', params.kind);
+    if (params.sender) sp.set('sender', params.sender);
+    return request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?${sp.toString()}`).then(
+      (r) => r.messages || [],
+    );
+  },
   sendMessage: (
     teamId: string,
     payload: {
@@ -98,6 +109,17 @@ export const api = {
       bypass_approval?: boolean;
     },
   ) => request<Message>(`/api/v1/teams/${teamId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),
+  updateMessage: (
+    teamId: string,
+    messageId: string,
+    payload: { title?: string; body?: string; kind?: string; file_ids?: string[] },
+  ) =>
+    request<Message>(`/api/v1/teams/${teamId}/messages/${messageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteMessage: (teamId: string, messageId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/messages/${messageId}`, { method: 'DELETE' }),
 
   listApprovals: (teamId: string, status = 'all') =>
     request<{ approvals: Approval[] }>(`/api/v1/teams/${teamId}/approvals?status=${status}`).then(
@@ -113,8 +135,20 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 
-  listFiles: (teamId: string) =>
-    request<{ files: ArtifactFile[] }>(`/api/v1/teams/${teamId}/files`).then((r) => r.files || []),
+  listFiles: (
+    teamId: string,
+    params: { q?: string; name?: string; uploader?: string; limit?: number } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.q) sp.set('q', params.q);
+    if (params.name) sp.set('name', params.name);
+    if (params.uploader) sp.set('uploader', params.uploader);
+    if (params.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ files: ArtifactFile[] }>(`/api/v1/teams/${teamId}/files${qs ? `?${qs}` : ''}`).then(
+      (r) => r.files || [],
+    );
+  },
   uploadFile: (teamId: string, file: File, description?: string) => {
     const fd = new FormData();
     fd.append('file', file);
