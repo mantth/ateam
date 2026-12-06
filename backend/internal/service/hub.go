@@ -311,14 +311,13 @@ func (h *Hub) Heartbeat(ctx context.Context, actor domain.Actor) (*domain.Agent,
 	}
 	now := time.Now().UTC()
 	_ = h.store.TouchAgentLastSeen(ctx, actor.ID, now)
-	wasOnline := h.broker.IsOnline(actor.ID, actor.Agent.LastSeenAt)
-	h.broker.MarkOnline(actor.ID)
+	becameOnline := h.broker.MarkOnline(actor.ID, actor.TeamID, actor.Name)
 	a, err := h.store.GetAgent(ctx, actor.TeamID, actor.ID)
 	if err != nil {
 		return nil, err
 	}
 	a.Online = true
-	if !wasOnline {
+	if becameOnline {
 		h.broker.Publish(domain.Event{
 			Type:   "agent.presence",
 			TeamID: actor.TeamID,
@@ -330,6 +329,75 @@ func (h *Hub) Heartbeat(ctx context.Context, actor domain.Actor) (*domain.Agent,
 		})
 	}
 	return a, nil
+}
+
+func (h *Hub) MarkAgentOffline(ctx context.Context, actor domain.Actor, reason string) error {
+	if actor.IsHuman() || actor.Agent == nil {
+		return fmt.Errorf("%w: offline is only for agents", ErrBadRequest)
+	}
+	becameOffline, teamID, name := h.broker.MarkOffline(actor.ID)
+	if teamID == "" {
+		teamID = actor.TeamID
+	}
+	if name == "" {
+		name = actor.Name
+	}
+	if becameOffline && teamID != "" {
+		h.broker.Publish(domain.Event{
+			Type:   "agent.presence",
+			TeamID: teamID,
+			Payload: map[string]any{
+				"agent_id": actor.ID,
+				"name":     name,
+				"online":   false,
+				"reason":   fallbackStr(reason, "graceful_disconnect"),
+			},
+		})
+	}
+	return nil
+}
+
+func (h *Hub) ConnectAgentStream(ctx context.Context, actor domain.Actor) {
+	if actor.IsHuman() || actor.Agent == nil {
+		return
+	}
+	_ = h.store.TouchAgentLastSeen(ctx, actor.ID, time.Now().UTC())
+	if h.broker.AcquireConn(actor.ID, actor.TeamID, actor.Name) {
+		h.broker.Publish(domain.Event{
+			Type:   "agent.presence",
+			TeamID: actor.TeamID,
+			Payload: map[string]any{
+				"agent_id": actor.ID,
+				"name":     actor.Name,
+				"online":   true,
+			},
+		})
+	}
+}
+
+func (h *Hub) DisconnectAgentStream(actor domain.Actor, reason string) {
+	if actor.IsHuman() || actor.Agent == nil {
+		return
+	}
+	becameOffline, teamID, name := h.broker.ReleaseConn(actor.ID)
+	if teamID == "" {
+		teamID = actor.TeamID
+	}
+	if name == "" {
+		name = actor.Name
+	}
+	if becameOffline && teamID != "" {
+		h.broker.Publish(domain.Event{
+			Type:   "agent.presence",
+			TeamID: teamID,
+			Payload: map[string]any{
+				"agent_id": actor.ID,
+				"name":     name,
+				"online":   false,
+				"reason":   fallbackStr(reason, "stream_closed"),
+			},
+		})
+	}
 }
 
 // ---------- Files ----------
@@ -735,9 +803,7 @@ func (h *Hub) PollInbox(
 	if !actor.IsHuman() {
 		agentID = actor.ID
 		// Polling counts as liveness heartbeat.
-		now := time.Now().UTC()
-		_ = h.store.TouchAgentLastSeen(ctx, actor.ID, now)
-		h.broker.MarkOnline(actor.ID)
+		_, _ = h.Heartbeat(ctx, actor)
 	}
 	if agentID == "" {
 		return nil, fmt.Errorf("%w: agent_id is required", ErrBadRequest)

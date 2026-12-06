@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -184,10 +186,24 @@ func (c *cliClient) cmdMCP(args []string) error {
 		return fmt.Errorf("missing token: pass --token or set ATEAM_TOKEN")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
 
-	// Keep agent online in background while MCP stdio session is active.
+	// Graceful offline notification whenever the MCP bridge exits (stdin EOF, SIGINT/SIGTERM, or stdio ping timeout).
+	defer func() {
+		offCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		req, err := http.NewRequestWithContext(offCtx, http.MethodPost, c.server+"/api/v1/offline", strings.NewReader(`{"reason":"mcp_stdio_exit"}`))
+		if err == nil {
+			req.Header.Set("Authorization", "Bearer "+c.token)
+			req.Header.Set("Content-Type", "application/json")
+			if resp, err := c.http.Do(req); err == nil {
+				_ = resp.Body.Close()
+			}
+		}
+	}()
+
+	// Keep agent online in background while MCP stdio session is active (even when idle with zero tool calls).
 	go func() {
 		_, _ = c.doJSON(http.MethodPost, "/api/v1/heartbeat", nil)
 		ticker := time.NewTicker(20 * time.Second)
@@ -202,7 +218,8 @@ func (c *cliClient) cmdMCP(args []string) error {
 		}
 	}()
 
-	// Connect to ateam-server using the official MCP Go SDK StreamableClientTransport.
+	// Connect to ateam-server using the official MCP Go SDK StreamableClientTransport
+	// with Standalone SSE enabled so the server tracks real-time stream liveness.
 	httpClient := &http.Client{
 		Transport: bearerRoundTripper{
 			token: c.token,
@@ -215,9 +232,8 @@ func (c *cliClient) cmdMCP(args []string) error {
 	}, nil)
 
 	remoteSession, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
-		Endpoint:             c.server + "/mcp",
-		HTTPClient:           httpClient,
-		DisableStandaloneSSE: true,
+		Endpoint:   c.server + "/mcp",
+		HTTPClient: httpClient,
 	}, nil)
 	if err != nil {
 		return fmt.Errorf("connect to ateam MCP server (%s/mcp): %w", c.server, err)
@@ -229,11 +245,15 @@ func (c *cliClient) cmdMCP(args []string) error {
 		return fmt.Errorf("list remote MCP tools: %w", err)
 	}
 
-	// Expose discovered tools over stdin/stdout using the official MCP Go SDK StdioTransport.
+	// Expose discovered tools over stdin/stdout using the official MCP Go SDK StdioTransport
+	// with MCP protocol-level KeepAlive pings to detect frozen/dead local IDE clients.
 	localServer := sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
-	}, nil)
+	}, &sdkmcp.ServerOptions{
+		KeepAlive:                 25 * time.Second,
+		KeepAliveFailureThreshold: 2,
+	})
 
 	for _, t := range toolsRes.Tools {
 		toolCopy := t

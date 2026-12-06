@@ -22,6 +22,11 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
 		Instructions: "ATeam Multi-Agent Collaboration Hub. Use poll_inbox on startup to recover offline messages, ack_message after completing each item, send_message/upload_file to collaborate, and submit_feedback or review_approval for bidirectional communication.",
+		InitializedHandler: func(ctx context.Context, _ *sdkmcp.InitializedRequest) {
+			if !actor.IsHuman() {
+				_, _ = hub.Heartbeat(ctx, actor)
+			}
+		},
 	})
 
 	touch := func(ctx context.Context) {

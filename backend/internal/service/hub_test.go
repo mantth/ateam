@@ -520,3 +520,73 @@ func TestPeerDeveloperApprovalUnlock(t *testing.T) {
 		t.Fatalf("target_self approval by recipient failed: %v", err)
 	}
 }
+
+func TestRealtimePresenceAndTTLExpiry(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "presence.db")
+	st, err := store.Open("sqlite", dbPath)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer st.Close()
+
+	// Short 300ms online TTL so the background sweeper fires deterministically in test.
+	br := broker.New("", 300*time.Millisecond)
+	defer br.Close()
+	hub, err := service.NewHub(st, br, filepath.Join(filepath.Dir(dbPath), "files"), 5*time.Minute)
+	if err != nil {
+		t.Fatalf("new hub: %v", err)
+	}
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "PresenceTeam"})
+	ag, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "mcp-worker", Role: domain.RoleDeveloper})
+	sub := br.Subscribe(team.ID)
+	defer br.Unsubscribe(sub)
+
+	waitPresence := func(wantOnline bool) {
+		t.Helper()
+		deadline := time.After(2 * time.Second)
+		for {
+			select {
+			case ev := <-sub.Ch:
+				if ev.Type == "agent.presence" {
+					if m, ok := ev.Payload.(map[string]any); ok && m["online"] == wantOnline {
+						return
+					}
+				}
+			case <-deadline:
+				t.Fatalf("timed out waiting for agent.presence online=%v", wantOnline)
+			}
+		}
+	}
+
+	// 1. Stream refcounting (e.g., WS + MCP SSE concurrently).
+	hub.ConnectAgentStream(ctx, agentActor(ag))
+	waitPresence(true)
+	hub.ConnectAgentStream(ctx, agentActor(ag)) // second concurrent stream
+
+	hub.DisconnectAgentStream(agentActor(ag), "first_closed")
+	agents, _ := hub.ListAgents(ctx, humanActor(), team.ID)
+	if !agents[0].Online {
+		t.Fatalf("expected agent to remain online while 1 stream is still open")
+	}
+
+	// Closing last stream immediately transitions to offline even though DB last_seen_at is fresh!
+	hub.DisconnectAgentStream(agentActor(ag), "mcp_sse_closed")
+	waitPresence(false)
+	agents, _ = hub.ListAgents(ctx, humanActor(), team.ID)
+	if agents[0].Online {
+		t.Fatalf("expected agent offline immediately after last stream closed")
+	}
+
+	// 2. Heartbeat-only agent automatically transitions offline via background TTL sweeper!
+	if _, err := hub.Heartbeat(ctx, agentActor(ag)); err != nil {
+		t.Fatalf("heartbeat: %v", err)
+	}
+	waitPresence(true)
+	waitPresence(false) // TTL sweeper must broadcast offline automatically!
+	agents, _ = hub.ListAgents(ctx, humanActor(), team.ID)
+	if agents[0].Online {
+		t.Fatalf("expected agent offline after TTL sweeper fired")
+	}
+}

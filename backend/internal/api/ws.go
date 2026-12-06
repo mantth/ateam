@@ -39,19 +39,8 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer s.hub.Broker().Unsubscribe(sub)
 
 	if !actor.IsHuman() {
-		_, _ = s.hub.Heartbeat(context.Background(), actor)
-		defer func() {
-			s.hub.Broker().MarkOffline(actor.ID)
-			s.hub.Broker().Publish(domain.Event{
-				Type:   "agent.presence",
-				TeamID: actor.TeamID,
-				Payload: map[string]any{
-					"agent_id": actor.ID,
-					"name":     actor.Name,
-					"online":   false,
-				},
-			})
-		}()
+		s.hub.ConnectAgentStream(context.Background(), actor)
+		defer s.hub.DisconnectAgentStream(actor, "ws_closed")
 	}
 
 	// Send initial hello event.

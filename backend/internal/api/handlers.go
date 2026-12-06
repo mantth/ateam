@@ -52,6 +52,19 @@ func (s *Server) handleHeartbeat(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a)
 }
 
+func (s *Server) handleOffline(w http.ResponseWriter, r *http.Request) {
+	actor := actorFromCtx(r.Context())
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&in)
+	if err := s.hub.MarkAgentOffline(r.Context(), actor, in.Reason); err != nil {
+		writeServiceError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"online": false, "agent_id": actor.ID})
+}
+
 // ---------- Teams ----------
 
 func (s *Server) handleListTeams(w http.ResponseWriter, r *http.Request) {

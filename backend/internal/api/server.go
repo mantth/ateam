@@ -46,9 +46,10 @@ func (s *Server) registerRoutes() {
 	// Authenticated routes
 	auth := s.authMiddleware
 
-	// Caller identity
+	// Caller identity & real-time presence
 	s.mux.Handle("GET /api/v1/me", auth(http.HandlerFunc(s.handleMe)))
 	s.mux.Handle("POST /api/v1/heartbeat", auth(http.HandlerFunc(s.handleHeartbeat)))
+	s.mux.Handle("POST /api/v1/offline", auth(http.HandlerFunc(s.handleOffline)))
 
 	// Teams
 	s.mux.Handle("GET /api/v1/teams", auth(http.HandlerFunc(s.handleListTeams)))

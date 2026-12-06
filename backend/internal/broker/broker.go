@@ -18,11 +18,19 @@ type Subscriber struct {
 	Ch     chan domain.Event
 }
 
+type agentMeta struct {
+	teamID string
+	name   string
+}
+
 type Broker struct {
-	mu          sync.RWMutex
-	subs        map[*Subscriber]struct{}
-	onlineUntil map[string]time.Time
-	onlineTTL   time.Duration
+	mu                sync.RWMutex
+	subs              map[*Subscriber]struct{}
+	onlineUntil       map[string]time.Time
+	activeConns       map[string]int
+	explicitOfflineAt map[string]time.Time
+	meta              map[string]agentMeta
+	onlineTTL         time.Duration
 
 	rdb    *redis.Client
 	cancel context.CancelFunc
@@ -32,10 +40,15 @@ func New(redisURL string, onlineTTL time.Duration) *Broker {
 	if onlineTTL <= 0 {
 		onlineTTL = 45 * time.Second
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	b := &Broker{
-		subs:        make(map[*Subscriber]struct{}),
-		onlineUntil: make(map[string]time.Time),
-		onlineTTL:   onlineTTL,
+		subs:              make(map[*Subscriber]struct{}),
+		onlineUntil:       make(map[string]time.Time),
+		activeConns:       make(map[string]int),
+		explicitOfflineAt: make(map[string]time.Time),
+		meta:              make(map[string]agentMeta),
+		onlineTTL:         onlineTTL,
+		cancel:            cancel,
 	}
 
 	if redisURL != "" {
@@ -44,21 +57,20 @@ func New(redisURL string, onlineTTL time.Duration) *Broker {
 			log.Printf("[broker] invalid REDIS_URL (%v), falling back to in-memory broker", err)
 		} else {
 			rdb := redis.NewClient(opt)
-			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-			if err := rdb.Ping(ctx).Err(); err != nil {
+			pingCtx, pingCancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := rdb.Ping(pingCtx).Err(); err != nil {
 				log.Printf("[broker] redis ping failed (%v), falling back to in-memory broker", err)
 				_ = rdb.Close()
 			} else {
 				log.Printf("[broker] connected to Redis Pub/Sub at %s", opt.Addr)
 				b.rdb = rdb
-				subCtx, subCancel := context.WithCancel(context.Background())
-				b.cancel = subCancel
-				go b.listenRedis(subCtx)
+				go b.listenRedis(ctx)
 			}
-			cancel()
+			pingCancel()
 		}
 	}
 
+	go b.sweepExpiredPresence(ctx)
 	return b
 }
 
@@ -153,29 +165,93 @@ func (b *Broker) listenRedis(ctx context.Context) {
 	}
 }
 
-func (b *Broker) MarkOnline(agentID string) {
+// MarkOnline refreshes an agent's presence TTL and returns true if it transitioned from offline -> online.
+func (b *Broker) MarkOnline(agentID, teamID, name string) bool {
+	now := time.Now().UTC()
 	b.mu.Lock()
-	b.onlineUntil[agentID] = time.Now().UTC().Add(b.onlineTTL)
-	b.mu.Unlock()
-	if b.rdb != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = b.rdb.Set(ctx, "ateam:presence:"+agentID, "1", b.onlineTTL).Err()
-		cancel()
+	wasOnline := b.isOnlineLocked(agentID, now)
+	b.onlineUntil[agentID] = now.Add(b.onlineTTL)
+	delete(b.explicitOfflineAt, agentID)
+	if teamID != "" || name != "" {
+		b.meta[agentID] = agentMeta{teamID: teamID, name: name}
 	}
+	b.mu.Unlock()
+
+	b.setRedisPresence(agentID)
+	return !wasOnline
 }
 
-func (b *Broker) MarkOffline(agentID string) {
+// AcquireConn registers a live persistent stream (WebSocket or MCP SSE) for an agent.
+func (b *Broker) AcquireConn(agentID, teamID, name string) bool {
+	now := time.Now().UTC()
 	b.mu.Lock()
-	delete(b.onlineUntil, agentID)
-	b.mu.Unlock()
-	if b.rdb != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = b.rdb.Del(ctx, "ateam:presence:"+agentID).Err()
-		cancel()
+	wasOnline := b.isOnlineLocked(agentID, now)
+	b.activeConns[agentID]++
+	b.onlineUntil[agentID] = now.Add(b.onlineTTL)
+	delete(b.explicitOfflineAt, agentID)
+	if teamID != "" || name != "" {
+		b.meta[agentID] = agentMeta{teamID: teamID, name: name}
 	}
+	b.mu.Unlock()
+
+	b.setRedisPresence(agentID)
+	return !wasOnline
+}
+
+// ReleaseConn unregisters a persistent stream; if no streams remain, marks offline immediately.
+func (b *Broker) ReleaseConn(agentID string) (becameOffline bool, teamID, name string) {
+	now := time.Now().UTC()
+	b.mu.Lock()
+	if c := b.activeConns[agentID]; c > 1 {
+		b.activeConns[agentID] = c - 1
+		b.mu.Unlock()
+		return false, "", ""
+	}
+	delete(b.activeConns, agentID)
+	delete(b.onlineUntil, agentID)
+	b.explicitOfflineAt[agentID] = now
+	m := b.meta[agentID]
+	b.mu.Unlock()
+
+	b.delRedisPresence(agentID)
+	return true, m.teamID, m.name
+}
+
+// MarkOffline explicitly marks an agent offline (e.g. graceful CLI/MCP exit) if no active streams remain.
+func (b *Broker) MarkOffline(agentID string) (becameOffline bool, teamID, name string) {
+	now := time.Now().UTC()
+	b.mu.Lock()
+	if b.activeConns[agentID] > 0 {
+		b.mu.Unlock()
+		return false, "", ""
+	}
+	wasOnline := b.isOnlineLocked(agentID, now)
+	delete(b.onlineUntil, agentID)
+	b.explicitOfflineAt[agentID] = now
+	m := b.meta[agentID]
+	b.mu.Unlock()
+
+	b.delRedisPresence(agentID)
+	return wasOnline, m.teamID, m.name
 }
 
 func (b *Broker) IsOnline(agentID string, lastSeen *time.Time) bool {
+	now := time.Now().UTC()
+	b.mu.RLock()
+	if b.activeConns[agentID] > 0 {
+		b.mu.RUnlock()
+		return true
+	}
+	if until, ok := b.onlineUntil[agentID]; ok && now.Before(until) {
+		b.mu.RUnlock()
+		return true
+	}
+	offAt, hasExplicitOff := b.explicitOfflineAt[agentID]
+	b.mu.RUnlock()
+
+	if hasExplicitOff && (lastSeen == nil || !lastSeen.After(offAt)) {
+		return false
+	}
 	if b.rdb != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 		n, err := b.rdb.Exists(ctx, "ateam:presence:"+agentID).Result()
@@ -184,14 +260,101 @@ func (b *Broker) IsOnline(agentID string, lastSeen *time.Time) bool {
 			return true
 		}
 	}
-	b.mu.RLock()
-	until, ok := b.onlineUntil[agentID]
-	b.mu.RUnlock()
-	if ok && time.Now().UTC().Before(until) {
-		return true
-	}
-	if lastSeen != nil && time.Since(*lastSeen) < b.onlineTTL {
+	if lastSeen != nil && now.Sub(*lastSeen) < b.onlineTTL {
 		return true
 	}
 	return false
+}
+
+func (b *Broker) isOnlineLocked(agentID string, now time.Time) bool {
+	if b.activeConns[agentID] > 0 {
+		return true
+	}
+	if until, ok := b.onlineUntil[agentID]; ok && now.Before(until) {
+		return true
+	}
+	return false
+}
+
+// sweepExpiredPresence periodically detects TTL expirations and broadcasts offline events in real time.
+func (b *Broker) sweepExpiredPresence(ctx context.Context) {
+	interval := 5 * time.Second
+	if b.onlineTTL < 10*time.Second {
+		interval = b.onlineTTL / 2
+		if interval < 100*time.Millisecond {
+			interval = 100 * time.Millisecond
+		}
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			b.expireStale(time.Now().UTC())
+		}
+	}
+}
+
+func (b *Broker) expireStale(now time.Time) {
+	type expiredItem struct {
+		agentID string
+		teamID  string
+		name    string
+	}
+	var expired []expiredItem
+
+	b.mu.Lock()
+	for agentID, until := range b.onlineUntil {
+		if b.activeConns[agentID] > 0 {
+			continue
+		}
+		if now.After(until) {
+			delete(b.onlineUntil, agentID)
+			b.explicitOfflineAt[agentID] = now
+			m := b.meta[agentID]
+			expired = append(expired, expiredItem{
+				agentID: agentID,
+				teamID:  m.teamID,
+				name:    m.name,
+			})
+		}
+	}
+	b.mu.Unlock()
+
+	for _, it := range expired {
+		b.delRedisPresence(it.agentID)
+		if it.teamID != "" {
+			b.Publish(domain.Event{
+				Type:   "agent.presence",
+				TeamID: it.teamID,
+				Payload: map[string]any{
+					"agent_id": it.agentID,
+					"name":     it.name,
+					"online":   false,
+					"reason":   "ttl_expired",
+				},
+			})
+		}
+	}
+}
+
+func (b *Broker) setRedisPresence(agentID string) {
+	if b.rdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	_ = b.rdb.Set(ctx, "ateam:presence:"+agentID, "1", b.onlineTTL).Err()
+	cancel()
+}
+
+func (b *Broker) delRedisPresence(agentID string) {
+	if b.rdb == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	_ = b.rdb.Del(ctx, "ateam:presence:"+agentID).Err()
+	cancel()
 }
