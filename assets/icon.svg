@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A" />
+      <stop offset="55%" stop-color="#1E1B4B" />
+      <stop offset="100%" stop-color="#312E81" />
+    </linearGradient>
+    <radialGradient id="glow" cx="64" cy="56" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6366F1" stop-opacity="0.38" />
+      <stop offset="100%" stop-color="#6366F1" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="legLeft" x1="64" y1="28" x2="32" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" />
+      <stop offset="100%" stop-color="#818CF8" />
+    </linearGradient>
+    <linearGradient id="legRight" x1="64" y1="28" x2="96" y2="94" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#A78BFA" />
+    </linearGradient>
+    <linearGradient id="bridge" x1="42" y1="72" x2="86" y2="72" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#818CF8" />
+      <stop offset="50%" stop-color="#22D3EE" />
+      <stop offset="100%" stop-color="#A78BFA" />
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle Container -->
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bg)" />
+  <rect x="4.75" y="4.75" width="118.5" height="118.5" rx="27.25" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.5" />
+  <circle cx="64" cy="56" r="46" fill="url(#glow)" />
+
+  <!-- Interconnected Multi-Agent "A" Constellation -->
+  <path d="M64 31 L34 93" stroke="url(#legLeft)" stroke-width="8" stroke-linecap="round" />
+  <path d="M64 31 L94 93" stroke="url(#legRight)" stroke-width="8" stroke-linecap="round" />
+  <path d="M44 73 L84 73" stroke="url(#bridge)" stroke-width="7" stroke-linecap="round" />
+
+  <!-- Subtle Outer Rings for Agent Nodes -->
+  <circle cx="64" cy="31" r="12" fill="#22D3EE" fill-opacity="0.18" />
+  <circle cx="34" cy="93" r="11" fill="#818CF8" fill-opacity="0.18" />
+  <circle cx="94" cy="93" r="11" fill="#A78BFA" fill-opacity="0.18" />
+
+  <!-- Agent Nodes -->
+  <circle cx="64" cy="31" r="7" fill="#FFFFFF" />
+  <circle cx="34" cy="93" r="6.5" fill="#E0E7FF" />
+  <circle cx="94" cy="93" r="6.5" fill="#EDE9FE" />
+
+  <!-- Central Bidirectional Sync Core -->
+  <circle cx="64" cy="73" r="5" fill="#22D3EE" />
+  <circle cx="64" cy="73" r="2.2" fill="#FFFFFF" />
+</svg>

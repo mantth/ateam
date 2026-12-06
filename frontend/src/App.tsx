@@ -10,7 +10,6 @@ import {
   Wifi,
   WifiOff,
   KeyRound,
-  Layers,
 } from 'lucide-react';
 import { api, createTeamWebSocket, getStoredToken, setStoredToken } from './api/client';
 import type { Agent, Approval, ArtifactFile, HealthInfo, Message, Team } from './types';
@@ -161,9 +160,11 @@ export default function App() {
         {/* Brand */}
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs">
-              <Layers className="h-5 w-5" />
-            </div>
+            <img
+              src="/icon.svg"
+              alt="ATeam"
+              className="h-9 w-9 rounded-xl shadow-xs"
+            />
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900">ATeam Hub</div>
               <div className="text-[11px] text-slate-400">多 Agent 协作总线</div>
