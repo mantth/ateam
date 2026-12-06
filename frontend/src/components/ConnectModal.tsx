@@ -28,15 +28,21 @@ export function ConnectModal({ agent, team, onClose }: Props) {
     2,
   );
 
-  const mcpHttpSnippet = `POST ${serverUrl}/mcp
-Authorization: Bearer ${token}
-Content-Type: application/json
-
-{
-  "jsonrpc": "2.0",
-  "id": 1,
-  "method": "tools/list"
-}`;
+  const mcpHttpSnippet = JSON.stringify(
+    {
+      mcpServers: {
+        [`ateam-${agent.name}`]: {
+          type: 'http',
+          url: `${serverUrl}/mcp`,
+          headers: {
+            Authorization: `Bearer ${token}`,
+          },
+        },
+      },
+    },
+    null,
+    2,
+  );
 
   const cliSnippet = `# 配置环境变量（仅需配置一次）
 export ATEAM_SERVER="${serverUrl}"

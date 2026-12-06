@@ -1,0 +1,436 @@
+package mcp
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"unicode/utf8"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/songsong/ateam/backend/internal/domain"
+	"github.com/songsong/ateam/backend/internal/service"
+)
+
+// NewServer constructs an official Model Context Protocol Go SDK server scoped to the authenticated actor.
+func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
+	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
+		Name:    "ateam-mcp",
+		Version: "1.0.0",
+	}, &sdkmcp.ServerOptions{
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Use poll_inbox on startup to recover offline messages, ack_message after completing each item, send_message/upload_file to collaborate, and submit_feedback or review_approval for bidirectional communication.",
+	})
+
+	touch := func(ctx context.Context) {
+		if !actor.IsHuman() {
+			_, _ = hub.Heartbeat(ctx, actor)
+		}
+	}
+
+	resolveTeam := func(teamID string) (string, error) {
+		t := strings.TrimSpace(teamID)
+		if t == "" {
+			t = actor.TeamID
+		}
+		if t == "" {
+			return "", fmt.Errorf("team_id is required")
+		}
+		return t, nil
+	}
+
+	// 1. get_my_profile
+	type emptyArgs struct{}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "get_my_profile",
+		Description: "Get current agent identity, team ID, role, permissions, approval mode, and pending inbox counts.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, _ emptyArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		resp := map[string]any{
+			"type":    actor.Type,
+			"id":      actor.ID,
+			"name":    actor.Name,
+			"role":    actor.Role,
+			"team_id": actor.TeamID,
+		}
+		if actor.Agent != nil {
+			if a, err := hub.Store().GetAgent(ctx, actor.TeamID, actor.ID); err == nil {
+				a.Token = ""
+				a.Online = true
+				resp["agent"] = a
+			}
+		}
+		return jsonTextResult(resp)
+	})
+
+	// 2. list_team_members
+	type listTeamMembersArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "list_team_members",
+		Description: "List all agents in your team with their roles, permissions, online status, and approval configuration.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listTeamMembersArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		agents, err := hub.ListAgents(ctx, actor, teamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"team_id": teamID, "members": agents})
+	})
+
+	// 3. send_message
+	type sendMessageArgs struct {
+		TeamID         string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, or team"`
+		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
+		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
+		Kind           string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
+		Title          string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
+		Body           string   `json:"body" jsonschema:"Markdown collaboration message body"`
+		FileIDs        []string `json:"file_ids,omitempty" jsonschema:"Attached collaboration file IDs returned by upload_file"`
+		ParentID       string   `json:"parent_id,omitempty" jsonschema:"Optional parent message ID for threaded replies"`
+		ForceApproval  bool     `json:"force_approval,omitempty" jsonschema:"Require approval even if recipient approval_mode is auto"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "send_message",
+		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, or the entire team, optionally attaching uploaded file IDs.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in sendMessageArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		msg, err := hub.SendMessage(ctx, actor, teamID, service.SendMessageInput{
+			TargetType:     in.TargetType,
+			TargetAgentIDs: in.TargetAgentIDs,
+			TargetRole:     in.TargetRole,
+			Kind:           in.Kind,
+			Title:          in.Title,
+			Body:           in.Body,
+			FileIDs:        in.FileIDs,
+			ParentID:       in.ParentID,
+			ForceApproval:  in.ForceApproval,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(msg)
+	})
+
+	// 4. poll_inbox
+	type pollInboxArgs struct {
+		TeamID        string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		AgentID       string `json:"agent_id,omitempty" jsonschema:"Optional target agent ID (human commander only)"`
+		SinceSeq      int64  `json:"since_seq,omitempty" jsonschema:"Only return messages with seq > since_seq"`
+		Replay        bool   `json:"replay,omitempty" jsonschema:"Include already-acked messages after since_seq for replay"`
+		IncludeLeased *bool  `json:"include_leased,omitempty" jsonschema:"Redeliver unacked previously fetched messages (default true)"`
+		Peek          bool   `json:"peek,omitempty" jsonschema:"Inspect inbox without incrementing delivery attempts"`
+		Limit         int    `json:"limit,omitempty" jsonschema:"Max items to return (default 25)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "poll_inbox",
+		Description: "Pull persistent unconsumed collaboration messages from your durable inbox (automatically recovers messages sent while offline).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in pollInboxArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		includeLeased := true
+		if in.IncludeLeased != nil {
+			includeLeased = *in.IncludeLeased
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 25
+		}
+		items, err := hub.PollInbox(ctx, actor, teamID, in.AgentID, in.SinceSeq, in.Replay, includeLeased, limit, !in.Peek)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"count": len(items), "items": items})
+	})
+
+	// 5. ack_message
+	type ackArgs struct {
+		TeamID     string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		DeliveryID string `json:"delivery_id" jsonschema:"Delivery ID from poll_inbox to acknowledge"`
+		Note       string `json:"note,omitempty" jsonschema:"Optional completion summary or result note"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "ack_message",
+		Description: "Acknowledge a delivery ID after processing it so it is no longer redelivered.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in ackArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.DeliveryID) == "" {
+			return nil, nil, fmt.Errorf("delivery_id is required")
+		}
+		d, err := hub.AckDelivery(ctx, actor, teamID, in.DeliveryID, in.Note)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(d)
+	})
+
+	// 6. nack_message
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "nack_message",
+		Description: "Return a delivery ID to pending state for later re-consumption.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in ackArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.DeliveryID) == "" {
+			return nil, nil, fmt.Errorf("delivery_id is required")
+		}
+		d, err := hub.NackDelivery(ctx, actor, teamID, in.DeliveryID, in.Note)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(d)
+	})
+
+	// 7. upload_file
+	type uploadFileArgs struct {
+		TeamID        string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Name          string `json:"name" jsonschema:"Filename such as api-spec.md or schema.sql"`
+		Content       string `json:"content,omitempty" jsonschema:"UTF-8 text content of the file"`
+		ContentBase64 string `json:"content_base64,omitempty" jsonschema:"Base64-encoded content for binary files"`
+		ContentType   string `json:"content_type,omitempty" jsonschema:"MIME content type"`
+		Description   string `json:"description,omitempty" jsonschema:"Short description of this collaboration file"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "upload_file",
+		Description: "Upload a collaboration file (spec, markdown, patch, code, JSON) to the team vault and get its file_id.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in uploadFileArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.Name) == "" {
+			return nil, nil, fmt.Errorf("name is required")
+		}
+		var data []byte
+		if in.ContentBase64 != "" {
+			data, err = base64.StdEncoding.DecodeString(in.ContentBase64)
+			if err != nil {
+				return nil, nil, fmt.Errorf("invalid content_base64: %w", err)
+			}
+		} else {
+			data = []byte(in.Content)
+		}
+		ct := in.ContentType
+		if ct == "" {
+			ct = "text/plain; charset=utf-8"
+		}
+		af, err := hub.UploadFile(ctx, actor, teamID, in.Name, ct, in.Description, bytes.NewReader(data))
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(af)
+	})
+
+	// 8. list_files
+	type listFilesArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"Max files to list (default 50)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "list_files",
+		Description: "List shared collaboration files in the team vault.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listFilesArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 50
+		}
+		files, err := hub.ListFiles(ctx, actor, teamID, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"files": files})
+	})
+
+	// 9. download_file
+	type downloadFileArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		FileID string `json:"file_id" jsonschema:"File ID to read from team vault"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "download_file",
+		Description: "Download and read a collaboration file's content by file_id.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in downloadFileArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.FileID) == "" {
+			return nil, nil, fmt.Errorf("file_id is required")
+		}
+		af, err := hub.GetFile(ctx, actor, teamID, in.FileID)
+		if err != nil {
+			return nil, nil, err
+		}
+		raw, err := os.ReadFile(af.StoragePath)
+		if err != nil {
+			return nil, nil, fmt.Errorf("read stored file: %w", err)
+		}
+		res := map[string]any{"file": af}
+		if utf8.Valid(raw) && len(raw) <= 256*1024 {
+			res["content"] = string(raw)
+		} else {
+			res["content_base64"] = base64.StdEncoding.EncodeToString(raw)
+		}
+		return jsonTextResult(res)
+	})
+
+	// 10. submit_feedback
+	type submitFeedbackArgs struct {
+		TeamID    string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		MessageID string `json:"message_id,omitempty" jsonschema:"Target message ID to comment on"`
+		FileID    string `json:"file_id,omitempty" jsonschema:"Target file ID to comment on"`
+		Kind      string `json:"kind,omitempty" jsonschema:"Feedback kind: suggestion, question, issue, change_request, comment, or praise"`
+		Content   string `json:"content" jsonschema:"Feedback or suggestion content"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "submit_feedback",
+		Description: "Submit bidirectional feedback, suggestions, questions, or change requests on a message or file.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in submitFeedbackArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		fb, err := hub.CreateFeedback(ctx, actor, teamID, service.CreateFeedbackInput{
+			MessageID: in.MessageID,
+			FileID:    in.FileID,
+			Kind:      in.Kind,
+			Content:   in.Content,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(fb)
+	})
+
+	// 11. list_pending_approvals
+	type listApprovalsArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Status string `json:"status,omitempty" jsonschema:"Filter status: pending, approved, rejected, changes_requested, or all"`
+		Limit  int    `json:"limit,omitempty" jsonschema:"Max items to return (default 30)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "list_pending_approvals",
+		Description: "List collaboration messages awaiting approval in the team.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listApprovalsArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		status := in.Status
+		if status == "" {
+			status = domain.ApprovalPending
+		}
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 30
+		}
+		apps, err := hub.ListApprovals(ctx, actor, teamID, status, limit)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"approvals": apps})
+	})
+
+	// 12. review_approval
+	type reviewApprovalArgs struct {
+		TeamID     string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		ApprovalID string `json:"approval_id" jsonschema:"Approval ID to review"`
+		Decision   string `json:"decision" jsonschema:"Decision: approved, rejected, or changes_requested"`
+		Note       string `json:"note,omitempty" jsonschema:"Feedback or review explanation sent back to the sender"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "review_approval",
+		Description: "Approve, reject, or request changes on a pending approval item (requires approval.review permission).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in reviewApprovalArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.ApprovalID) == "" {
+			return nil, nil, fmt.Errorf("approval_id is required")
+		}
+		ap, err := hub.ReviewApproval(ctx, actor, teamID, in.ApprovalID, service.ReviewApprovalInput{
+			Decision: in.Decision,
+			Note:     in.Note,
+		})
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(ap)
+	})
+
+	// 13. update_my_policy
+	type updatePolicyArgs struct {
+		ApprovalMode  string `json:"approval_mode,omitempty" jsonschema:"Agent collaboration policy: auto or require_approval"`
+		ApproverScope string `json:"approver_scope,omitempty" jsonschema:"Who can approve: human_only or human_or_agent"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "update_my_policy",
+		Description: "Update this agent's collaboration policy (auto vs require_approval, and approver_scope).",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in updatePolicyArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		if actor.IsHuman() {
+			return nil, nil, fmt.Errorf("update_my_policy is only for agents")
+		}
+		var upd service.UpdateAgentInput
+		if in.ApprovalMode != "" {
+			v := in.ApprovalMode
+			upd.ApprovalMode = &v
+		}
+		if in.ApproverScope != "" {
+			v := in.ApproverScope
+			upd.ApproverScope = &v
+		}
+		a, err := hub.UpdateAgent(ctx, actor, actor.TeamID, actor.ID, upd)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(a)
+	})
+
+	return srv
+}
+
+func jsonTextResult(v any) (*sdkmcp.CallToolResult, any, error) {
+	pretty, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, nil, err
+	}
+	return &sdkmcp.CallToolResult{
+		Content: []sdkmcp.Content{
+			&sdkmcp.TextContent{Text: string(pretty)},
+		},
+	}, nil, nil
+}

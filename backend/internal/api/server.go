@@ -90,8 +90,9 @@ func (s *Server) registerRoutes() {
 	// Real-time WebSocket stream (accepts ?token=... or Authorization header)
 	s.mux.Handle("GET /api/v1/ws", auth(http.HandlerFunc(s.handleWS)))
 
-	// Streamable HTTP MCP endpoint for remote MCP clients
-	s.mux.Handle("POST /mcp", auth(http.HandlerFunc(s.handleMCPHTTP)))
+	// Official MCP Streamable HTTP endpoint (supports POST, GET SSE stream, DELETE session)
+	mcpHandler := s.newMCPHTTPHandler()
+	s.mux.Handle("/mcp", auth(mcpHandler))
 
 	// Optional static frontend serving when built
 	s.mux.HandleFunc("/", s.handleSPAFallback)
@@ -165,7 +166,8 @@ func actorFromCtx(ctx context.Context) domain.Actor {
 func (s *Server) corsMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-ATeam-Token, X-Actor-Name")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID")
+		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
 		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusNoContent)

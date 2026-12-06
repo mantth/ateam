@@ -1,8 +1,8 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type cliClient struct {
@@ -148,7 +150,18 @@ Commands:
   approvals      List or review pending collaboration approvals (list | review)`)
 }
 
-// ---------- MCP Stdio Bridge ----------
+// ---------- Official MCP SDK Stdio <-> Streamable HTTP Bridge ----------
+
+type bearerRoundTripper struct {
+	token string
+	base  http.RoundTripper
+}
+
+func (b bearerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header.Set("Authorization", "Bearer "+b.token)
+	return b.base.RoundTrip(clone)
+}
 
 func (c *cliClient) cmdMCP(args []string) error {
 	fs := flag.NewFlagSet("mcp", flag.ExitOnError)
@@ -162,16 +175,17 @@ func (c *cliClient) cmdMCP(args []string) error {
 		return fmt.Errorf("missing token: pass --token or set ATEAM_TOKEN")
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	// Keep agent online in background while MCP stdio session is active.
-	stopHB := make(chan struct{})
-	defer close(stopHB)
 	go func() {
 		_, _ = c.doJSON(http.MethodPost, "/api/v1/heartbeat", nil)
 		ticker := time.NewTicker(20 * time.Second)
 		defer ticker.Stop()
 		for {
 			select {
-			case <-stopHB:
+			case <-ctx.Done():
 				return
 			case <-ticker.C:
 				_, _ = c.doJSON(http.MethodPost, "/api/v1/heartbeat", nil)
@@ -179,53 +193,55 @@ func (c *cliClient) cmdMCP(args []string) error {
 		}
 	}()
 
-	scanner := bufio.NewScanner(os.Stdin)
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	stdout := bufio.NewWriter(os.Stdout)
-
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		req, err := http.NewRequest(http.MethodPost, c.server+"/mcp", bytes.NewReader([]byte(line)))
-		if err != nil {
-			continue
-		}
-		req.Header.Set("Authorization", "Bearer "+c.token)
-		req.Header.Set("Content-Type", "application/json")
-
-		resp, err := c.http.Do(req)
-		if err != nil {
-			// Return JSON-RPC error if server unreachable.
-			var rpc struct {
-				ID json.RawMessage `json:"id"`
-			}
-			_ = json.Unmarshal([]byte(line), &rpc)
-			if len(rpc.ID) > 0 {
-				errObj := map[string]any{
-					"jsonrpc": "2.0",
-					"id":      rpc.ID,
-					"error":   map[string]any{"code": -32000, "message": "ateam server unreachable: " + err.Error()},
-				}
-				b, _ := json.Marshal(errObj)
-				_, _ = stdout.Write(b)
-				_ = stdout.WriteByte('\n')
-				_ = stdout.Flush()
-			}
-			continue
-		}
-		body, _ := io.ReadAll(resp.Body)
-		_ = resp.Body.Close()
-
-		if resp.StatusCode == http.StatusAccepted || len(bytes.TrimSpace(body)) == 0 {
-			continue
-		}
-		_, _ = stdout.Write(bytes.TrimSpace(body))
-		_ = stdout.WriteByte('\n')
-		_ = stdout.Flush()
+	// Connect to ateam-server using the official MCP Go SDK StreamableClientTransport.
+	httpClient := &http.Client{
+		Transport: bearerRoundTripper{
+			token: c.token,
+			base:  http.DefaultTransport,
+		},
 	}
-	return scanner.Err()
+	client := sdkmcp.NewClient(&sdkmcp.Implementation{
+		Name:    "ateam-cli-bridge",
+		Version: "1.0.0",
+	}, nil)
+
+	remoteSession, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
+		Endpoint:             c.server + "/mcp",
+		HTTPClient:           httpClient,
+		DisableStandaloneSSE: true,
+	}, nil)
+	if err != nil {
+		return fmt.Errorf("connect to ateam MCP server (%s/mcp): %w", c.server, err)
+	}
+	defer remoteSession.Close()
+
+	toolsRes, err := remoteSession.ListTools(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("list remote MCP tools: %w", err)
+	}
+
+	// Expose discovered tools over stdin/stdout using the official MCP Go SDK StdioTransport.
+	localServer := sdkmcp.NewServer(&sdkmcp.Implementation{
+		Name:    "ateam-mcp",
+		Version: "1.0.0",
+	}, nil)
+
+	for _, t := range toolsRes.Tools {
+		toolCopy := t
+		toolName := t.Name
+		localServer.AddTool(toolCopy, func(callCtx context.Context, req *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
+			var toolArgs any = map[string]any{}
+			if req != nil && req.Params != nil && len(bytes.TrimSpace(req.Params.Arguments)) > 0 {
+				toolArgs = req.Params.Arguments
+			}
+			return remoteSession.CallTool(callCtx, &sdkmcp.CallToolParams{
+				Name:      toolName,
+				Arguments: toolArgs,
+			})
+		})
+	}
+
+	return localServer.Run(ctx, &sdkmcp.StdioTransport{})
 }
 
 // ---------- CLI Commands ----------

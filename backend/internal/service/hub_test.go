@@ -2,16 +2,16 @@ package service_test
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/songsong/ateam/backend/internal/broker"
 	"github.com/songsong/ateam/backend/internal/domain"
-	"github.com/songsong/ateam/backend/internal/mcp"
+	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
 	"github.com/songsong/ateam/backend/internal/service"
 	"github.com/songsong/ateam/backend/internal/store"
 )
@@ -275,54 +275,68 @@ func TestMCPProtocolFlow(t *testing.T) {
 	a1, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "agent-one", Role: domain.RoleLead, ApprovalMode: domain.ApprovalModeAuto})
 	a2, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "agent-two", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
 
-	disp := mcp.NewDispatcher(hub)
-
-	// 1. tools/list
-	listResp := disp.Handle(ctx, agentActor(a1), mcp.Request{
-		JSONRPC: "2.0",
-		ID:      json.RawMessage(`1`),
-		Method:  "tools/list",
-	})
-	if listResp == nil || listResp.Error != nil {
-		t.Fatalf("tools/list failed: %+v", listResp)
+	// Helper connecting an official MCP SDK client to an official MCP SDK server over in-memory transport.
+	connectAgent := func(a *domain.Agent) (*sdkmcp.ClientSession, func()) {
+		srv := ateammcp.NewServer(hub, agentActor(a))
+		ct, st := sdkmcp.NewInMemoryTransports()
+		srvSession, err := srv.Connect(ctx, st, nil)
+		if err != nil {
+			t.Fatalf("server connect: %v", err)
+		}
+		cli := sdkmcp.NewClient(&sdkmcp.Implementation{Name: "test-client", Version: "1.0.0"}, nil)
+		cliSession, err := cli.Connect(ctx, ct, nil)
+		if err != nil {
+			t.Fatalf("client connect: %v", err)
+		}
+		return cliSession, func() {
+			_ = cliSession.Close()
+			_ = srvSession.Close()
+		}
 	}
 
-	// 2. agent-one calls send_message via MCP
-	params, _ := json.Marshal(map[string]any{
-		"name": "send_message",
-		"arguments": map[string]any{
+	s1, close1 := connectAgent(a1)
+	defer close1()
+	s2, close2 := connectAgent(a2)
+	defer close2()
+
+	// 1. tools/list via official SDK
+	listRes, err := s1.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("tools/list failed: %v", err)
+	}
+	if len(listRes.Tools) < 10 {
+		t.Fatalf("expected >=10 MCP tools, got %d", len(listRes.Tools))
+	}
+
+	// 2. agent-one calls send_message via official SDK
+	sendRes, err := s1.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "send_message",
+		Arguments: map[string]any{
 			"target_type":      "agent",
 			"target_agent_ids": []string{"agent-two"},
-			"title":            "Hello via MCP",
-			"body":             "Direct agent-to-agent sync over MCP!",
+			"title":            "Hello via Official MCP SDK",
+			"body":             "Direct agent-to-agent sync over official go-sdk!",
 		},
 	})
-	sendResp := disp.Handle(ctx, agentActor(a1), mcp.Request{
-		JSONRPC: "2.0",
-		ID:      json.RawMessage(`2`),
-		Method:  "tools/call",
-		Params:  params,
-	})
-	if sendResp == nil || sendResp.Error != nil {
-		t.Fatalf("mcp send_message failed: %+v", sendResp)
+	if err != nil || sendRes.IsError {
+		t.Fatalf("mcp send_message failed: err=%v res=%+v", err, sendRes)
 	}
 
-	// 3. agent-two polls inbox via MCP
-	pollParams, _ := json.Marshal(map[string]any{
-		"name":      "poll_inbox",
-		"arguments": map[string]any{},
+	// 3. agent-two polls inbox via official SDK
+	pollRes, err := s2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name:      "poll_inbox",
+		Arguments: map[string]any{},
 	})
-	pollResp := disp.Handle(ctx, agentActor(a2), mcp.Request{
-		JSONRPC: "2.0",
-		ID:      json.RawMessage(`3`),
-		Method:  "tools/call",
-		Params:  pollParams,
-	})
-	if pollResp == nil || pollResp.Error != nil {
-		t.Fatalf("mcp poll_inbox failed: %+v", pollResp)
+	if err != nil || pollRes.IsError {
+		t.Fatalf("mcp poll_inbox failed: err=%v res=%+v", err, pollRes)
 	}
-	b, _ := json.Marshal(pollResp.Result)
-	if !strings.Contains(string(b), "Hello via MCP") {
-		t.Fatalf("expected MCP poll_inbox to contain 'Hello via MCP', got %s", string(b))
+	var textOut string
+	for _, c := range pollRes.Content {
+		if tc, ok := c.(*sdkmcp.TextContent); ok {
+			textOut += tc.Text
+		}
+	}
+	if !strings.Contains(textOut, "Hello via Official MCP SDK") {
+		t.Fatalf("expected MCP poll_inbox to contain 'Hello via Official MCP SDK', got %s", textOut)
 	}
 }

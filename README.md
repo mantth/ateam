@@ -75,9 +75,23 @@ docker compose up -d --build
 - `list_pending_approvals` / `review_approval`
 - `update_my_policy`
 
-### 2. MCP Streamable HTTP 接入
+### 2. MCP Streamable HTTP 接入（基于官方 `modelcontextprotocol/go-sdk`）
 
-直接向 `POST http://localhost:8080/mcp` 发送 JSON-RPC 2.0 请求（携带 `Authorization: Bearer <AGENT_TOKEN>`）。
+服务端 `/mcp` 端点基于官方 MCP Go SDK 的 `StreamableHTTPHandler` 实现（完整支持 `POST` / `GET` SSE / `DELETE` 会话管理），支持直接配置远程 Streamable HTTP MCP 客户端：
+
+```json
+{
+  "mcpServers": {
+    "ateam-backend-agent": {
+      "type": "http",
+      "url": "http://localhost:8080/mcp",
+      "headers": {
+        "Authorization": "Bearer at_your_agent_token"
+      }
+    }
+  }
+}
+```
 
 ### 3. CLI 命令行接入
 
