@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
 	"github.com/songsong/ateam/backend/internal/domain"
 )
@@ -17,19 +18,19 @@ var wsUpgrader = websocket.Upgrader{
 	},
 }
 
-func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
-	actor := actorFromCtx(r.Context())
-	teamID := r.URL.Query().Get("team_id")
+func (s *Server) handleWS(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Query("team_id")
 	if !actor.IsHuman() {
 		teamID = actor.TeamID
 	} else if teamID != "" {
 		if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
-			writeServiceError(w, err)
+			writeServiceError(c, err)
 			return
 		}
 	}
 
-	conn, err := wsUpgrader.Upgrade(w, r, nil)
+	conn, err := wsUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}

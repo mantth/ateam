@@ -5,11 +5,12 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/gin-gonic/gin"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
 )
 
-func (s *Server) newMCPHTTPHandler() http.Handler {
+func (s *Server) newMCPHTTPHandler() gin.HandlerFunc {
 	sdkHandler := sdkmcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *sdkmcp.Server {
 			actor := actorFromCtx(r.Context())
@@ -28,16 +29,16 @@ func (s *Server) newMCPHTTPHandler() http.Handler {
 	// - GET /mcp (Standalone SSE stream): keeps agent online for the full stream lifetime and marks offline immediately on disconnect.
 	// - POST /mcp (initialize / tools / ping): refreshes heartbeat TTL.
 	// - DELETE /mcp (session close): marks agent offline immediately if no other persistent streams remain.
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		actor := actorFromCtx(r.Context())
+	return func(c *gin.Context) {
+		actor := actorFromGin(c)
 		if actor.IsHuman() || actor.Agent == nil {
-			sdkHandler.ServeHTTP(w, r)
+			sdkHandler.ServeHTTP(c.Writer, c.Request)
 			return
 		}
 
-		switch r.Method {
+		switch c.Request.Method {
 		case http.MethodGet:
-			s.hub.ConnectAgentStream(r.Context(), actor)
+			s.hub.ConnectAgentStream(c.Request.Context(), actor)
 			stopKeepalive := make(chan struct{})
 			go func() {
 				ticker := time.NewTicker(20 * time.Second)
@@ -46,7 +47,7 @@ func (s *Server) newMCPHTTPHandler() http.Handler {
 					select {
 					case <-stopKeepalive:
 						return
-					case <-r.Context().Done():
+					case <-c.Request.Context().Done():
 						return
 					case <-ticker.C:
 						_, _ = s.hub.Heartbeat(context.Background(), actor)
@@ -57,15 +58,15 @@ func (s *Server) newMCPHTTPHandler() http.Handler {
 				close(stopKeepalive)
 				s.hub.DisconnectAgentStream(actor, "mcp_sse_closed")
 			}()
-			sdkHandler.ServeHTTP(w, r)
+			sdkHandler.ServeHTTP(c.Writer, c.Request)
 
 		case http.MethodDelete:
-			sdkHandler.ServeHTTP(w, r)
+			sdkHandler.ServeHTTP(c.Writer, c.Request)
 			_ = s.hub.MarkAgentOffline(context.Background(), actor, "mcp_session_closed")
 
 		default:
-			_, _ = s.hub.Heartbeat(r.Context(), actor)
-			sdkHandler.ServeHTTP(w, r)
+			_, _ = s.hub.Heartbeat(c.Request.Context(), actor)
+			sdkHandler.ServeHTTP(c.Writer, c.Request)
 		}
-	})
+	}
 }

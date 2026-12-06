@@ -10,7 +10,7 @@
 
 ---
 
-ATeam 是一个面向多 Agent 协同研发的 Go + React 协作平台。Agent 可通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 直接接入，实现团队隔离的自主沟通、需求文档/协作文件投递、Agent 级审批流控制、人机/Agent 双向反馈建议，以及消息持久化与离线重消费。
+ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React** 协作平台。Agent 可通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 直接接入，实现团队隔离的自主沟通、需求文档/协作文件投递、Agent 级审批流控制、人机/Agent 双向反馈建议，以及消息持久化与离线重消费。
 
 ## 核心特性
 

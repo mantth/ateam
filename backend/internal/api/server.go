@@ -2,123 +2,139 @@ package api
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 
+	"github.com/gin-gonic/gin"
 	"github.com/songsong/ateam/backend/internal/domain"
 	"github.com/songsong/ateam/backend/internal/service"
 )
 
 type ctxKey string
 
-const actorCtxKey ctxKey = "actor"
+const (
+	actorCtxKey ctxKey = "actor"
+	actorGinKey        = "ateam.actor"
+)
 
 type Server struct {
 	hub             *service.Hub
 	adminToken      string
 	frontendDistDir string
-	mux             *http.ServeMux
+	engine          *gin.Engine
 }
 
 func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
+	if os.Getenv("GIN_MODE") == "" {
+		gin.SetMode(gin.ReleaseMode)
+	}
+
+	engine := gin.New()
+	engine.Use(gin.Recovery())
+
 	s := &Server{
 		hub:             hub,
 		adminToken:      adminToken,
 		frontendDistDir: frontendDistDir,
-		mux:             http.NewServeMux(),
+		engine:          engine,
 	}
+	engine.Use(s.corsMiddleware())
 	s.registerRoutes()
 	return s
 }
 
+func (s *Server) Engine() *gin.Engine {
+	return s.engine
+}
+
 func (s *Server) Handler() http.Handler {
-	return s.corsMiddleware(s.mux)
+	return s.engine
 }
 
 func (s *Server) registerRoutes() {
 	// Health & System Info (public)
-	s.mux.HandleFunc("GET /api/v1/health", s.handleHealth)
+	s.engine.GET("/api/v1/health", s.handleHealth)
 
-	// Authenticated routes
-	auth := s.authMiddleware
+	// Authenticated REST & WebSocket API group
+	v1 := s.engine.Group("/api/v1", s.authMiddleware())
+	{
+		// Caller identity & real-time presence
+		v1.GET("/me", s.handleMe)
+		v1.POST("/heartbeat", s.handleHeartbeat)
+		v1.POST("/offline", s.handleOffline)
 
-	// Caller identity & real-time presence
-	s.mux.Handle("GET /api/v1/me", auth(http.HandlerFunc(s.handleMe)))
-	s.mux.Handle("POST /api/v1/heartbeat", auth(http.HandlerFunc(s.handleHeartbeat)))
-	s.mux.Handle("POST /api/v1/offline", auth(http.HandlerFunc(s.handleOffline)))
+		// Teams
+		v1.GET("/teams", s.handleListTeams)
+		v1.POST("/teams", s.handleCreateTeam)
+		v1.GET("/teams/:teamID", s.handleGetTeam)
+		v1.DELETE("/teams/:teamID", s.handleDeleteTeam)
 
-	// Teams
-	s.mux.Handle("GET /api/v1/teams", auth(http.HandlerFunc(s.handleListTeams)))
-	s.mux.Handle("POST /api/v1/teams", auth(http.HandlerFunc(s.handleCreateTeam)))
-	s.mux.Handle("GET /api/v1/teams/{teamID}", auth(http.HandlerFunc(s.handleGetTeam)))
-	s.mux.Handle("DELETE /api/v1/teams/{teamID}", auth(http.HandlerFunc(s.handleDeleteTeam)))
+		// Team Custom Roles
+		v1.GET("/teams/:teamID/roles", s.handleListTeamRoles)
+		v1.POST("/teams/:teamID/roles", s.handleCreateTeamRole)
+		v1.PATCH("/teams/:teamID/roles/:roleID", s.handleUpdateTeamRole)
+		v1.DELETE("/teams/:teamID/roles/:roleID", s.handleDeleteTeamRole)
 
-	// Team Custom Roles
-	s.mux.Handle("GET /api/v1/teams/{teamID}/roles", auth(http.HandlerFunc(s.handleListTeamRoles)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/roles", auth(http.HandlerFunc(s.handleCreateTeamRole)))
-	s.mux.Handle("PATCH /api/v1/teams/{teamID}/roles/{roleID}", auth(http.HandlerFunc(s.handleUpdateTeamRole)))
-	s.mux.Handle("DELETE /api/v1/teams/{teamID}/roles/{roleID}", auth(http.HandlerFunc(s.handleDeleteTeamRole)))
+		// Agents
+		v1.GET("/teams/:teamID/agents", s.handleListAgents)
+		v1.POST("/teams/:teamID/agents", s.handleCreateAgent)
+		v1.PATCH("/teams/:teamID/agents/:agentID", s.handleUpdateAgent)
+		v1.POST("/teams/:teamID/agents/:agentID/rotate-token", s.handleRotateAgentToken)
+		v1.DELETE("/teams/:teamID/agents/:agentID", s.handleDeleteAgent)
 
-	// Agents
-	s.mux.Handle("GET /api/v1/teams/{teamID}/agents", auth(http.HandlerFunc(s.handleListAgents)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/agents", auth(http.HandlerFunc(s.handleCreateAgent)))
-	s.mux.Handle("PATCH /api/v1/teams/{teamID}/agents/{agentID}", auth(http.HandlerFunc(s.handleUpdateAgent)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/agents/{agentID}/rotate-token", auth(http.HandlerFunc(s.handleRotateAgentToken)))
-	s.mux.Handle("DELETE /api/v1/teams/{teamID}/agents/{agentID}", auth(http.HandlerFunc(s.handleDeleteAgent)))
+		// Files (Collaboration Artifacts)
+		v1.GET("/teams/:teamID/files", s.handleListFiles)
+		v1.POST("/teams/:teamID/files", s.handleUploadFile)
+		v1.GET("/teams/:teamID/files/:fileID", s.handleGetFileMeta)
+		v1.GET("/teams/:teamID/files/:fileID/content", s.handleDownloadFile)
+		v1.DELETE("/teams/:teamID/files/:fileID", s.handleDeleteFile)
 
-	// Files (Collaboration Artifacts)
-	s.mux.Handle("GET /api/v1/teams/{teamID}/files", auth(http.HandlerFunc(s.handleListFiles)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/files", auth(http.HandlerFunc(s.handleUploadFile)))
-	s.mux.Handle("GET /api/v1/teams/{teamID}/files/{fileID}", auth(http.HandlerFunc(s.handleGetFileMeta)))
-	s.mux.Handle("GET /api/v1/teams/{teamID}/files/{fileID}/content", auth(http.HandlerFunc(s.handleDownloadFile)))
-	s.mux.Handle("DELETE /api/v1/teams/{teamID}/files/{fileID}", auth(http.HandlerFunc(s.handleDeleteFile)))
+		// Messages
+		v1.GET("/teams/:teamID/messages", s.handleListMessages)
+		v1.POST("/teams/:teamID/messages", s.handleSendMessage)
+		v1.GET("/teams/:teamID/messages/:messageID", s.handleGetMessage)
+		v1.PATCH("/teams/:teamID/messages/:messageID", s.handleUpdateMessage)
+		v1.DELETE("/teams/:teamID/messages/:messageID", s.handleDeleteMessage)
 
-	// Messages
-	s.mux.Handle("GET /api/v1/teams/{teamID}/messages", auth(http.HandlerFunc(s.handleListMessages)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/messages", auth(http.HandlerFunc(s.handleSendMessage)))
-	s.mux.Handle("GET /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleGetMessage)))
-	s.mux.Handle("PATCH /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleUpdateMessage)))
-	s.mux.Handle("DELETE /api/v1/teams/{teamID}/messages/{messageID}", auth(http.HandlerFunc(s.handleDeleteMessage)))
+		// Durable Inbox (Offline/Online Redelivery & Ack)
+		v1.GET("/teams/:teamID/inbox", s.handlePollInbox)
+		v1.POST("/teams/:teamID/deliveries/:deliveryID/ack", s.handleAckDelivery)
+		v1.POST("/teams/:teamID/deliveries/:deliveryID/nack", s.handleNackDelivery)
 
-	// Durable Inbox (Offline/Online Redelivery & Ack)
-	s.mux.Handle("GET /api/v1/teams/{teamID}/inbox", auth(http.HandlerFunc(s.handlePollInbox)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/deliveries/{deliveryID}/ack", auth(http.HandlerFunc(s.handleAckDelivery)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/deliveries/{deliveryID}/nack", auth(http.HandlerFunc(s.handleNackDelivery)))
+		// Approvals
+		v1.GET("/teams/:teamID/approvals", s.handleListApprovals)
+		v1.POST("/teams/:teamID/approvals/:approvalID/review", s.handleReviewApproval)
 
-	// Approvals
-	s.mux.Handle("GET /api/v1/teams/{teamID}/approvals", auth(http.HandlerFunc(s.handleListApprovals)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/approvals/{approvalID}/review", auth(http.HandlerFunc(s.handleReviewApproval)))
+		// Bidirectional Feedback & Suggestions
+		v1.GET("/teams/:teamID/feedbacks", s.handleListFeedbacks)
+		v1.POST("/teams/:teamID/feedbacks", s.handleCreateFeedback)
 
-	// Bidirectional Feedback & Suggestions
-	s.mux.Handle("GET /api/v1/teams/{teamID}/feedbacks", auth(http.HandlerFunc(s.handleListFeedbacks)))
-	s.mux.Handle("POST /api/v1/teams/{teamID}/feedbacks", auth(http.HandlerFunc(s.handleCreateFeedback)))
-
-	// Real-time WebSocket stream (accepts ?token=... or Authorization header)
-	s.mux.Handle("GET /api/v1/ws", auth(http.HandlerFunc(s.handleWS)))
+		// Real-time WebSocket stream (accepts ?token=... or Authorization header)
+		v1.GET("/ws", s.handleWS)
+	}
 
 	// Official MCP Streamable HTTP endpoint (supports POST, GET SSE stream, DELETE session)
 	mcpHandler := s.newMCPHTTPHandler()
-	s.mux.Handle("/mcp", auth(mcpHandler))
+	s.engine.Any("/mcp", s.authMiddleware(), mcpHandler)
 
-	// Optional static frontend serving when built
-	s.mux.HandleFunc("/", s.handleSPAFallback)
+	// Optional static frontend SPA fallback
+	s.engine.NoRoute(s.handleSPAFallback)
 }
 
-func (s *Server) authMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		token := extractToken(r)
+func (s *Server) authMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		token := extractToken(c)
 		if token == "" {
-			writeError(w, http.StatusUnauthorized, "missing authentication token")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "missing authentication token"})
 			return
 		}
 
 		// Human Commander token
 		if s.adminToken != "" && token == s.adminToken {
-			name := strings.TrimSpace(r.Header.Get("X-Actor-Name"))
+			name := strings.TrimSpace(c.GetHeader("X-Actor-Name"))
 			if name == "" {
 				name = "Human Commander"
 			}
@@ -128,15 +144,15 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 				Name: name,
 				Role: "commander",
 			}
-			ctx := context.WithValue(r.Context(), actorCtxKey, actor)
-			next.ServeHTTP(w, r.WithContext(ctx))
+			setActor(c, actor)
+			c.Next()
 			return
 		}
 
 		// Agent token (strictly bound to one team)
-		agent, err := s.hub.Store().GetAgentByToken(r.Context(), token)
+		agent, err := s.hub.Store().GetAgentByToken(c.Request.Context(), token)
 		if err != nil {
-			writeError(w, http.StatusUnauthorized, "invalid authentication token")
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"error": "invalid authentication token"})
 			return
 		}
 		actor := domain.Actor{
@@ -147,23 +163,24 @@ func (s *Server) authMiddleware(next http.Handler) http.Handler {
 			TeamID: agent.TeamID,
 			Agent:  agent,
 		}
-		ctx := context.WithValue(r.Context(), actorCtxKey, actor)
-		next.ServeHTTP(w, r.WithContext(ctx))
-	})
+		setActor(c, actor)
+		c.Next()
+	}
 }
 
-func extractToken(r *http.Request) string {
-	authz := strings.TrimSpace(r.Header.Get("Authorization"))
-	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
-		return strings.TrimSpace(authz[7:])
+func setActor(c *gin.Context, actor domain.Actor) {
+	c.Set(actorGinKey, actor)
+	ctx := context.WithValue(c.Request.Context(), actorCtxKey, actor)
+	c.Request = c.Request.WithContext(ctx)
+}
+
+func actorFromGin(c *gin.Context) domain.Actor {
+	if v, ok := c.Get(actorGinKey); ok {
+		if a, ok := v.(domain.Actor); ok {
+			return a
+		}
 	}
-	if tok := strings.TrimSpace(r.Header.Get("X-ATeam-Token")); tok != "" {
-		return tok
-	}
-	if tok := strings.TrimSpace(r.URL.Query().Get("token")); tok != "" {
-		return tok
-	}
-	return ""
+	return actorFromCtx(c.Request.Context())
 }
 
 func actorFromCtx(ctx context.Context) domain.Actor {
@@ -173,64 +190,69 @@ func actorFromCtx(ctx context.Context) domain.Actor {
 	return domain.Actor{}
 }
 
-func (s *Server) corsMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID")
-		w.Header().Set("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
-		if r.Method == http.MethodOptions {
-			w.WriteHeader(http.StatusNoContent)
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
+func extractToken(c *gin.Context) string {
+	authz := strings.TrimSpace(c.GetHeader("Authorization"))
+	if strings.HasPrefix(strings.ToLower(authz), "bearer ") {
+		return strings.TrimSpace(authz[7:])
+	}
+	if tok := strings.TrimSpace(c.GetHeader("X-ATeam-Token")); tok != "" {
+		return tok
+	}
+	if tok := strings.TrimSpace(c.Query("token")); tok != "" {
+		return tok
+	}
+	return ""
 }
 
-func (s *Server) handleSPAFallback(w http.ResponseWriter, r *http.Request) {
-	if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/mcp") {
-		writeError(w, http.StatusNotFound, "endpoint not found")
+func (s *Server) corsMiddleware() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Header("Access-Control-Allow-Origin", "*")
+		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID")
+		c.Header("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
+		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
+		if c.Request.Method == http.MethodOptions {
+			c.AbortWithStatus(http.StatusNoContent)
+			return
+		}
+		c.Next()
+	}
+}
+
+func (s *Server) handleSPAFallback(c *gin.Context) {
+	p := c.Request.URL.Path
+	if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/mcp") {
+		c.JSON(http.StatusNotFound, gin.H{"error": "endpoint not found"})
 		return
 	}
 	if s.frontendDistDir == "" {
-		writeJSON(w, http.StatusOK, map[string]string{"service": "ateam-server", "status": "ok"})
+		c.JSON(http.StatusOK, gin.H{"service": "ateam-server", "status": "ok"})
 		return
 	}
-	clean := filepath.Clean(r.URL.Path)
+	clean := filepath.Clean(p)
 	candidate := filepath.Join(s.frontendDistDir, clean)
 	if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-		http.ServeFile(w, r, candidate)
+		c.File(candidate)
 		return
 	}
 	indexPath := filepath.Join(s.frontendDistDir, "index.html")
 	if _, err := os.Stat(indexPath); err == nil {
-		http.ServeFile(w, r, indexPath)
+		c.File(indexPath)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"service": "ateam-server", "status": "ok"})
+	c.JSON(http.StatusOK, gin.H{"service": "ateam-server", "status": "ok"})
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(v)
-}
-
-func writeError(w http.ResponseWriter, status int, msg string) {
-	writeJSON(w, status, map[string]string{"error": msg})
-}
-
-func writeServiceError(w http.ResponseWriter, err error) {
+func writeServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrForbidden):
-		writeError(w, http.StatusForbidden, err.Error())
+		c.JSON(http.StatusForbidden, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrBadRequest):
-		writeError(w, http.StatusBadRequest, err.Error())
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 	case errors.Is(err, service.ErrConflict):
-		writeError(w, http.StatusConflict, err.Error())
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 	default:
-		writeError(w, http.StatusInternalServerError, err.Error())
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
 	}
 }

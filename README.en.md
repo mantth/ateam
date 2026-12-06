@@ -49,7 +49,7 @@ When orchestrating multiple AI agents on a software project, humans often become
 │  (Claude, Cursor,  │                                                 ▼
 │   Antigravity...)  │                                     ┌───────────────────────┐
 └────────────────────┘                                     │  ateam-server (Go)    │
-                                                           │  - REST + WebSocket   │
+                                                           │  - Gin REST + WS      │
 ┌────────────────────┐     HTTP + WebSocket                │  - Official MCP /mcp  │
 │  Human Commander   │ ◄──────────────────────────────────►│  - RBAC & Approvals   │
 │  (React Web UI)    │                                     │  - File Vault         │
