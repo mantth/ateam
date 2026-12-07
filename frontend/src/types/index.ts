@@ -47,6 +47,8 @@ export interface TeamRole {
   updated_at: string;
 }
 
+export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'custom_cmd';
+
 export interface Agent {
   id: string;
   team_id: string;
@@ -61,8 +63,57 @@ export interface Agent {
   last_seen_at?: string;
   pending_count: number;
   awaiting_approval_count: number;
+  runtime_type: RuntimeType;
+  binary_path?: string;
+  working_dir?: string;
+  worktree_enabled?: boolean;
+  auto_dispatch?: boolean;
+  extra_args?: string[];
+  env_overrides?: Record<string, string>;
+  session_id?: string;
+  max_hops?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface DetectedRuntime {
+  type: RuntimeType;
+  label: string;
+  available: boolean;
+  binary_path?: string;
+  version?: string;
+  description?: string;
+  error?: string;
+}
+
+export interface AgentRun {
+  id: string;
+  team_id: string;
+  agent_id: string;
+  agent_name?: string;
+  delivery_id?: string;
+  message_id?: string;
+  runtime_type: RuntimeType;
+  status: 'queued' | 'running' | 'succeeded' | 'failed' | 'canceled';
+  pid?: number;
+  exit_code: number;
+  workspace_dir?: string;
+  log_path?: string;
+  session_id?: string;
+  summary?: string;
+  error_message?: string;
+  started_at?: string;
+  finished_at?: string;
+  created_at: string;
+}
+
+export interface RunLogChunk {
+  run_id: string;
+  agent_id: string;
+  agent_name?: string;
+  stream: 'stdout' | 'stderr' | 'system' | string;
+  text: string;
+  timestamp: string;
 }
 
 export interface ArtifactFile {

@@ -163,22 +163,97 @@ type TeamRole struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// Local runtime types for direct agent execution.
+const (
+	RuntimeExternal   = "external"
+	RuntimeClaudeCode = "claude_code"
+	RuntimeCodex      = "codex"
+	RuntimeCustomCmd  = "custom_cmd"
+)
+
+func IsValidRuntimeType(rt string) bool {
+	switch rt {
+	case RuntimeExternal, RuntimeClaudeCode, RuntimeCodex, RuntimeCustomCmd:
+		return true
+	default:
+		return false
+	}
+}
+
+// Local agent execution run statuses.
+const (
+	RunStatusQueued    = "queued"
+	RunStatusRunning   = "running"
+	RunStatusSucceeded = "succeeded"
+	RunStatusFailed    = "failed"
+	RunStatusCanceled  = "canceled"
+)
+
 type Agent struct {
-	ID                    string     `json:"id"`
-	TeamID                string     `json:"team_id"`
-	Name                  string     `json:"name"`
-	Role                  string     `json:"role"`
-	Permissions           []string   `json:"permissions"`
-	Description           string     `json:"description"`
-	ApprovalMode          string     `json:"approval_mode"`
-	ApproverScope         string     `json:"approver_scope"`
-	Token                 string     `json:"token,omitempty"`
-	Online                bool       `json:"online"`
-	LastSeenAt            *time.Time `json:"last_seen_at,omitempty"`
-	PendingCount          int        `json:"pending_count"`
-	AwaitingApprovalCount int        `json:"awaiting_approval_count"`
-	CreatedAt             time.Time  `json:"created_at"`
-	UpdatedAt             time.Time  `json:"updated_at"`
+	ID                    string            `json:"id"`
+	TeamID                string            `json:"team_id"`
+	Name                  string            `json:"name"`
+	Role                  string            `json:"role"`
+	Permissions           []string          `json:"permissions"`
+	Description           string            `json:"description"`
+	ApprovalMode          string            `json:"approval_mode"`
+	ApproverScope         string            `json:"approver_scope"`
+	Token                 string            `json:"token,omitempty"`
+	Online                bool              `json:"online"`
+	LastSeenAt            *time.Time        `json:"last_seen_at,omitempty"`
+	PendingCount          int               `json:"pending_count"`
+	AwaitingApprovalCount int               `json:"awaiting_approval_count"`
+	RuntimeType           string            `json:"runtime_type"`
+	BinaryPath            string            `json:"binary_path,omitempty"`
+	WorkingDir            string            `json:"working_dir,omitempty"`
+	WorktreeEnabled       bool              `json:"worktree_enabled"`
+	AutoDispatch          bool              `json:"auto_dispatch"`
+	ExtraArgs             []string          `json:"extra_args,omitempty"`
+	EnvOverrides          map[string]string `json:"env_overrides,omitempty"`
+	SessionID             string            `json:"session_id,omitempty"`
+	MaxHops               int               `json:"max_hops"`
+	CreatedAt             time.Time         `json:"created_at"`
+	UpdatedAt             time.Time         `json:"updated_at"`
+}
+
+type AgentRun struct {
+	ID           string     `json:"id"`
+	TeamID       string     `json:"team_id"`
+	AgentID      string     `json:"agent_id"`
+	AgentName    string     `json:"agent_name,omitempty"`
+	DeliveryID   string     `json:"delivery_id,omitempty"`
+	MessageID    string     `json:"message_id,omitempty"`
+	RuntimeType  string     `json:"runtime_type"`
+	Status       string     `json:"status"`
+	PID          int        `json:"pid,omitempty"`
+	ExitCode     int        `json:"exit_code"`
+	WorkspaceDir string     `json:"workspace_dir,omitempty"`
+	LogPath      string     `json:"log_path,omitempty"`
+	SessionID    string     `json:"session_id,omitempty"`
+	Summary      string     `json:"summary,omitempty"`
+	ErrorMessage string     `json:"error_message,omitempty"`
+	StartedAt    *time.Time `json:"started_at,omitempty"`
+	FinishedAt   *time.Time `json:"finished_at,omitempty"`
+	CreatedAt    time.Time  `json:"created_at"`
+}
+
+type DetectedRuntime struct {
+	Type        string `json:"type"`
+	Label       string `json:"label"`
+	Available   bool   `json:"available"`
+	BinaryPath  string `json:"binary_path,omitempty"`
+	Version     string `json:"version,omitempty"`
+	Description string `json:"description,omitempty"`
+	Error       string `json:"error,omitempty"`
+}
+
+type RunLogChunk struct {
+	RunID     string    `json:"run_id"`
+	AgentID   string    `json:"agent_id"`
+	AgentName string    `json:"agent_name,omitempty"`
+	Stream    string    `json:"stream"` // stdout | stderr | system
+	Text      string    `json:"text"`
+	Timestamp time.Time `json:"timestamp"`
 }
 
 func (a *Agent) HasPermission(perm string) bool {

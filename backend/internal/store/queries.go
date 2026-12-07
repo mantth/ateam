@@ -168,35 +168,85 @@ func (s *Store) DeleteTeamRole(ctx context.Context, teamID, roleID string) error
 
 func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	permsJSON, _ := json.Marshal(a.Permissions)
+	extraArgsJSON, _ := json.Marshal(a.ExtraArgs)
+	if a.ExtraArgs == nil {
+		extraArgsJSON = []byte("[]")
+	}
+	envOverridesJSON, _ := json.Marshal(a.EnvOverrides)
+	if a.EnvOverrides == nil {
+		envOverridesJSON = []byte("{}")
+	}
+	rt := a.RuntimeType
+	if rt == "" {
+		rt = domain.RuntimeExternal
+	}
+	maxHops := a.MaxHops
+	if maxHops <= 0 {
+		maxHops = 6
+	}
 	m := AgentModel{
-		ID:              a.ID,
-		TeamID:          a.TeamID,
-		Name:            a.Name,
-		Role:            a.Role,
-		PermissionsJSON: string(permsJSON),
-		Description:     a.Description,
-		ApprovalMode:    a.ApprovalMode,
-		ApproverScope:   a.ApproverScope,
-		Token:           a.Token,
-		LastSeenAt:      a.LastSeenAt,
-		CreatedAt:       a.CreatedAt.UTC(),
-		UpdatedAt:       a.UpdatedAt.UTC(),
+		ID:               a.ID,
+		TeamID:           a.TeamID,
+		Name:             a.Name,
+		Role:             a.Role,
+		PermissionsJSON:  string(permsJSON),
+		Description:      a.Description,
+		ApprovalMode:     a.ApprovalMode,
+		ApproverScope:    a.ApproverScope,
+		Token:            a.Token,
+		LastSeenAt:       a.LastSeenAt,
+		RuntimeType:      rt,
+		BinaryPath:       a.BinaryPath,
+		WorkingDir:       a.WorkingDir,
+		WorktreeEnabled:  a.WorktreeEnabled,
+		AutoDispatch:     a.AutoDispatch,
+		ExtraArgsJSON:    string(extraArgsJSON),
+		EnvOverridesJSON: string(envOverridesJSON),
+		SessionID:        a.SessionID,
+		MaxHops:          maxHops,
+		CreatedAt:        a.CreatedAt.UTC(),
+		UpdatedAt:        a.UpdatedAt.UTC(),
 	}
 	return s.db.WithContext(ctx).Create(&m).Error
 }
 
 func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 	permsJSON, _ := json.Marshal(a.Permissions)
+	extraArgsJSON, _ := json.Marshal(a.ExtraArgs)
+	if a.ExtraArgs == nil {
+		extraArgsJSON = []byte("[]")
+	}
+	envOverridesJSON, _ := json.Marshal(a.EnvOverrides)
+	if a.EnvOverrides == nil {
+		envOverridesJSON = []byte("{}")
+	}
+	rt := a.RuntimeType
+	if rt == "" {
+		rt = domain.RuntimeExternal
+	}
+	maxHops := a.MaxHops
+	if maxHops <= 0 {
+		maxHops = 6
+	}
 	res := s.db.WithContext(ctx).Model(&AgentModel{}).
 		Where("id = ? AND team_id = ?", a.ID, a.TeamID).
 		Updates(map[string]any{
-			"name":             a.Name,
-			"role":             a.Role,
-			"permissions_json": string(permsJSON),
-			"description":      a.Description,
-			"approval_mode":    a.ApprovalMode,
-			"approver_scope":   a.ApproverScope,
-			"updated_at":       a.UpdatedAt.UTC(),
+			"name":               a.Name,
+			"role":               a.Role,
+			"permissions_json":   string(permsJSON),
+			"description":        a.Description,
+			"approval_mode":      a.ApprovalMode,
+			"approver_scope":     a.ApproverScope,
+			"runtime_type":       rt,
+			"binary_path":        a.BinaryPath,
+			"working_dir":        a.WorkingDir,
+			"worktree_enabled":   a.WorktreeEnabled,
+			"auto_dispatch":      a.AutoDispatch,
+			"extra_args_json":    string(extraArgsJSON),
+			"env_overrides_json": string(envOverridesJSON),
+			"session_id":         a.SessionID,
+			"max_hops":           maxHops,
+			"updated_at":         a.UpdatedAt.UTC(),
 		})
 	if res.Error != nil {
 		return res.Error
@@ -205,6 +255,15 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (s *Store) UpdateAgentSessionID(ctx context.Context, teamID, agentID, sessionID string) error {
+	return s.db.WithContext(ctx).Model(&AgentModel{}).
+		Where("id = ? AND team_id = ?", agentID, teamID).
+		Updates(map[string]any{
+			"session_id": sessionID,
+			"updated_at": time.Now().UTC(),
+		}).Error
 }
 
 func (s *Store) UpdateAgentToken(ctx context.Context, teamID, agentID, newToken string, now time.Time) error {
@@ -929,3 +988,91 @@ func (s *Store) ListFeedbacks(ctx context.Context, teamID, messageID, fileID str
 	}
 	return out, nil
 }
+
+// ---------- Agent Runs (Local Direct Execution) ----------
+
+func (s *Store) CreateAgentRun(ctx context.Context, run *domain.AgentRun) error {
+	m := AgentRunModel{
+		ID:           run.ID,
+		TeamID:       run.TeamID,
+		AgentID:      run.AgentID,
+		AgentName:    run.AgentName,
+		DeliveryID:   run.DeliveryID,
+		MessageID:    run.MessageID,
+		RuntimeType:  run.RuntimeType,
+		Status:       run.Status,
+		PID:          run.PID,
+		ExitCode:     run.ExitCode,
+		WorkspaceDir: run.WorkspaceDir,
+		LogPath:      run.LogPath,
+		SessionID:    run.SessionID,
+		Summary:      run.Summary,
+		ErrorMessage: run.ErrorMessage,
+		StartedAt:    run.StartedAt,
+		FinishedAt:   run.FinishedAt,
+		CreatedAt:    run.CreatedAt.UTC(),
+	}
+	return s.db.WithContext(ctx).Create(&m).Error
+}
+
+func (s *Store) UpdateAgentRun(ctx context.Context, run *domain.AgentRun) error {
+	res := s.db.WithContext(ctx).Model(&AgentRunModel{}).
+		Where("id = ? AND team_id = ?", run.ID, run.TeamID).
+		Updates(map[string]any{
+			"status":        run.Status,
+			"pid":           run.PID,
+			"exit_code":     run.ExitCode,
+			"workspace_dir": run.WorkspaceDir,
+			"log_path":      run.LogPath,
+			"session_id":    run.SessionID,
+			"summary":       run.Summary,
+			"error_message": run.ErrorMessage,
+			"started_at":    run.StartedAt,
+			"finished_at":   run.FinishedAt,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetAgentRun(ctx context.Context, teamID, runID string) (*domain.AgentRun, error) {
+	var m AgentRunModel
+	err := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, runID).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	out := m.toDomain()
+	return &out, nil
+}
+
+func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status string, limit int) ([]domain.AgentRun, error) {
+	if limit <= 0 || limit > 200 {
+		limit = 50
+	}
+	q := s.db.WithContext(ctx).Where("team_id = ?", teamID)
+	if agentID != "" {
+		q = q.Where("agent_id = ?", agentID)
+	}
+	if status != "" {
+		q = q.Where("status = ?", status)
+	}
+	var models []AgentRunModel
+	if err := q.Order("created_at DESC").Limit(limit).Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.AgentRun, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+

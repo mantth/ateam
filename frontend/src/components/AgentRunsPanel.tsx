@@ -1,0 +1,354 @@
+import { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock,
+  Play,
+  RefreshCw,
+  Square,
+  Terminal,
+  XCircle,
+  Ban,
+  Cpu,
+} from 'lucide-react';
+import { api } from '../api/client';
+import type { Agent, AgentRun, RunLogChunk, Team } from '../types';
+import { usePreferences } from '../contexts/AppPreferencesContext';
+
+interface Props {
+  team: Team;
+  agents: Agent[];
+  runs: AgentRun[];
+  liveLogs: Record<string, RunLogChunk[]>;
+  onRefresh: () => void;
+}
+
+export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Props) {
+  const { lang } = usePreferences();
+  const isZh = lang === 'zh';
+
+  const [selectedRunId, setSelectedRunId] = useState<string>('');
+  const [filterAgentId, setFilterAgentId] = useState<string>('all');
+  const [persistedLogs, setPersistedLogs] = useState<string>('');
+  const [loadingLogs, setLoadingLogs] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [error, setError] = useState('');
+  const logEndRef = useRef<HTMLDivElement | null>(null);
+
+  const filteredRuns = runs.filter((r) => filterAgentId === 'all' || r.agent_id === filterAgentId);
+  const selectedRun =
+    filteredRuns.find((r) => r.id === selectedRunId) || filteredRuns[0] || null;
+
+  useEffect(() => {
+    if (selectedRun && selectedRun.id !== selectedRunId) {
+      setSelectedRunId(selectedRun.id);
+    }
+  }, [selectedRun, selectedRunId]);
+
+  useEffect(() => {
+    if (!selectedRun) {
+      setPersistedLogs('');
+      return;
+    }
+    let cancelled = false;
+    setLoadingLogs(true);
+    api
+      .getAgentRunLogs(team.id, selectedRun.id)
+      .then((res) => {
+        if (!cancelled) setPersistedLogs(res.logs || '');
+      })
+      .catch(() => {
+        if (!cancelled) setPersistedLogs('');
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingLogs(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [team.id, selectedRun?.id, selectedRun?.status]);
+
+  const currentLiveChunks = selectedRun ? liveLogs[selectedRun.id] || [] : [];
+
+  useEffect(() => {
+    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [currentLiveChunks.length, persistedLogs]);
+
+  const handleCancel = async (runId: string) => {
+    setBusyId(runId);
+    setError('');
+    try {
+      await api.cancelAgentRun(team.id, runId);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDispatch = async (agentId: string) => {
+    setBusyId(agentId);
+    setError('');
+    try {
+      await api.dispatchAgent(team.id, agentId);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const localAgents = agents.filter((a) => a.runtime_type && a.runtime_type !== 'external');
+
+  const statusBadge = (status: AgentRun['status']) => {
+    switch (status) {
+      case 'running':
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-medium text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-indigo-500" />
+            {isZh ? '运行中' : 'Running'}
+          </span>
+        );
+      case 'succeeded':
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+            <CheckCircle2 className="h-3 w-3" />
+            {isZh ? '已完成' : 'Succeeded'}
+          </span>
+        );
+      case 'failed':
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:bg-rose-950/70 dark:text-rose-300">
+            <XCircle className="h-3 w-3" />
+            {isZh ? '失败' : 'Failed'}
+          </span>
+        );
+      case 'canceled':
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-950/70 dark:text-amber-300">
+            <Ban className="h-3 w-3" />
+            {isZh ? '已取消' : 'Canceled'}
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            <Clock className="h-3 w-3" />
+            {status}
+          </span>
+        );
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Quick Manual Dispatch */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+            <Terminal className="h-4 w-4 text-indigo-500" />
+            {isZh ? '本地 Agent 实时执行与日志' : 'Local Agent Execution & Live Logs'}
+          </h2>
+          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+            {isZh
+              ? '自动调度或手动唤醒已绑定本地运行时（Claude Code / Codex / 自定义命令）的 Agent，并实时查看输出流。'
+              : 'Auto-dispatch or manually wake locally bound agents (Claude Code / Codex / Custom Cmd) and inspect live output.'}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={filterAgentId}
+            onChange={(e) => setFilterAgentId(e.target.value)}
+            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+          >
+            <option value="all">{isZh ? '全部 Agent' : 'All Agents'}</option>
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+          </select>
+
+          <button
+            onClick={onRefresh}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            {isZh ? '刷新' : 'Refresh'}
+          </button>
+        </div>
+      </div>
+
+      {/* Local Agent Quick Wake Bar */}
+      {localAgents.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 dark:border-indigo-900/40 dark:bg-indigo-950/20">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+            <Cpu className="h-3.5 w-3.5" />
+            {isZh ? '已绑定本地运行时：' : 'Local Runtimes:'}
+          </span>
+          {localAgents.map((a) => (
+            <button
+              key={a.id}
+              disabled={busyId === a.id}
+              onClick={() => handleDispatch(a.id)}
+              title={isZh ? '立即唤醒处理待消费消息' : 'Wake agent to process pending inbox'}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+            >
+              <Play className="h-3 w-3" />
+              <span>{a.name}</span>
+              <span className="font-mono text-[10px] opacity-65">({a.runtime_type})</span>
+              {a.pending_count > 0 && (
+                <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
+                  {a.pending_count}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {error && (
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+          {error}
+        </div>
+      )}
+
+      {/* Master-Detail: Run List + Live Log Terminal */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        {/* Run List */}
+        <div className="space-y-2 lg:col-span-5">
+          {filteredRuns.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500">
+              {isZh
+                ? '暂无本地执行记录。在「Agent 成员」中绑定本地运行时并开启自动唤醒，或点击上方按钮手动触发。'
+                : 'No local runs yet. Bind a local runtime in Agent Roster and enable Auto Dispatch, or trigger one above.'}
+            </div>
+          ) : (
+            filteredRuns.map((run) => {
+              const active = selectedRun?.id === run.id;
+              return (
+                <div
+                  key={run.id}
+                  onClick={() => setSelectedRunId(run.id)}
+                  className={`cursor-pointer rounded-2xl border p-3.5 transition ${
+                    active
+                      ? 'border-indigo-500 bg-indigo-50/40 shadow-xs dark:border-indigo-500/80 dark:bg-indigo-950/30'
+                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
+                        {run.agent_name || run.agent_id}
+                      </span>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        {run.runtime_type}
+                      </span>
+                    </div>
+                    {statusBadge(run.status)}
+                  </div>
+
+                  <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                    <span className="font-mono">{run.id}</span>
+                    <span>{new Date(run.created_at).toLocaleTimeString()}</span>
+                  </div>
+
+                  {run.error_message && (
+                    <p className="mt-1.5 line-clamp-2 text-[11px] text-rose-600 dark:text-rose-400">
+                      {run.error_message}
+                    </p>
+                  )}
+                  {!run.error_message && run.summary && (
+                    <p className="mt-1.5 line-clamp-2 text-[11px] text-slate-600 dark:text-slate-300">
+                      {run.summary}
+                    </p>
+                  )}
+
+                  {run.status === 'running' && (
+                    <div className="mt-2 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={busyId === run.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleCancel(run.id);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
+                      >
+                        <Square className="h-3 w-3" />
+                        {isZh ? '停止进程' : 'Stop'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+
+        {/* Log Viewer */}
+        <div className="flex flex-col rounded-2xl border border-slate-200 bg-slate-950 text-slate-100 shadow-xs lg:col-span-7 dark:border-slate-800">
+          <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 text-xs">
+            <div className="flex items-center gap-2 font-mono text-slate-300">
+              <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+              {selectedRun ? (
+                <span>
+                  {selectedRun.agent_name || selectedRun.agent_id} · {selectedRun.id}
+                  {selectedRun.pid ? ` (PID ${selectedRun.pid})` : ''}
+                </span>
+              ) : (
+                <span>{isZh ? '选择一条执行记录查看日志' : 'Select a run to view logs'}</span>
+              )}
+            </div>
+            {selectedRun?.exit_code !== undefined && selectedRun.status !== 'running' && (
+              <span className="font-mono text-[11px] text-slate-400">
+                exit={selectedRun.exit_code}
+              </span>
+            )}
+          </div>
+
+          <div className="h-[460px] overflow-y-auto p-4 font-mono text-[11px] leading-relaxed">
+            {loadingLogs && !persistedLogs && currentLiveChunks.length === 0 ? (
+              <div className="text-slate-500">{isZh ? '正在加载日志...' : 'Loading logs...'}</div>
+            ) : !selectedRun ? (
+              <div className="text-slate-500">
+                {isZh ? '等待本地 Agent 执行输出...' : 'Waiting for local agent output...'}
+              </div>
+            ) : (
+              <>
+                {persistedLogs && (
+                  <pre className="whitespace-pre-wrap break-words text-slate-200">
+                    {persistedLogs}
+                  </pre>
+                )}
+                {!persistedLogs &&
+                  currentLiveChunks.map((c, idx) => (
+                    <div
+                      key={idx}
+                      className={
+                        c.stream === 'stderr'
+                          ? 'text-rose-400'
+                          : c.stream === 'system'
+                            ? 'text-indigo-300'
+                            : 'text-slate-200'
+                      }
+                    >
+                      [{c.stream}] {c.text}
+                    </div>
+                  ))}
+                {!persistedLogs && currentLiveChunks.length === 0 && (
+                  <div className="text-slate-500">
+                    {isZh ? '（暂无输出）' : '(No output yet)'}
+                  </div>
+                )}
+                <div ref={logEndRef} />
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

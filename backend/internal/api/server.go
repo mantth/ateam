@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/songsong/ateam/backend/internal/dispatcher"
 	"github.com/songsong/ateam/backend/internal/domain"
 	"github.com/songsong/ateam/backend/internal/service"
 )
@@ -22,6 +23,7 @@ const (
 
 type Server struct {
 	hub             *service.Hub
+	supervisor      *dispatcher.Supervisor
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
@@ -46,6 +48,10 @@ func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
 	return s
 }
 
+func (s *Server) SetSupervisor(sup *dispatcher.Supervisor) {
+	s.supervisor = sup
+}
+
 func (s *Server) Engine() *gin.Engine {
 	return s.engine
 }
@@ -66,6 +72,10 @@ func (s *Server) registerRoutes() {
 		v1.POST("/heartbeat", s.handleHeartbeat)
 		v1.POST("/offline", s.handleOffline)
 
+		// Local runtime discovery & testing
+		v1.GET("/local/runtimes", s.handleListLocalRuntimes)
+		v1.POST("/local/runtimes/test", s.handleTestLocalRuntime)
+
 		// Teams
 		v1.GET("/teams", s.handleListTeams)
 		v1.POST("/teams", s.handleCreateTeam)
@@ -83,7 +93,13 @@ func (s *Server) registerRoutes() {
 		v1.POST("/teams/:teamID/agents", s.handleCreateAgent)
 		v1.PATCH("/teams/:teamID/agents/:agentID", s.handleUpdateAgent)
 		v1.POST("/teams/:teamID/agents/:agentID/rotate-token", s.handleRotateAgentToken)
+		v1.POST("/teams/:teamID/agents/:agentID/dispatch", s.handleDispatchAgent)
 		v1.DELETE("/teams/:teamID/agents/:agentID", s.handleDeleteAgent)
+
+		// Local Agent Execution Runs
+		v1.GET("/teams/:teamID/runs", s.handleListAgentRuns)
+		v1.GET("/teams/:teamID/runs/:runID/logs", s.handleGetAgentRunLogs)
+		v1.POST("/teams/:teamID/runs/:runID/cancel", s.handleCancelAgentRun)
 
 		// Files (Collaboration Artifacts)
 		v1.GET("/teams/:teamID/files", s.handleListFiles)

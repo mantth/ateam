@@ -1,4 +1,16 @@
-import type { Agent, Approval, ArtifactFile, Feedback, HealthInfo, Message, Team, TeamRole } from '../types';
+import type {
+  Agent,
+  AgentRun,
+  Approval,
+  ArtifactFile,
+  DetectedRuntime,
+  Feedback,
+  HealthInfo,
+  Message,
+  RuntimeType,
+  Team,
+  TeamRole,
+} from '../types';
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
 
@@ -45,6 +57,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 export const api = {
   health: () => request<HealthInfo>('/api/v1/health'),
 
+  listLocalRuntimes: () =>
+    request<{ runtimes: DetectedRuntime[] }>('/api/v1/local/runtimes').then((r) => r.runtimes || []),
+  testLocalRuntime: (payload: { runtime_type: RuntimeType; binary_path?: string }) =>
+    request<{ runtime: DetectedRuntime }>('/api/v1/local/runtimes/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }).then((r) => r.runtime),
+
   listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
   createTeam: (payload: { name: string; slug?: string; description?: string }) =>
     request<Team>('/api/v1/teams', { method: 'POST', body: JSON.stringify(payload) }),
@@ -78,6 +98,13 @@ export const api = {
       description?: string;
       approval_mode: string;
       approver_scope: string;
+      runtime_type?: RuntimeType;
+      binary_path?: string;
+      working_dir?: string;
+      worktree_enabled?: boolean;
+      auto_dispatch?: boolean;
+      extra_args?: string[];
+      max_hops?: number;
     },
   ) => request<Agent>(`/api/v1/teams/${teamId}/agents`, { method: 'POST', body: JSON.stringify(payload) }),
   updateAgent: (
@@ -90,12 +117,44 @@ export const api = {
       description: string;
       approval_mode: string;
       approver_scope: string;
+      runtime_type: RuntimeType;
+      binary_path: string;
+      working_dir: string;
+      worktree_enabled: boolean;
+      auto_dispatch: boolean;
+      extra_args: string[];
+      session_id: string;
+      max_hops: number;
     }>,
   ) => request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   rotateAgentToken: (teamId: string, agentId: string) =>
     request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}/rotate-token`, { method: 'POST' }),
+  dispatchAgent: (teamId: string, agentId: string) =>
+    request<{ ok: boolean; agent_id: string }>(`/api/v1/teams/${teamId}/agents/${agentId}/dispatch`, {
+      method: 'POST',
+    }),
   deleteAgent: (teamId: string, agentId: string) =>
     request<void>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'DELETE' }),
+
+  listAgentRuns: (
+    teamId: string,
+    params: { agent_id?: string; status?: string; limit?: number } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    if (params.agent_id) sp.set('agent_id', params.agent_id);
+    if (params.status) sp.set('status', params.status);
+    if (params.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ runs: AgentRun[] }>(`/api/v1/teams/${teamId}/runs${qs ? `?${qs}` : ''}`).then(
+      (r) => r.runs || [],
+    );
+  },
+  getAgentRunLogs: (teamId: string, runId: string) =>
+    request<{ run_id: string; logs: string }>(`/api/v1/teams/${teamId}/runs/${runId}/logs`),
+  cancelAgentRun: (teamId: string, runId: string) =>
+    request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}/cancel`, {
+      method: 'POST',
+    }),
 
   listMessages: (
     teamId: string,

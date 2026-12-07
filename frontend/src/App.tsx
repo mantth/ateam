@@ -13,16 +13,18 @@ import {
   Sun,
   Moon,
   Languages,
+  Terminal,
 } from 'lucide-react';
 import { api, createTeamWebSocket, getStoredToken, setStoredToken } from './api/client';
-import type { Agent, Approval, ArtifactFile, HealthInfo, Message, Team, TeamRole } from './types';
+import type { Agent, AgentRun, Approval, ArtifactFile, HealthInfo, Message, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
 import { ApprovalQueue } from './components/ApprovalQueue';
 import { AgentRoster } from './components/AgentRoster';
 import { FileVault } from './components/FileVault';
+import { AgentRunsPanel } from './components/AgentRunsPanel';
 
-type Tab = 'feed' | 'approvals' | 'agents' | 'files';
+type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files';
 
 export default function App() {
   const { lang, toggleLang, theme, toggleTheme, t } = usePreferences();
@@ -36,6 +38,8 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [files, setFiles] = useState<ArtifactFile[]>([]);
+  const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [liveLogs, setLiveLogs] = useState<Record<string, RunLogChunk[]>>({});
   const [health, setHealth] = useState<HealthInfo | null>(null);
 
   const [wsConnected, setWsConnected] = useState(false);
@@ -53,6 +57,7 @@ export default function App() {
 
   const selectedTeam = teams.find((tm) => tm.id === selectedTeamId) || null;
   const pendingApprovalCount = approvals.filter((a) => a.status === 'pending').length;
+  const runningCount = runs.filter((r) => r.status === 'running').length;
 
   const loadTeams = useCallback(async () => {
     try {
@@ -73,18 +78,20 @@ export default function App() {
     if (!teamId) return;
     setLoading(true);
     try {
-      const [ag, rl, ms, ap, fl] = await Promise.all([
+      const [ag, rl, ms, ap, fl, rn] = await Promise.all([
         api.listAgents(teamId),
         api.listRoles(teamId).catch(() => []),
         api.listMessages(teamId, { limit: 80 }),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
+        api.listAgentRuns(teamId, { limit: 60 }).catch(() => []),
       ]);
       setAgents(ag);
       setRoles(rl);
       setMessages(ms);
       setApprovals(ap);
       setFiles(fl);
+      setRuns(rn);
       setError('');
     } catch (err) {
       setError((err as Error).message);
@@ -107,7 +114,18 @@ export default function App() {
 
     const connect = () => {
       if (closed) return;
-      ws = createTeamWebSocket(selectedTeamId, () => {
+      ws = createTeamWebSocket(selectedTeamId, (ev) => {
+        if (ev.type === 'agent.run.log' && ev.payload) {
+          const chunk = ev.payload as RunLogChunk;
+          if (chunk.run_id) {
+            setLiveLogs((prev) => {
+              const list = prev[chunk.run_id] || [];
+              const next = list.length >= 400 ? [...list.slice(-399), chunk] : [...list, chunk];
+              return { ...prev, [chunk.run_id]: next };
+            });
+          }
+          return;
+        }
         loadTeamData(selectedTeamId);
         loadTeams();
       });
@@ -290,6 +308,27 @@ export default function App() {
           </button>
 
           <button
+            onClick={() => setActiveTab('runs')}
+            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+              activeTab === 'runs'
+                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+            }`}
+          >
+            <span className="flex items-center gap-2.5">
+              <Terminal className="h-4 w-4" />
+              {lang === 'zh' ? '本地执行' : 'Local Runs'}
+            </span>
+            {runningCount > 0 ? (
+              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                {runningCount}
+              </span>
+            ) : (
+              <span className="font-mono text-[11px] opacity-70">{runs.length}</span>
+            )}
+          </button>
+
+          <button
             onClick={() => setActiveTab('files')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'files'
@@ -421,6 +460,15 @@ export default function App() {
                   team={selectedTeam}
                   agents={agents}
                   roles={roles}
+                  onRefresh={refreshAll}
+                />
+              )}
+              {activeTab === 'runs' && (
+                <AgentRunsPanel
+                  team={selectedTeam}
+                  agents={agents}
+                  runs={runs}
+                  liveLogs={liveLogs}
                   onRefresh={refreshAll}
                 />
               )}
