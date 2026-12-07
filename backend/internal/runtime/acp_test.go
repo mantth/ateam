@@ -158,10 +158,10 @@ func TestBuildACPMCPServersStdioFallback(t *testing.T) {
 	if len(servers) != 1 {
 		t.Fatalf("expected 1 stdio MCP server, got %d", len(servers))
 	}
-	if _, hasType := servers[0]["type"]; hasType {
-		t.Fatalf("McpServerStdio must not include 'type' field per ACP v1 schema")
+	if servers[0].Type != "" {
+		t.Fatalf("McpServerStdio must not include 'type' field per ACP v1 schema, got %q", servers[0].Type)
 	}
-	if servers[0]["command"] != "/bin/sh" {
-		t.Fatalf("unexpected command: %v", servers[0]["command"])
+	if servers[0].Command != "/bin/sh" {
+		t.Fatalf("unexpected command: %v", servers[0].Command)
 	}
 }
