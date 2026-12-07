@@ -1,6 +1,7 @@
-import { useState } from 'react';
-import { Check, Copy, Terminal, Plug, Globe, X } from 'lucide-react';
-import type { Agent, Team } from '../types';
+import { useEffect, useState } from 'react';
+import { Check, Copy, Terminal, Plug, Globe, X, Wand2 } from 'lucide-react';
+import { api } from '../api/client';
+import type { Agent, IDEClientInfo, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 
 interface Props {
@@ -11,10 +12,45 @@ interface Props {
 
 export function ConnectModal({ agent, team, onClose }: Props) {
   const { t, lang } = usePreferences();
+  const isZh = lang === 'zh';
   const [tab, setTab] = useState<'mcp-stdio' | 'mcp-http' | 'cli'>('mcp-stdio');
   const [copied, setCopied] = useState(false);
+  const [ideClients, setIdeClients] = useState<IDEClientInfo[]>([]);
+  const [syncingClient, setSyncingClient] = useState<string | null>(null);
+  const [syncMessage, setSyncMessage] = useState('');
+  const [syncError, setSyncError] = useState('');
 
-  const serverUrl = `${window.location.protocol}//${window.location.hostname}:8080`;
+  useEffect(() => {
+    api
+      .listIDEClients()
+      .then(setIdeClients)
+      .catch(() => {});
+  }, []);
+
+  const handleSyncIDE = async (clientType: string) => {
+    setSyncingClient(clientType);
+    setSyncMessage('');
+    setSyncError('');
+    try {
+      const res = await api.syncIDEConfig({
+        client_type: clientType,
+        team_id: team.id,
+        agent_id: agent.id,
+      });
+      setSyncMessage(
+        isZh
+          ? `已写入 ${res.config_path}（服务名：${res.server_key}${res.backup_path ? '，原文件已备份' : ''}）`
+          : `Synced to ${res.config_path} (key: ${res.server_key}${res.backup_path ? ', backup created' : ''})`,
+      );
+      api.listIDEClients().then(setIdeClients).catch(() => {});
+    } catch (err) {
+      setSyncError((err as Error).message);
+    } finally {
+      setSyncingClient(null);
+    }
+  };
+
+  const serverUrl = `${window.location.protocol}//${window.location.host}`;
   const token = agent.token || '<AGENT_TOKEN>';
 
   const mcpStdioConfig = JSON.stringify(
@@ -201,6 +237,46 @@ export ATEAM_TOKEN="${token}"
           </div>
 
           <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{t('connectTip')}</p>
+
+          {ideClients.length > 0 && (
+            <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3.5 dark:border-indigo-900/40 dark:bg-indigo-950/20">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
+                <Wand2 className="h-3.5 w-3.5" />
+                {isZh ? '一键写入本机 IDE MCP 配置（自动备份原文件）' : 'One-Click Sync to Local IDE (auto-backup)'}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {ideClients.map((client) => (
+                  <button
+                    key={client.type}
+                    type="button"
+                    disabled={syncingClient === client.type}
+                    onClick={() => handleSyncIDE(client.type)}
+                    title={client.config_path}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+                  >
+                    <span>
+                      {syncingClient === client.type
+                        ? isZh
+                          ? '写入中...'
+                          : 'Syncing...'
+                        : `${isZh ? '写入' : 'Sync'} ${client.label}`}
+                    </span>
+                    {client.detected && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                    )}
+                  </button>
+                ))}
+              </div>
+              {syncMessage && (
+                <p className="mt-2 break-all text-[11px] text-emerald-700 dark:text-emerald-400">
+                  {syncMessage}
+                </p>
+              )}
+              {syncError && (
+                <p className="mt-2 text-[11px] text-rose-600 dark:text-rose-400">{syncError}</p>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

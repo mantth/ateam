@@ -101,3 +101,91 @@ func (s *Server) handleDispatchAgent(c *gin.Context) {
 	}
 	c.JSON(http.StatusAccepted, gin.H{"ok": true, "agent_id": agentID})
 }
+
+func (s *Server) handleListIDEClients(c *gin.Context) {
+	c.JSON(http.StatusOK, gin.H{"clients": runtime.ListIDEClients()})
+}
+
+func (s *Server) handleSyncIDEConfig(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can sync local IDE configs"})
+		return
+	}
+	var body struct {
+		ClientType string `json:"client_type"`
+		TeamID     string `json:"team_id"`
+		AgentID    string `json:"agent_id"`
+		ServerURL  string `json:"server_url"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), body.TeamID, body.AgentID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	mcpURL := body.ServerURL
+	if mcpURL == "" && s.supervisor != nil && s.supervisor.ServerURL() != "" {
+		mcpURL = s.supervisor.ServerURL() + "/mcp"
+	}
+	if mcpURL == "" {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		mcpURL = scheme + "://" + c.Request.Host + "/mcp"
+	} else if len(mcpURL) < 4 || mcpURL[len(mcpURL)-4:] != "/mcp" {
+		mcpURL = mcpURL + "/mcp"
+	}
+
+	res, err := runtime.SyncIDEMCPConfig(body.ClientType, agent.Name, mcpURL, agent.Token, "")
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (s *Server) handleGetAgentWorktree(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), teamID, agentID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	st, err := runtime.GetWorktreeStatus(c.Request.Context(), agent.WorkingDir, agent.Name)
+	if err != nil {
+		c.JSON(http.StatusOK, gin.H{"worktree": st, "error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"worktree": st})
+}
+
+func (s *Server) handleRemoveAgentWorktree(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), teamID, agentID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	if err := runtime.RemoveWorktree(c.Request.Context(), agent.WorkingDir, agent.Name); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true})
+}

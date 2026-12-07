@@ -792,6 +792,33 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		resolvedIDs = append(resolvedIDs, r.ID)
 	}
 
+	meta := make(map[string]any, len(in.Metadata)+1)
+	for k, v := range in.Metadata {
+		meta[k] = v
+	}
+	if _, hasHop := meta["hop_count"]; !hasHop {
+		if actor.IsHuman() {
+			meta["hop_count"] = 0
+		} else {
+			parentHop := 0
+			if strings.TrimSpace(in.ParentID) != "" {
+				if parentMsg, err := h.store.GetMessage(ctx, teamID, strings.TrimSpace(in.ParentID)); err == nil && parentMsg != nil {
+					if rawHop, ok := parentMsg.Metadata["hop_count"]; ok {
+						switch n := rawHop.(type) {
+						case int:
+							parentHop = n
+						case int64:
+							parentHop = int(n)
+						case float64:
+							parentHop = int(n)
+						}
+					}
+				}
+			}
+			meta["hop_count"] = parentHop + 1
+		}
+	}
+
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
@@ -807,7 +834,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		Body:           in.Body,
 		FileIDs:        in.FileIDs,
 		ParentID:       in.ParentID,
-		Metadata:       in.Metadata,
+		Metadata:       meta,
 		CreatedAt:      now,
 	}
 

@@ -116,6 +116,29 @@ export interface RunLogChunk {
   timestamp: string;
 }
 
+export interface IDEClientInfo {
+  type: 'cursor' | 'windsurf' | 'claude_desktop' | string;
+  label: string;
+  config_path: string;
+  detected: boolean;
+  exists: boolean;
+}
+
+export interface IDESyncResult {
+  client_type: string;
+  server_key: string;
+  config_path: string;
+  backup_path?: string;
+}
+
+export interface WorktreeStatus {
+  repo_root?: string;
+  worktree_path?: string;
+  branch?: string;
+  exists: boolean;
+  dirty_files: number;
+}
+
 export interface ArtifactFile {
   id: string;
   team_id: string;

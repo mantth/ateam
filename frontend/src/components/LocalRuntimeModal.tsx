@@ -290,9 +290,30 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                     onChange={(e) => setWorktreeEnabled(e.target.checked)}
                     className="rounded border-slate-300 text-indigo-600"
                   />
-                  {isZh ? '启用 Git Worktree 隔离（Phase 2）' : 'Git Worktree isolation (Phase 2)'}
+                  {isZh ? '启用 Git Worktree 隔离（独立分支防冲突）' : 'Git Worktree isolation (dedicated branch)'}
                 </label>
               </div>
+
+              {agent.session_id && (
+                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-700 dark:bg-slate-800/60">
+                  <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
+                    {isZh ? '当前复用会话 ID：' : 'Active Session ID: '}
+                    <span className="font-mono text-indigo-600 dark:text-indigo-400">
+                      {agent.session_id}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await api.updateAgent(team.id, agent.id, { session_id: '' });
+                      onSaved();
+                    }}
+                    className="ml-2 shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
+                  >
+                    {isZh ? '重置会话' : 'Reset Session'}
+                  </button>
+                </div>
+              )}
             </>
           )}
 

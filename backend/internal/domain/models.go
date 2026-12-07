@@ -256,6 +256,22 @@ type RunLogChunk struct {
 	Timestamp time.Time `json:"timestamp"`
 }
 
+type IDEClientInfo struct {
+	Type       string `json:"type"` // cursor | windsurf | claude_desktop
+	Label      string `json:"label"`
+	ConfigPath string `json:"config_path"`
+	Detected   bool   `json:"detected"`
+	Exists     bool   `json:"exists"`
+}
+
+type WorktreeStatus struct {
+	RepoRoot     string `json:"repo_root,omitempty"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	Exists       bool   `json:"exists"`
+	DirtyFiles   int    `json:"dirty_files"`
+}
+
 func (a *Agent) HasPermission(perm string) bool {
 	for _, p := range a.Permissions {
 		if p == perm || p == "*" {

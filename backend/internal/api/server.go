@@ -72,9 +72,11 @@ func (s *Server) registerRoutes() {
 		v1.POST("/heartbeat", s.handleHeartbeat)
 		v1.POST("/offline", s.handleOffline)
 
-		// Local runtime discovery & testing
+		// Local runtime discovery, IDE config sync & testing
 		v1.GET("/local/runtimes", s.handleListLocalRuntimes)
 		v1.POST("/local/runtimes/test", s.handleTestLocalRuntime)
+		v1.GET("/local/ide-clients", s.handleListIDEClients)
+		v1.POST("/local/ide-config/sync", s.handleSyncIDEConfig)
 
 		// Teams
 		v1.GET("/teams", s.handleListTeams)
@@ -94,6 +96,8 @@ func (s *Server) registerRoutes() {
 		v1.PATCH("/teams/:teamID/agents/:agentID", s.handleUpdateAgent)
 		v1.POST("/teams/:teamID/agents/:agentID/rotate-token", s.handleRotateAgentToken)
 		v1.POST("/teams/:teamID/agents/:agentID/dispatch", s.handleDispatchAgent)
+		v1.GET("/teams/:teamID/agents/:agentID/worktree", s.handleGetAgentWorktree)
+		v1.DELETE("/teams/:teamID/agents/:agentID/worktree", s.handleRemoveAgentWorktree)
 		v1.DELETE("/teams/:teamID/agents/:agentID", s.handleDeleteAgent)
 
 		// Local Agent Execution Runs

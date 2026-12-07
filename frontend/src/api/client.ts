@@ -6,10 +6,13 @@ import type {
   DetectedRuntime,
   Feedback,
   HealthInfo,
+  IDEClientInfo,
+  IDESyncResult,
   Message,
   RuntimeType,
   Team,
   TeamRole,
+  WorktreeStatus,
 } from '../types';
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
@@ -64,6 +67,17 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }).then((r) => r.runtime),
+  listIDEClients: () =>
+    request<{ clients: IDEClientInfo[] }>('/api/v1/local/ide-clients').then((r) => r.clients || []),
+  syncIDEConfig: (payload: { client_type: string; team_id: string; agent_id: string; server_url?: string }) =>
+    request<IDESyncResult>('/api/v1/local/ide-config/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAgentWorktree: (teamId: string, agentId: string) =>
+    request<{ worktree: WorktreeStatus; error?: string }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`),
+  removeAgentWorktree: (teamId: string, agentId: string) =>
+    request<{ ok: boolean }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`, { method: 'DELETE' }),
 
   listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
   createTeam: (payload: { name: string; slug?: string; description?: string }) =>

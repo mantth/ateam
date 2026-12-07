@@ -290,7 +290,7 @@ func (s *Supervisor) drainAgentInbox(ctx context.Context, job dispatchJob) {
 		}
 
 		item := items[0]
-		if !s.executeItem(ctx, agent, agentActor, adapter, item) {
+		if !s.executeItem(ctx, agent, agentActor, adapter, item, job.Manual) {
 			return
 		}
 		// Continue draining remaining pending deliveries for this agent.
@@ -304,37 +304,69 @@ func (s *Supervisor) executeItem(
 	agentActor domain.Actor,
 	adapter runtime.Adapter,
 	item domain.InboxItem,
+	manual bool,
 ) bool {
-	// Loop guard: check hop_count against agent.MaxHops.
+	// Loop guard: check hop_count against agent.MaxHops (manual wake explicitly overrides).
 	maxHops := agent.MaxHops
 	if maxHops <= 0 {
 		maxHops = 6
 	}
-	if hopCount := extractHopCount(item.Message.Metadata); hopCount >= maxHops {
-		now := time.Now().UTC()
-		run := &domain.AgentRun{
-			ID:           "run_" + shortUUID(),
-			TeamID:       agent.TeamID,
-			AgentID:      agent.ID,
-			AgentName:    agent.Name,
-			DeliveryID:   item.Delivery.ID,
-			MessageID:    item.Message.ID,
-			RuntimeType:  agent.RuntimeType,
-			Status:       domain.RunStatusFailed,
-			WorkspaceDir: agent.WorkingDir,
-			ErrorMessage: fmt.Sprintf("loop guard triggered: hop_count (%d) reached max_hops (%d)", hopCount, maxHops),
-			StartedAt:    &now,
-			FinishedAt:   &now,
-			CreatedAt:    now,
+	if !manual {
+		if hopCount := extractHopCount(item.Message.Metadata); hopCount >= maxHops {
+			now := time.Now().UTC()
+			run := &domain.AgentRun{
+				ID:           "run_" + shortUUID(),
+				TeamID:       agent.TeamID,
+				AgentID:      agent.ID,
+				AgentName:    agent.Name,
+				DeliveryID:   item.Delivery.ID,
+				MessageID:    item.Message.ID,
+				RuntimeType:  agent.RuntimeType,
+				Status:       domain.RunStatusFailed,
+				WorkspaceDir: agent.WorkingDir,
+				ErrorMessage: fmt.Sprintf("loop guard triggered: hop_count (%d) reached max_hops (%d); click Wake to override manually", hopCount, maxHops),
+				StartedAt:    &now,
+				FinishedAt:   &now,
+				CreatedAt:    now,
+			}
+			_ = s.hub.Store().CreateAgentRun(context.Background(), run)
+			s.hub.Broker().Publish(domain.Event{Type: "agent.run.finished", TeamID: agent.TeamID, Payload: run})
+			return false
 		}
-		_ = s.hub.Store().CreateAgentRun(context.Background(), run)
-		s.hub.Broker().Publish(domain.Event{Type: "agent.run.finished", TeamID: agent.TeamID, Payload: run})
-		return false
 	}
 
 	now := time.Now().UTC()
 	runID := "run_" + shortUUID()
 	logPath := filepath.Join(s.logsDir, runID+".log")
+	workspaceDir := agent.WorkingDir
+
+	// Optional Git Worktree isolation for parallel local agents sharing a repo.
+	var worktreeBranch string
+	if agent.WorktreeEnabled && strings.TrimSpace(agent.WorkingDir) != "" {
+		wtPath, branch, err := runtime.EnsureWorktree(parentCtx, agent.WorkingDir, agent.Name)
+		if err != nil {
+			run := &domain.AgentRun{
+				ID:           runID,
+				TeamID:       agent.TeamID,
+				AgentID:      agent.ID,
+				AgentName:    agent.Name,
+				DeliveryID:   item.Delivery.ID,
+				MessageID:    item.Message.ID,
+				RuntimeType:  agent.RuntimeType,
+				Status:       domain.RunStatusFailed,
+				WorkspaceDir: agent.WorkingDir,
+				ErrorMessage: fmt.Sprintf("worktree setup failed: %v", err),
+				StartedAt:    &now,
+				FinishedAt:   &now,
+				CreatedAt:    now,
+			}
+			_ = s.hub.Store().CreateAgentRun(context.Background(), run)
+			s.hub.Broker().Publish(domain.Event{Type: "agent.run.finished", TeamID: agent.TeamID, Payload: run})
+			return false
+		}
+		workspaceDir = wtPath
+		worktreeBranch = branch
+	}
 
 	run := &domain.AgentRun{
 		ID:           runID,
@@ -345,7 +377,7 @@ func (s *Supervisor) executeItem(
 		MessageID:    item.Message.ID,
 		RuntimeType:  agent.RuntimeType,
 		Status:       domain.RunStatusRunning,
-		WorkspaceDir: agent.WorkingDir,
+		WorkspaceDir: workspaceDir,
 		LogPath:      logPath,
 		SessionID:    agent.SessionID,
 		StartedAt:    &now,
@@ -408,9 +440,13 @@ func (s *Supervisor) executeItem(
 	}
 
 	prompt := s.buildPrompt(agent, item)
+	dispatchMsg := fmt.Sprintf("Dispatching delivery %s (msg #%d: %s) via %s", item.Delivery.ID, item.Message.Seq, item.Message.Title, agent.RuntimeType)
+	if worktreeBranch != "" {
+		dispatchMsg += fmt.Sprintf(" [worktree=%s, branch=%s]", workspaceDir, worktreeBranch)
+	}
 	writeLog(runtime.LogChunk{
 		Stream:    "system",
-		Text:      fmt.Sprintf("Dispatching delivery %s (msg #%d: %s) via %s", item.Delivery.ID, item.Message.Seq, item.Message.Title, agent.RuntimeType),
+		Text:      dispatchMsg,
 		Timestamp: time.Now().UTC(),
 	})
 
@@ -420,7 +456,7 @@ func (s *Supervisor) executeItem(
 		DeliveryID:   item.Delivery.ID,
 		MessageID:    item.Message.ID,
 		Prompt:       prompt,
-		WorkspaceDir: agent.WorkingDir,
+		WorkspaceDir: workspaceDir,
 		ServerURL:    serverURL,
 		MCPServerURL: mcpURL,
 		AgentToken:   agent.Token,
