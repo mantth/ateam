@@ -27,14 +27,19 @@ for raw in sys.stdin:
             "id": mid,
             "result": {
                 "protocolVersion": 1,
-                "agentCapabilities": {"loadSession": True}
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "mcpCapabilities": {"http": True},
+                    "sessionCapabilities": {"systemPrompt": True}
+                }
             }
         }
         print(json.dumps(resp), flush=True)
     elif method == "session/new":
         mcps = params.get("mcpServers") or []
-        has_mcp = len(mcps) == 1 and mcps[0].get("url") == "http://127.0.0.1:19999/mcp"
-        sid = "sess_acp_ok" if has_mcp else "sess_acp_nomcp"
+        has_mcp = len(mcps) == 1 and mcps[0].get("type") == "http" and mcps[0].get("url") == "http://127.0.0.1:19999/mcp"
+        has_sp = bool(params.get("systemPrompt"))
+        sid = "sess_acp_ok" if (has_mcp and has_sp) else "sess_acp_mismatch"
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid}}), flush=True)
     elif method == "session/prompt":
         # 1. Stream a thought chunk
@@ -135,5 +140,28 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 	}
 	if !strings.Contains(joinedLogs, "ACP permission auto-approved") {
 		t.Fatalf("expected permission approval log, got: %s", joinedLogs)
+	}
+	if !strings.Contains(joinedLogs, "stopReason=end_turn") {
+		t.Fatalf("expected stopReason log, got: %s", joinedLogs)
+	}
+}
+
+func TestBuildACPMCPServersStdioFallback(t *testing.T) {
+	t.Setenv("ATEAM_CLI_BIN", "/bin/sh")
+	req := RunRequest{
+		Agent:        domain.Agent{Name: "stdio-agent"},
+		ServerURL:    "http://127.0.0.1:18080",
+		MCPServerURL: "http://127.0.0.1:18080/mcp",
+		AgentToken:   "at_111122223333444455556666",
+	}
+	servers := buildACPMCPServers(req, false)
+	if len(servers) != 1 {
+		t.Fatalf("expected 1 stdio MCP server, got %d", len(servers))
+	}
+	if _, hasType := servers[0]["type"]; hasType {
+		t.Fatalf("McpServerStdio must not include 'type' field per ACP v1 schema")
+	}
+	if servers[0]["command"] != "/bin/sh" {
+		t.Fatalf("unexpected command: %v", servers[0]["command"])
 	}
 }

@@ -336,44 +336,62 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}
 
 	var initRes struct {
+		ProtocolVersion   int `json:"protocolVersion"`
 		AgentCapabilities struct {
-			LoadSession bool `json:"loadSession"`
+			LoadSession     bool `json:"loadSession"`
+			McpCapabilities struct {
+				HTTP bool `json:"http"`
+				SSE  bool `json:"sse"`
+			} `json:"mcpCapabilities"`
+			SessionCapabilities struct {
+				SystemPrompt any `json:"systemPrompt"`
+			} `json:"sessionCapabilities"`
 		} `json:"agentCapabilities"`
 	}
 	_ = json.Unmarshal(initRaw, &initRes)
 
-	// Build MCP servers list to pass to ACP session.
-	mcpServers := make([]map[string]any, 0, 1)
-	if req.MCPServerURL != "" {
-		mcpServers = append(mcpServers, map[string]any{
-			"type": "http",
-			"name": "ateam-" + sanitizeServerKey(req.Agent.Name),
-			"url":  req.MCPServerURL,
-			"headers": []map[string]string{
-				{"name": "Authorization", "value": "Bearer " + req.AgentToken},
-			},
-		})
+	// Build MCP servers list according to advertised agent capabilities:
+	// - Use HTTP transport when agent advertises mcpCapabilities.http
+	// - Otherwise fall back to mandatory ACP McpServerStdio via `ateam mcp` if available
+	mcpServers := buildACPMCPServers(req, initRes.AgentCapabilities.McpCapabilities.HTTP)
+	supportsSystemPrompt := initRes.AgentCapabilities.SessionCapabilities.SystemPrompt != nil &&
+		initRes.AgentCapabilities.SessionCapabilities.SystemPrompt != false
+
+	var systemPromptVal any
+	if supportsSystemPrompt {
+		systemPromptVal = fmt.Sprintf(
+			"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates.",
+			req.Agent.Name, req.Agent.Role,
+		)
 	}
 
 	// 2. session/load (if resuming & supported) or session/new
 	sessCtx, sessCancel := context.WithTimeout(ctx, 15*time.Second)
 	var sessErr error
 	if sessionID != "" && initRes.AgentCapabilities.LoadSession {
-		_, sessErr = conn.call(sessCtx, "session/load", map[string]any{
+		loadParams := map[string]any{
 			"sessionId":  sessionID,
 			"cwd":        cwd,
 			"mcpServers": mcpServers,
-		})
+		}
+		if systemPromptVal != nil {
+			loadParams["systemPrompt"] = systemPromptVal
+		}
+		_, sessErr = conn.call(sessCtx, "session/load", loadParams)
 		if sessErr != nil {
 			// Fallback to fresh session if load fails.
 			sessionID = ""
 		}
 	}
 	if sessionID == "" {
-		newRaw, err := conn.call(sessCtx, "session/new", map[string]any{
+		newParams := map[string]any{
 			"cwd":        cwd,
 			"mcpServers": mcpServers,
-		})
+		}
+		if systemPromptVal != nil {
+			newParams["systemPrompt"] = systemPromptVal
+		}
+		newRaw, err := conn.call(sessCtx, "session/new", newParams)
 		if err != nil {
 			sessErr = err
 		} else {
@@ -394,7 +412,8 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		return RunResult{PID: pid, ExitCode: -1}, fmt.Errorf("acp session setup failed: %w", sessErr)
 	}
 
-	emitLog("system", fmt.Sprintf("ACP session established (sessionId=%s)", sessionID))
+	emitLog("system", fmt.Sprintf("ACP session established (sessionId=%s, mcp_http=%v, mcp_servers=%d)",
+		sessionID, initRes.AgentCapabilities.McpCapabilities.HTTP, len(mcpServers)))
 
 	// Cancel watcher: send graceful session/cancel before terminating process group.
 	promptDone := make(chan struct{})
@@ -411,13 +430,24 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}()
 
 	// 3. session/prompt
-	_, promptErr := conn.call(ctx, "session/prompt", map[string]any{
+	promptRaw, promptErr := conn.call(ctx, "session/prompt", map[string]any{
 		"sessionId": sessionID,
 		"prompt": []map[string]any{
 			{"type": "text", "text": req.Prompt},
 		},
 	})
 	close(promptDone)
+
+	var stopReason string
+	if promptErr == nil && len(promptRaw) > 0 {
+		var pr struct {
+			StopReason string `json:"stopReason"`
+		}
+		if err := json.Unmarshal(promptRaw, &pr); err == nil && pr.StopReason != "" {
+			stopReason = pr.StopReason
+			emitLog("system", fmt.Sprintf("ACP turn finished (stopReason=%s)", stopReason))
+		}
+	}
 
 	// Gracefully close stdin so the ACP subprocess exits cleanly.
 	_ = stdinPipe.Close()
@@ -455,12 +485,75 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		}
 		return RunResult{PID: pid, ExitCode: exitCode, SessionID: sessionID, FinalOutput: outText}, promptErr
 	}
+	if stopReason == "cancelled" {
+		return RunResult{PID: pid, ExitCode: exitCode, SessionID: sessionID, FinalOutput: outText}, context.Canceled
+	}
+	if stopReason == "refusal" {
+		return RunResult{PID: pid, ExitCode: exitCode, SessionID: sessionID, FinalOutput: outText}, fmt.Errorf("acp agent refused prompt (stopReason=refusal)")
+	}
 	return RunResult{
 		PID:         pid,
 		ExitCode:    0,
 		SessionID:   sessionID,
 		FinalOutput: outText,
 	}, nil
+}
+
+func buildACPMCPServers(req RunRequest, supportsHTTP bool) []map[string]any {
+	mcpServers := make([]map[string]any, 0, 1)
+	serverName := "ateam-" + sanitizeServerKey(req.Agent.Name)
+
+	if supportsHTTP && req.MCPServerURL != "" {
+		mcpServers = append(mcpServers, map[string]any{
+			"type": "http",
+			"name": serverName,
+			"url":  req.MCPServerURL,
+			"headers": []map[string]string{
+				{"name": "Authorization", "value": "Bearer " + req.AgentToken},
+			},
+		})
+		return mcpServers
+	}
+
+	// Fallback to mandatory ACP McpServerStdio via `ateam mcp` CLI if available.
+	if req.ServerURL != "" {
+		if ateamBin := resolveATeamCLIBinary(); ateamBin != "" {
+			mcpServers = append(mcpServers, map[string]any{
+				"name":    serverName,
+				"command": ateamBin,
+				"args":    []string{"mcp", "--server", req.ServerURL, "--token", req.AgentToken},
+				"env":     []map[string]string{},
+			})
+			return mcpServers
+		}
+	}
+	return mcpServers
+}
+
+func resolveATeamCLIBinary() string {
+	if envBin := strings.TrimSpace(os.Getenv("ATEAM_CLI_BIN")); envBin != "" {
+		if abs, err := filepath.Abs(envBin); err == nil {
+			if _, err := os.Stat(abs); err == nil {
+				return abs
+			}
+		}
+	}
+	if resolved, err := exec.LookPath("ateam"); err == nil {
+		if abs, err := filepath.Abs(resolved); err == nil {
+			return abs
+		}
+		return resolved
+	}
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		for _, name := range []string{"ateam", "ateam.exe"} {
+			cand := filepath.Join(dir, name)
+			if _, err := os.Stat(cand); err == nil {
+				return cand
+			}
+		}
+	}
+	return ""
 }
 
 func parseACPSessionUpdate(raw json.RawMessage) (string, string) {
@@ -474,15 +567,23 @@ func parseACPSessionUpdate(raw json.RawMessage) (string, string) {
 	kind, _ := u["sessionUpdate"].(string)
 	switch kind {
 	case "agent_message_chunk":
-		if text := extractACPContentText(u["content"]); text != "" {
+		text, contentType := extractACPContentBlock(u["content"])
+		if text != "" {
 			return text, text
 		}
+		if contentType != "" && contentType != "text" {
+			return "", fmt.Sprintf("[%s]", contentType)
+		}
 	case "agent_thought_chunk":
-		if text := extractACPContentText(u["content"]); text != "" {
+		text, _ := extractACPContentBlock(u["content"])
+		if text != "" {
 			return "", "[thought] " + text
 		}
 	case "tool_call", "tool_call_update":
 		title, _ := u["title"].(string)
+		if title == "" {
+			title, _ = u["toolCallId"].(string)
+		}
 		status, _ := u["status"].(string)
 		if title != "" || status != "" {
 			return "", fmt.Sprintf("[tool] %s (%s)", title, status)
@@ -493,15 +594,16 @@ func parseACPSessionUpdate(raw json.RawMessage) (string, string) {
 	return "", ""
 }
 
-func extractACPContentText(raw any) string {
+func extractACPContentBlock(raw any) (string, string) {
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return ""
+		return "", ""
 	}
+	ctype, _ := m["type"].(string)
 	if txt, ok := m["text"].(string); ok {
-		return txt
+		return txt, ctype
 	}
-	return ""
+	return "", ctype
 }
 
 func handleACPPermissionRequest(raw json.RawMessage, emitLog func(stream, text string)) map[string]any {
