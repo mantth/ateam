@@ -198,6 +198,9 @@ func (a *App) Shutdown(ctx context.Context) error {
 			firstErr = err
 		}
 	}
+	if a.apiServer != nil {
+		a.apiServer.Close()
+	}
 	if a.broker != nil {
 		a.broker.Close()
 	}

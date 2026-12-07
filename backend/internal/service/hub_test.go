@@ -687,3 +687,137 @@ func TestFileDeletePermissionsAndCleanup(t *testing.T) {
 		t.Fatalf("lead delete failed: %v", err)
 	}
 }
+
+func TestDirectMessagePrivateVisibility(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "visibility.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "VisTeam"})
+	alice, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "alice", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	bob, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "bob", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	charlie, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "charlie-lead", Role: domain.RoleLead, ApprovalMode: domain.ApprovalModeAuto})
+	observer, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "obs", Role: domain.RoleObserver, ApprovalMode: domain.ApprovalModeAuto})
+	secretTarget, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "human-gated",
+		Role:          domain.RoleDeveloper,
+		ApprovalMode:  domain.ApprovalModeRequireApproval,
+		ApproverScope: domain.ApproverScopeHumanOnly,
+	})
+
+	// 1. Direct message Alice -> Bob (private by default under Option A).
+	dm, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{bob.ID},
+		Kind:           domain.MessageKindHandoff,
+		Title:          "Private DM Alice->Bob",
+		Body:           "Secret design notes",
+	})
+	if err != nil {
+		t.Fatalf("send dm: %v", err)
+	}
+
+	// Team broadcast visible to everyone.
+	bc, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Kind:       domain.MessageKindUpdate,
+		Title:      "Public Team Broadcast",
+		Body:       "Everyone in team can see this",
+	})
+	if err != nil {
+		t.Fatalf("send broadcast: %v", err)
+	}
+
+	// Role-targeted message to @developer (visible to alice & bob, NOT observer).
+	roleMsg, err := hub.SendMessage(ctx, agentActor(charlie), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetRole,
+		TargetRole: domain.RoleDeveloper,
+		Title:      "Developers Only",
+		Body:       "Dev sync",
+	})
+	if err != nil {
+		t.Fatalf("send role msg: %v", err)
+	}
+
+	// Alice (sender), Bob (recipient), and Human Commander CAN read the DM.
+	for _, a := range []domain.Actor{agentActor(alice), agentActor(bob), humanActor()} {
+		if _, err := hub.GetMessage(ctx, a, team.ID, dm.ID); err != nil {
+			t.Fatalf("expected actor %s to read DM, got %v", a.Name, err)
+		}
+	}
+
+	// Unrelated agent Charlie (even lead!) CANNOT read, search, comment on, or receive WS events for Alice->Bob DM.
+	if _, err := hub.GetMessage(ctx, agentActor(charlie), team.ID, dm.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for charlie reading private DM, got %v", err)
+	}
+	if _, err := hub.CreateFeedback(ctx, agentActor(charlie), team.ID, service.CreateFeedbackInput{
+		MessageID: dm.ID,
+		Kind:      domain.FeedbackComment,
+		Content:   "snooping",
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for charlie commenting on private DM, got %v", err)
+	}
+	if _, err := hub.ListFeedbacks(ctx, agentActor(charlie), team.ID, dm.ID, ""); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for charlie listing feedback on private DM, got %v", err)
+	}
+	if hub.CanActorSeeEvent(ctx, agentActor(charlie), domain.Event{Type: "message.created", TeamID: team.ID, Payload: dm}) {
+		t.Fatalf("expected WebSocket event filter to hide private DM from charlie")
+	}
+
+	charlieMsgs, err := hub.ListMessages(ctx, agentActor(charlie), team.ID, service.ListMessagesInput{Limit: 50})
+	if err != nil {
+		t.Fatalf("charlie list messages: %v", err)
+	}
+	for _, m := range charlieMsgs {
+		if m.ID == dm.ID {
+			t.Fatalf("charlie should NOT see Alice->Bob DM in ListMessages")
+		}
+	}
+
+	// Observer sees Team Broadcast, NOT Developers-only roleMsg and NOT Alice->Bob DM.
+	obsMsgs, err := hub.ListMessages(ctx, agentActor(observer), team.ID, service.ListMessagesInput{Limit: 50})
+	if err != nil {
+		t.Fatalf("observer list messages: %v", err)
+	}
+	if len(obsMsgs) != 1 || obsMsgs[0].ID != bc.ID {
+		t.Fatalf("expected observer to see only team broadcast %s, got %+v", bc.ID, obsMsgs)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(observer), team.ID, roleMsg.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for observer reading developer role message, got %v", err)
+	}
+
+	// 2. Human-only approval DM (Alice -> secretTarget): Charlie (lead) and Bob cannot see gatedDM's approval or message!
+	gatedDM, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{secretTarget.ID},
+		Title:          "Human-Only Gated DM",
+		Body:           "Only human commander can approve",
+	})
+	if err != nil {
+		t.Fatalf("send gated DM: %v", err)
+	}
+	charlieApps, _ := hub.ListApprovals(ctx, agentActor(charlie), team.ID, domain.ApprovalPending, 20)
+	for _, ap := range charlieApps {
+		if ap.MessageID == gatedDM.ID {
+			t.Fatalf("charlie should NOT see approval for Alice->secretTarget human_only DM")
+		}
+	}
+	bobApps, _ := hub.ListApprovals(ctx, agentActor(bob), team.ID, domain.ApprovalPending, 20)
+	if len(bobApps) != 0 {
+		t.Fatalf("expected 0 approvals visible to bob for human_only DMs, got %d", len(bobApps))
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(charlie), team.ID, gatedDM.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for charlie reading human_only gated DM, got %v", err)
+	}
+	humanApps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 20)
+	foundGated := false
+	for _, ap := range humanApps {
+		if ap.MessageID == gatedDM.ID {
+			foundGated = true
+		}
+	}
+	if !foundGated {
+		t.Fatalf("expected human commander to see gatedDM approval in ListApprovals")
+	}
+}
