@@ -915,12 +915,13 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type ListMessagesInput struct {
-	Query    string
-	Kind     string
-	Sender   string
-	SinceSeq int64
-	Limit    int
-	ParentID string
+	Query     string
+	Kind      string
+	Sender    string
+	SinceSeq  int64
+	BeforeSeq int64
+	Limit     int
+	ParentID  string
 }
 
 func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, in ListMessagesInput) ([]domain.Message, error) {
@@ -928,13 +929,14 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 		return nil, err
 	}
 	return h.store.ListMessages(ctx, store.MessageFilter{
-		TeamID:   teamID,
-		Query:    in.Query,
-		Kind:     in.Kind,
-		Sender:   in.Sender,
-		SinceSeq: in.SinceSeq,
-		Limit:    in.Limit,
-		ParentID: in.ParentID,
+		TeamID:    teamID,
+		Query:     in.Query,
+		Kind:      in.Kind,
+		Sender:    in.Sender,
+		SinceSeq:  in.SinceSeq,
+		BeforeSeq: in.BeforeSeq,
+		Limit:     in.Limit,
+		ParentID:  in.ParentID,
 	})
 }
 

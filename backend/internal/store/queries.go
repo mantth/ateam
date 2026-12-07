@@ -598,13 +598,14 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 }
 
 type MessageFilter struct {
-	TeamID   string
-	Query    string
-	Kind     string
-	Sender   string
-	SinceSeq int64
-	Limit    int
-	ParentID string
+	TeamID    string
+	Query     string
+	Kind      string
+	Sender    string
+	SinceSeq  int64
+	BeforeSeq int64
+	Limit     int
+	ParentID  string
 }
 
 func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Message, error) {
@@ -630,6 +631,8 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 	switch {
 	case f.ParentID != "":
 		q = q.Where("parent_id = ? AND seq > ?", f.ParentID, f.SinceSeq).Order("seq ASC")
+	case f.BeforeSeq > 0:
+		q = q.Where("seq < ?", f.BeforeSeq).Order("seq DESC")
 	case f.SinceSeq > 0:
 		q = q.Where("seq > ?", f.SinceSeq).Order("seq ASC")
 	default:

@@ -343,12 +343,13 @@ func (s *Server) handleDeleteFile(c *gin.Context) {
 
 func (s *Server) handleListMessages(c *gin.Context) {
 	msgs, err := s.hub.ListMessages(c.Request.Context(), actorFromGin(c), c.Param("teamID"), service.ListMessagesInput{
-		Query:    c.Query("q"),
-		Kind:     c.Query("kind"),
-		Sender:   c.Query("sender"),
-		SinceSeq: parseInt64Query(c, "since_seq", 0),
-		Limit:    parseIntQuery(c, "limit", 50),
-		ParentID: c.Query("parent_id"),
+		Query:     c.Query("q"),
+		Kind:      c.Query("kind"),
+		Sender:    c.Query("sender"),
+		SinceSeq:  parseInt64Query(c, "since_seq", 0),
+		BeforeSeq: parseInt64Query(c, "before_seq", 0),
+		Limit:     parseIntQuery(c, "limit", 50),
+		ParentID:  c.Query("parent_id"),
 	})
 	if err != nil {
 		writeServiceError(c, err)

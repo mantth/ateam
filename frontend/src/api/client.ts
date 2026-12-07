@@ -223,13 +223,15 @@ export const api = {
 
   listMessages: (
     teamId: string,
-    params: { q?: string; kind?: string; sender?: string; limit?: number } = {},
+    params: { q?: string; kind?: string; sender?: string; limit?: number; before_seq?: number; since_seq?: number } = {},
   ) => {
     const sp = new URLSearchParams();
-    sp.set('limit', String(params.limit || 60));
+    sp.set('limit', String(params.limit || 30));
     if (params.q) sp.set('q', params.q);
     if (params.kind && params.kind !== 'all') sp.set('kind', params.kind);
     if (params.sender) sp.set('sender', params.sender);
+    if (params.before_seq && params.before_seq > 0) sp.set('before_seq', String(params.before_seq));
+    if (params.since_seq && params.since_seq > 0) sp.set('since_seq', String(params.since_seq));
     return request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?${sp.toString()}`).then(
       (r) => r.messages || [],
     );

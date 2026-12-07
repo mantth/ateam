@@ -26,6 +26,8 @@ import { AgentRunsPanel } from './components/AgentRunsPanel';
 
 type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files';
 
+const MESSAGE_PAGE_SIZE = 30;
+
 export default function App() {
   const { lang, toggleLang, theme, toggleTheme, t } = usePreferences();
 
@@ -36,6 +38,8 @@ export default function App() {
   const [agents, setAgents] = useState<Agent[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [files, setFiles] = useState<ArtifactFile[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
@@ -74,21 +78,33 @@ export default function App() {
     }
   }, []);
 
-  const loadTeamData = useCallback(async (teamId: string) => {
+  const loadTeamData = useCallback(async (teamId: string, resetMessages = false) => {
     if (!teamId) return;
     setLoading(true);
     try {
       const [ag, rl, ms, ap, fl, rn] = await Promise.all([
         api.listAgents(teamId),
         api.listRoles(teamId).catch(() => []),
-        api.listMessages(teamId, { limit: 80 }),
+        api.listMessages(teamId, { limit: MESSAGE_PAGE_SIZE }),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
         api.listAgentRuns(teamId, { limit: 60 }).catch(() => []),
       ]);
       setAgents(ag);
       setRoles(rl);
-      setMessages(ms);
+      setMessages((prev) => {
+        if (resetMessages || prev.length === 0) {
+          setHasMoreMessages(ms.length >= MESSAGE_PAGE_SIZE);
+          return ms;
+        }
+        // Merge latest page while preserving already-loaded older messages.
+        const oldestLatestSeq = ms.length > 0 ? Math.min(...ms.map((m) => m.seq)) : Infinity;
+        const keptOlder = prev.filter((m) => m.team_id === teamId && m.seq < oldestLatestSeq);
+        const byId = new Map<string, Message>();
+        for (const m of keptOlder) byId.set(m.id, m);
+        for (const m of ms) byId.set(m.id, m);
+        return Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
+      });
       setApprovals(ap);
       setFiles(fl);
       setRuns(rn);
@@ -100,6 +116,36 @@ export default function App() {
     }
   }, []);
 
+  const loadOlderMessages = useCallback(async () => {
+    if (!selectedTeamId || loadingOlderMessages || !hasMoreMessages) return;
+    const oldestSeq =
+      messages.length > 0 ? Math.min(...messages.map((m) => m.seq)) : 0;
+    if (oldestSeq <= 1) {
+      setHasMoreMessages(false);
+      return;
+    }
+    setLoadingOlderMessages(true);
+    try {
+      const older = await api.listMessages(selectedTeamId, {
+        before_seq: oldestSeq,
+        limit: MESSAGE_PAGE_SIZE,
+      });
+      setHasMoreMessages(older.length >= MESSAGE_PAGE_SIZE);
+      if (older.length > 0) {
+        setMessages((prev) => {
+          const byId = new Map<string, Message>();
+          for (const m of prev) byId.set(m.id, m);
+          for (const m of older) byId.set(m.id, m);
+          return Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
+        });
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoadingOlderMessages(false);
+    }
+  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages]);
+
   useEffect(() => {
     initDesktopBridge().finally(() => {
       loadTeams();
@@ -108,7 +154,7 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedTeamId) return;
-    loadTeamData(selectedTeamId);
+    loadTeamData(selectedTeamId, true);
 
     let ws: WebSocket | null = null;
     let reconnectTimer: number | undefined;
@@ -182,9 +228,9 @@ export default function App() {
   }, [loadTeams, loadTeamData, selectedTeamId]);
 
   return (
-    <div className="flex min-h-screen bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Left Sidebar */}
-      <aside className="flex w-68 shrink-0 flex-col border-r border-slate-200 bg-white transition-colors dark:border-slate-800 dark:bg-slate-900">
+      <aside className="flex h-full w-68 shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white transition-colors dark:border-slate-800 dark:bg-slate-900">
         {/* Brand */}
         <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -368,8 +414,8 @@ export default function App() {
       </aside>
 
       {/* Main Content */}
-      <main className="flex-1 overflow-y-auto">
-        <header className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm transition-colors dark:border-slate-800 dark:bg-slate-900/85">
+      <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
+        <header className="z-10 flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm transition-colors dark:border-slate-800 dark:bg-slate-900/85">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="truncate text-base font-bold text-slate-900 dark:text-slate-50">
@@ -430,66 +476,85 @@ export default function App() {
           </div>
         </header>
 
-        <div className="mx-auto max-w-5xl px-8 py-6">
-          {error && (
-            <div className="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
-              {t('apiErrorPrefix')}
-              {error}
-            </div>
-          )}
+        <div
+          className={
+            activeTab === 'feed'
+              ? 'flex flex-1 min-h-0 flex-col overflow-hidden px-6 py-3'
+              : 'flex-1 overflow-y-auto'
+          }
+        >
+          <div
+            className={
+              activeTab === 'feed'
+                ? 'mx-auto flex h-full w-full max-w-6xl flex-col'
+                : 'mx-auto max-w-5xl px-8 py-6'
+            }
+          >
+            {error && (
+              <div className="mb-4 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+                {t('apiErrorPrefix')}
+                {error}
+              </div>
+            )}
 
-          {selectedTeam ? (
-            <>
-              {activeTab === 'feed' && (
-                <CollaborationFeed
-                  team={selectedTeam}
-                  agents={agents}
-                  roles={roles}
-                  messages={messages}
-                  files={files}
-                  onRefresh={refreshAll}
-                />
-              )}
-              {activeTab === 'approvals' && (
-                <ApprovalQueue
-                  team={selectedTeam}
-                  approvals={approvals}
-                  onRefresh={refreshAll}
-                />
-              )}
-              {activeTab === 'agents' && (
-                <AgentRoster
-                  team={selectedTeam}
-                  agents={agents}
-                  roles={roles}
-                  onRefresh={refreshAll}
-                />
-              )}
-              {activeTab === 'runs' && (
-                <AgentRunsPanel
-                  team={selectedTeam}
-                  agents={agents}
-                  runs={runs}
-                  liveLogs={liveLogs}
-                  onRefresh={refreshAll}
-                />
-              )}
-              {activeTab === 'files' && (
-                <FileVault team={selectedTeam} files={files} onRefresh={refreshAll} />
-              )}
-            </>
-          ) : (
-            <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center dark:border-slate-700 dark:bg-slate-900">
-              <p className="text-sm text-slate-600 dark:text-slate-400">{t('noTeamsYet')}</p>
-              <button
-                onClick={() => setShowCreateTeam(true)}
-                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
-              >
-                <Plus className="h-4 w-4" />
-                {t('createFirstTeam')}
-              </button>
-            </div>
-          )}
+            {selectedTeam ? (
+              <>
+                {activeTab === 'feed' && (
+                  <CollaborationFeed
+                    team={selectedTeam}
+                    agents={agents}
+                    roles={roles}
+                    messages={messages}
+                    files={files}
+                    runs={runs}
+                    liveLogs={liveLogs}
+                    hasMoreMessages={hasMoreMessages}
+                    loadingOlderMessages={loadingOlderMessages}
+                    onLoadOlder={loadOlderMessages}
+                    onRefresh={refreshAll}
+                  />
+                )}
+                {activeTab === 'approvals' && (
+                  <ApprovalQueue
+                    team={selectedTeam}
+                    approvals={approvals}
+                    onRefresh={refreshAll}
+                  />
+                )}
+                {activeTab === 'agents' && (
+                  <AgentRoster
+                    team={selectedTeam}
+                    agents={agents}
+                    roles={roles}
+                    onRefresh={refreshAll}
+                  />
+                )}
+                {activeTab === 'runs' && (
+                  <AgentRunsPanel
+                    team={selectedTeam}
+                    agents={agents}
+                    runs={runs}
+                    liveLogs={liveLogs}
+                    onRefresh={refreshAll}
+                  />
+                )}
+                {activeTab === 'files' && (
+                  <FileVault team={selectedTeam} files={files} onRefresh={refreshAll} />
+                )}
+              </>
+            ) : (
+              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center dark:border-slate-700 dark:bg-slate-900">
+                <p className="text-sm text-slate-600 dark:text-slate-400">{t('noTeamsYet')}</p>
+                <button
+                  onClick={() => setShowCreateTeam(true)}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+                >
+                  <Plus className="h-4 w-4" />
+                  {t('createFirstTeam')}
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </main>
 
