@@ -3,6 +3,9 @@ bin/
 backend/bin/
 backend/ateam-server
 backend/ateam
+desktop/bin/
+desktop/frontend_dist/*
+!desktop/frontend_dist/.gitkeep
 frontend/dist/
 frontend/node_modules/
 *.tsbuildinfo

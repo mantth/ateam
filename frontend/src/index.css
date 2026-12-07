@@ -4,22 +4,43 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html {
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: auto;
+  }
   body {
-    font-family: -apple-system, BlinkMacSystemFont, "Inter", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    font-synthesis-weight: none;
   }
   code, pre, .font-mono {
-    font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-family: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "Fira Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
   }
+}
+
+/* True neutral obsidian dark theme (replaces blue/purple-tinted slate in dark mode) */
+.dark {
+  --color-slate-950: #09090b;
+  --color-slate-900: #111113;
+  --color-slate-800: #1c1c1f;
+  --color-slate-700: #2b2b30;
+  --color-slate-600: #3f3f46;
+  --color-slate-500: #71717a;
+  --color-slate-400: #a1a1aa;
+  --color-slate-300: #d4d4d8;
+  --color-slate-200: #e4e4e7;
+  --color-slate-100: #f4f4f5;
+  --color-slate-50: #fafafa;
+  --color-indigo-950: #17171f;
 }
 
 /* Crisp Markdown Prose Styling (Light + Dark) */
 .md-prose {
-  font-size: 0.8125rem;
+  font-size: 0.875rem;
   line-height: 1.65;
   color: #334155;
 }
 .dark .md-prose {
-  color: #cbd5e1;
+  color: #e4e4e7;
 }
 .md-prose > *:first-child {
   margin-top: 0;
@@ -36,8 +57,8 @@
   border-bottom: 1px solid #e2e8f0;
 }
 .dark .md-prose h1 {
-  color: #f8fafc;
-  border-bottom-color: #334155;
+  color: #fafafa;
+  border-bottom-color: #27272a;
 }
 .md-prose h2 {
   font-size: 1.05rem;
@@ -46,7 +67,7 @@
   margin: 0.9rem 0 0.45rem;
 }
 .dark .md-prose h2 {
-  color: #f1f5f9;
+  color: #f4f4f5;
 }
 .md-prose h3 {
   font-size: 0.925rem;
@@ -55,7 +76,7 @@
   margin: 0.75rem 0 0.35rem;
 }
 .dark .md-prose h3 {
-  color: #e2e8f0;
+  color: #e4e4e7;
 }
 .md-prose p {
   margin: 0.45rem 0;
@@ -82,8 +103,8 @@
   border-radius: 0 0.5rem 0.5rem 0;
 }
 .dark .md-prose blockquote {
-  background: #1e293b;
-  color: #94a3b8;
+  background: #18181b;
+  color: #a1a1aa;
 }
 .md-prose a {
   color: #4f46e5;
@@ -98,22 +119,22 @@
   color: #3730a3;
   padding: 0.1rem 0.35rem;
   border-radius: 0.35rem;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 .dark .md-prose :not(pre) > code {
-  background: #1e293b;
-  color: #a5b4fc;
+  background: #27272a;
+  color: #c7d2fe;
 }
 .md-prose pre {
-  background: #0d1117;
-  color: #e6edf3;
+  background: #0a0a0c;
+  color: #e4e4e7;
   padding: 0.85rem 1rem;
   border-radius: 0.75rem;
   overflow-x: auto;
   margin: 0.6rem 0;
-  font-size: 0.75rem;
-  line-height: 1.55;
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  font-size: 0.8125rem;
+  line-height: 1.6;
+  border: 1px solid rgba(255, 255, 255, 0.08);
 }
 .md-prose pre code.hljs {
   background: transparent;
@@ -123,7 +144,7 @@
   width: 100%;
   border-collapse: collapse;
   margin: 0.6rem 0;
-  font-size: 0.75rem;
+  font-size: 0.8125rem;
 }
 .md-prose th,
 .md-prose td {
@@ -133,7 +154,7 @@
 }
 .dark .md-prose th,
 .dark .md-prose td {
-  border-color: #334155;
+  border-color: #27272a;
 }
 .md-prose th {
   background: #f8fafc;
@@ -141,8 +162,8 @@
   color: #0f172a;
 }
 .dark .md-prose th {
-  background: #1e293b;
-  color: #f1f5f9;
+  background: #18181b;
+  color: #f4f4f5;
 }
 
 ::-webkit-scrollbar {
@@ -157,11 +178,11 @@
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: #27272a;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: #94a3b8;
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #475569;
+  background: #3f3f46;
 }

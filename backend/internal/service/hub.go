@@ -222,12 +222,20 @@ func (h *Hub) DeleteTeamRole(ctx context.Context, actor domain.Actor, teamID, ro
 // ---------- Agents ----------
 
 type CreateAgentInput struct {
-	Name          string   `json:"name"`
-	Role          string   `json:"role"`
-	Permissions   []string `json:"permissions"`
-	Description   string   `json:"description"`
-	ApprovalMode  string   `json:"approval_mode"`
-	ApproverScope string   `json:"approver_scope"`
+	Name            string            `json:"name"`
+	Role            string            `json:"role"`
+	Permissions     []string          `json:"permissions"`
+	Description     string            `json:"description"`
+	ApprovalMode    string            `json:"approval_mode"`
+	ApproverScope   string            `json:"approver_scope"`
+	RuntimeType     string            `json:"runtime_type"`
+	BinaryPath      string            `json:"binary_path"`
+	WorkingDir      string            `json:"working_dir"`
+	WorktreeEnabled bool              `json:"worktree_enabled"`
+	AutoDispatch    bool              `json:"auto_dispatch"`
+	ExtraArgs       []string          `json:"extra_args"`
+	EnvOverrides    map[string]string `json:"env_overrides"`
+	MaxHops         int               `json:"max_hops"`
 }
 
 func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string, in CreateAgentInput) (*domain.Agent, error) {
@@ -270,20 +278,39 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	if !domain.IsValidApproverScope(approverScope) {
 		return nil, fmt.Errorf("%w: approver_scope must be 'human_only', 'human_or_agent', 'target_self', or 'any_member'", ErrBadRequest)
 	}
+	runtimeType := strings.TrimSpace(in.RuntimeType)
+	if runtimeType == "" {
+		runtimeType = domain.RuntimeExternal
+	}
+	if !domain.IsValidRuntimeType(runtimeType) {
+		return nil, fmt.Errorf("%w: runtime_type must be 'external', 'claude_code', 'codex', 'acp', or 'custom_cmd'", ErrBadRequest)
+	}
+	maxHops := in.MaxHops
+	if maxHops <= 0 {
+		maxHops = 6
+	}
 
 	now := time.Now().UTC()
 	a := &domain.Agent{
-		ID:            "agt_" + shortUUID(),
-		TeamID:        teamID,
-		Name:          name,
-		Role:          role,
-		Permissions:   perms,
-		Description:   strings.TrimSpace(in.Description),
-		ApprovalMode:  approvalMode,
-		ApproverScope: approverScope,
-		Token:         "at_" + randomHex(24),
-		CreatedAt:     now,
-		UpdatedAt:     now,
+		ID:              "agt_" + shortUUID(),
+		TeamID:          teamID,
+		Name:            name,
+		Role:            role,
+		Permissions:     perms,
+		Description:     strings.TrimSpace(in.Description),
+		ApprovalMode:    approvalMode,
+		ApproverScope:   approverScope,
+		Token:           "at_" + randomHex(24),
+		RuntimeType:     runtimeType,
+		BinaryPath:      strings.TrimSpace(in.BinaryPath),
+		WorkingDir:      strings.TrimSpace(in.WorkingDir),
+		WorktreeEnabled: in.WorktreeEnabled,
+		AutoDispatch:    in.AutoDispatch,
+		ExtraArgs:       in.ExtraArgs,
+		EnvOverrides:    in.EnvOverrides,
+		MaxHops:         maxHops,
+		CreatedAt:       now,
+		UpdatedAt:       now,
 	}
 	if err := h.store.CreateAgent(ctx, a); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrConflict, err)
@@ -293,12 +320,21 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type UpdateAgentInput struct {
-	Name          *string  `json:"name"`
-	Role          *string  `json:"role"`
-	Permissions   []string `json:"permissions"`
-	Description   *string  `json:"description"`
-	ApprovalMode  *string  `json:"approval_mode"`
-	ApproverScope *string  `json:"approver_scope"`
+	Name            *string           `json:"name"`
+	Role            *string           `json:"role"`
+	Permissions     []string          `json:"permissions"`
+	Description     *string           `json:"description"`
+	ApprovalMode    *string           `json:"approval_mode"`
+	ApproverScope   *string           `json:"approver_scope"`
+	RuntimeType     *string           `json:"runtime_type"`
+	BinaryPath      *string           `json:"binary_path"`
+	WorkingDir      *string           `json:"working_dir"`
+	WorktreeEnabled *bool             `json:"worktree_enabled"`
+	AutoDispatch    *bool             `json:"auto_dispatch"`
+	ExtraArgs       []string          `json:"extra_args"`
+	EnvOverrides    map[string]string `json:"env_overrides"`
+	SessionID       *string           `json:"session_id"`
+	MaxHops         *int              `json:"max_hops"`
 }
 
 func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agentID string, in UpdateAgentInput) (*domain.Agent, error) {
@@ -312,7 +348,9 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	// Agents can update their own approval_mode/approver_scope, or full update with agent.manage.
 	isSelf := !actor.IsHuman() && actor.ID == existing.ID
 	if !actor.HasPermission(domain.PermAgentManage) {
-		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil {
+		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil ||
+			in.RuntimeType != nil || in.BinaryPath != nil || in.WorkingDir != nil ||
+			in.WorktreeEnabled != nil || in.AutoDispatch != nil || in.ExtraArgs != nil || in.EnvOverrides != nil {
 			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
 		}
 	}
@@ -348,6 +386,40 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 		}
 		existing.ApproverScope = *in.ApproverScope
 	}
+	if in.RuntimeType != nil {
+		rt := strings.TrimSpace(*in.RuntimeType)
+		if rt == "" {
+			rt = domain.RuntimeExternal
+		}
+		if !domain.IsValidRuntimeType(rt) {
+			return nil, fmt.Errorf("%w: invalid runtime_type", ErrBadRequest)
+		}
+		existing.RuntimeType = rt
+	}
+	if in.BinaryPath != nil {
+		existing.BinaryPath = strings.TrimSpace(*in.BinaryPath)
+	}
+	if in.WorkingDir != nil {
+		existing.WorkingDir = strings.TrimSpace(*in.WorkingDir)
+	}
+	if in.WorktreeEnabled != nil {
+		existing.WorktreeEnabled = *in.WorktreeEnabled
+	}
+	if in.AutoDispatch != nil {
+		existing.AutoDispatch = *in.AutoDispatch
+	}
+	if in.ExtraArgs != nil {
+		existing.ExtraArgs = in.ExtraArgs
+	}
+	if in.EnvOverrides != nil {
+		existing.EnvOverrides = in.EnvOverrides
+	}
+	if in.SessionID != nil {
+		existing.SessionID = strings.TrimSpace(*in.SessionID)
+	}
+	if in.MaxHops != nil && *in.MaxHops > 0 {
+		existing.MaxHops = *in.MaxHops
+	}
 	existing.UpdatedAt = time.Now().UTC()
 
 	if err := h.store.UpdateAgent(ctx, existing); err != nil {
@@ -356,6 +428,20 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	existing.Online = h.broker.IsOnline(existing.ID, existing.LastSeenAt)
 	h.broker.Publish(domain.Event{Type: "agent.updated", TeamID: teamID, Payload: sanitizeAgent(*existing, false)})
 	return sanitizeAgentPtr(existing, actor.IsHuman()), nil
+}
+
+func (h *Hub) ListAgentRuns(ctx context.Context, actor domain.Actor, teamID, agentID, status string, limit int) ([]domain.AgentRun, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListAgentRuns(ctx, teamID, agentID, status, limit)
+}
+
+func (h *Hub) GetAgentRun(ctx context.Context, actor domain.Actor, teamID, runID string) (*domain.AgentRun, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.GetAgentRun(ctx, teamID, runID)
 }
 
 func (h *Hub) RotateAgentToken(ctx context.Context, actor domain.Actor, teamID, agentID string) (*domain.Agent, error) {
@@ -707,6 +793,33 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		resolvedIDs = append(resolvedIDs, r.ID)
 	}
 
+	meta := make(map[string]any, len(in.Metadata)+1)
+	for k, v := range in.Metadata {
+		meta[k] = v
+	}
+	if _, hasHop := meta["hop_count"]; !hasHop {
+		if actor.IsHuman() {
+			meta["hop_count"] = 0
+		} else {
+			parentHop := 0
+			if strings.TrimSpace(in.ParentID) != "" {
+				if parentMsg, err := h.store.GetMessage(ctx, teamID, strings.TrimSpace(in.ParentID)); err == nil && parentMsg != nil {
+					if rawHop, ok := parentMsg.Metadata["hop_count"]; ok {
+						switch n := rawHop.(type) {
+						case int:
+							parentHop = n
+						case int64:
+							parentHop = int(n)
+						case float64:
+							parentHop = int(n)
+						}
+					}
+				}
+			}
+			meta["hop_count"] = parentHop + 1
+		}
+	}
+
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
@@ -722,7 +835,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		Body:           in.Body,
 		FileIDs:        in.FileIDs,
 		ParentID:       in.ParentID,
-		Metadata:       in.Metadata,
+		Metadata:       meta,
 		CreatedAt:      now,
 	}
 
@@ -803,12 +916,13 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type ListMessagesInput struct {
-	Query    string
-	Kind     string
-	Sender   string
-	SinceSeq int64
-	Limit    int
-	ParentID string
+	Query     string
+	Kind      string
+	Sender    string
+	SinceSeq  int64
+	BeforeSeq int64
+	Limit     int
+	ParentID  string
 }
 
 func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, in ListMessagesInput) ([]domain.Message, error) {
@@ -816,13 +930,14 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 		return nil, err
 	}
 	filter := store.MessageFilter{
-		TeamID:   teamID,
-		Query:    in.Query,
-		Kind:     in.Kind,
-		Sender:   in.Sender,
-		SinceSeq: in.SinceSeq,
-		Limit:    in.Limit,
-		ParentID: in.ParentID,
+		TeamID:    teamID,
+		Query:     in.Query,
+		Kind:      in.Kind,
+		Sender:    in.Sender,
+		SinceSeq:  in.SinceSeq,
+		BeforeSeq: in.BeforeSeq,
+		Limit:     in.Limit,
+		ParentID:  in.ParentID,
 	}
 	if !actor.IsHuman() {
 		filter.ViewerAgentID = actor.ID

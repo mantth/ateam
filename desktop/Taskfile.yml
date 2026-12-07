@@ -1,0 +1,52 @@
+version: '3'
+
+vars:
+  APP_NAME: ateam-desktop
+
+tasks:
+  sync-frontend:
+    desc: Build React frontend and copy dist into desktop/frontend_dist
+    cmds:
+      - cmd: npm run build
+        dir: ../frontend
+      - cmd: rm -rf frontend_dist/*
+      - cmd: cp -R ../frontend/dist/* frontend_dist/
+
+  build:windows:
+    desc: Build Windows amd64 Wails v3 executable (Priority 1)
+    deps: [sync-frontend]
+    env:
+      GOOS: windows
+      GOARCH: amd64
+    cmds:
+      - go build -tags production -ldflags="-w -s -H windowsgui" -o bin/{{.APP_NAME}}-windows-amd64.exe .
+
+  package:windows:
+    desc: Package Windows installer via wails3 CLI
+    deps: [sync-frontend]
+    cmds:
+      - wails3 package
+
+  build:darwin:
+    desc: Build macOS Wails v3 binary (Priority 2)
+    deps: [sync-frontend]
+    cmds:
+      - go build -tags production -ldflags="-w -s" -o bin/{{.APP_NAME}}-darwin .
+
+  package:darwin:
+    desc: Package macOS .app bundle via wails3 CLI
+    deps: [sync-frontend]
+    cmds:
+      - wails3 package
+
+  build:linux:
+    desc: Build Linux Wails v3 binary (Priority 3)
+    deps: [sync-frontend]
+    cmds:
+      - go build -tags production -ldflags="-w -s" -o bin/{{.APP_NAME}}-linux .
+
+  package:linux:
+    desc: Package Linux AppImage/deb via wails3 CLI
+    deps: [sync-frontend]
+    cmds:
+      - wails3 package

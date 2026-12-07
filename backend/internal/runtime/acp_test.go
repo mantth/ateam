@@ -1,0 +1,167 @@
+package runtime
+
+import (
+	"context"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/songsong/ateam/backend/internal/domain"
+)
+
+const mockACPAgentPy = `
+import json, sys
+
+for raw in sys.stdin:
+    raw = raw.strip()
+    if not raw:
+        continue
+    msg = json.loads(raw)
+    mid = msg.get("id")
+    method = msg.get("method")
+    params = msg.get("params") or {}
+
+    if method == "initialize":
+        resp = {
+            "jsonrpc": "2.0",
+            "id": mid,
+            "result": {
+                "protocolVersion": 1,
+                "agentCapabilities": {
+                    "loadSession": True,
+                    "mcpCapabilities": {"http": True},
+                    "sessionCapabilities": {"systemPrompt": True}
+                }
+            }
+        }
+        print(json.dumps(resp), flush=True)
+    elif method == "session/new":
+        mcps = params.get("mcpServers") or []
+        has_mcp = len(mcps) == 1 and mcps[0].get("type") == "http" and mcps[0].get("url") == "http://127.0.0.1:19999/mcp"
+        has_sp = bool(params.get("systemPrompt"))
+        sid = "sess_acp_ok" if (has_mcp and has_sp) else "sess_acp_mismatch"
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid}}), flush=True)
+    elif method == "session/prompt":
+        # 1. Stream a thought chunk
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId"),
+                "update": {
+                    "sessionUpdate": "agent_thought_chunk",
+                    "content": {"type": "text", "text": "analyzing task"}
+                }
+            }
+        }), flush=True)
+        # 2. Send a permission request and read client's response
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "id": 99,
+            "method": "session/request_permission",
+            "params": {
+                "toolCall": {"title": "Run tests"},
+                "options": [
+                    {"optionId": "opt_allow", "name": "Allow once", "kind": "allow_once"}
+                ]
+            }
+        }), flush=True)
+        perm_raw = sys.stdin.readline().strip()
+        perm_resp = json.loads(perm_raw)
+        approved = perm_resp.get("result", {}).get("outcome", {}).get("optionId") == "opt_allow"
+        # 3. Stream agent message chunk
+        prompt_text = (params.get("prompt") or [{}])[0].get("text", "")
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId"),
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {
+                        "type": "text",
+                        "text": f"ACP_OK approved={approved} prompt={prompt_text} tok=at_111122223333444455556666"
+                    }
+                }
+            }
+        }), flush=True)
+        # 4. Complete prompt turn
+        print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}}), flush=True)
+`
+
+func TestACPAdapterFullProtocolFlow(t *testing.T) {
+	adapter := NewACPAdapter()
+	var (
+		mu   sync.Mutex
+		logs []string
+	)
+
+	req := RunRequest{
+		RunID: "run_acp_1",
+		Agent: domain.Agent{
+			ID:         "agt_acp",
+			TeamID:     "team_1",
+			Name:       "acp-worker",
+			BinaryPath: "python3",
+		},
+		DeliveryID:   "dlv_acp",
+		Prompt:       "fix bug #42",
+		WorkspaceDir: t.TempDir(),
+		ServerURL:    "http://127.0.0.1:19999",
+		MCPServerURL: "http://127.0.0.1:19999/mcp",
+		AgentToken:   "at_111122223333444455556666",
+		ExtraArgs:    []string{"-u", "-c", mockACPAgentPy},
+	}
+
+	res, err := adapter.Run(context.Background(), req, nil, func(c LogChunk) {
+		mu.Lock()
+		logs = append(logs, c.Text)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("ACPAdapter.Run failed: %v", err)
+	}
+	if res.ExitCode != 0 {
+		t.Fatalf("expected exit code 0, got %d", res.ExitCode)
+	}
+	if res.SessionID != "sess_acp_ok" {
+		t.Fatalf("expected sessionId sess_acp_ok (verifying mcpServers injection), got %q", res.SessionID)
+	}
+	if !strings.Contains(res.FinalOutput, "ACP_OK approved=True prompt=fix bug #42") {
+		t.Fatalf("unexpected final output: %q", res.FinalOutput)
+	}
+	if strings.Contains(res.FinalOutput, "111122223333444455556666") {
+		t.Fatalf("expected agent token to be redacted in final output: %q", res.FinalOutput)
+	}
+
+	joinedLogs := strings.Join(logs, "\n")
+	if !strings.Contains(joinedLogs, "[thought] analyzing task") {
+		t.Fatalf("expected thought chunk in logs, got: %s", joinedLogs)
+	}
+	if !strings.Contains(joinedLogs, "ACP permission auto-approved") {
+		t.Fatalf("expected permission approval log, got: %s", joinedLogs)
+	}
+	if !strings.Contains(joinedLogs, "stopReason=end_turn") {
+		t.Fatalf("expected stopReason log, got: %s", joinedLogs)
+	}
+}
+
+func TestBuildACPMCPServersStdioFallback(t *testing.T) {
+	t.Setenv("ATEAM_CLI_BIN", "/bin/sh")
+	req := RunRequest{
+		Agent:        domain.Agent{Name: "stdio-agent"},
+		ServerURL:    "http://127.0.0.1:18080",
+		MCPServerURL: "http://127.0.0.1:18080/mcp",
+		AgentToken:   "at_111122223333444455556666",
+	}
+	servers := buildACPMCPServers(req, false)
+	if len(servers) != 1 {
+		t.Fatalf("expected 1 stdio MCP server, got %d", len(servers))
+	}
+	if servers[0].Type != "" {
+		t.Fatalf("McpServerStdio must not include 'type' field per ACP v1 schema, got %q", servers[0].Type)
+	}
+	if servers[0].Command != "/bin/sh" {
+		t.Fatalf("unexpected command: %v", servers[0].Command)
+	}
+}

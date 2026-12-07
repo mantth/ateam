@@ -40,19 +40,28 @@ type TeamRoleModel struct {
 func (TeamRoleModel) TableName() string { return "team_roles" }
 
 type AgentModel struct {
-	ID              string     `gorm:"primaryKey;type:text"`
-	TeamID          string     `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
-	Name            string     `gorm:"type:text;not null;uniqueIndex:idx_agent_team_name"`
-	Role            string     `gorm:"type:text;not null"`
-	PermissionsJSON string     `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
-	Description     string     `gorm:"type:text;not null;default:''"`
-	ApprovalMode    string     `gorm:"type:text;not null;default:'auto'"`
-	ApproverScope   string     `gorm:"type:text;not null;default:'human_or_agent'"`
-	Token           string     `gorm:"type:text;not null;uniqueIndex:idx_agents_token"`
-	LastSeenAt      *time.Time
-	CreatedAt       time.Time  `gorm:"not null"`
-	UpdatedAt       time.Time  `gorm:"not null"`
-	Team            TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	ID               string     `gorm:"primaryKey;type:text"`
+	TeamID           string     `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
+	Name             string     `gorm:"type:text;not null;uniqueIndex:idx_agent_team_name"`
+	Role             string     `gorm:"type:text;not null"`
+	PermissionsJSON  string     `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
+	Description      string     `gorm:"type:text;not null;default:''"`
+	ApprovalMode     string     `gorm:"type:text;not null;default:'auto'"`
+	ApproverScope    string     `gorm:"type:text;not null;default:'human_or_agent'"`
+	Token            string     `gorm:"type:text;not null;uniqueIndex:idx_agents_token"`
+	LastSeenAt       *time.Time
+	RuntimeType      string     `gorm:"type:text;not null;default:'external'"`
+	BinaryPath       string     `gorm:"type:text;not null;default:''"`
+	WorkingDir       string     `gorm:"type:text;not null;default:''"`
+	WorktreeEnabled  bool       `gorm:"not null;default:false"`
+	AutoDispatch     bool       `gorm:"not null;default:false"`
+	ExtraArgsJSON    string     `gorm:"column:extra_args_json;type:text;not null;default:'[]'"`
+	EnvOverridesJSON string     `gorm:"column:env_overrides_json;type:text;not null;default:'{}'"`
+	SessionID        string     `gorm:"type:text;not null;default:''"`
+	MaxHops          int        `gorm:"not null;default:6"`
+	CreatedAt        time.Time  `gorm:"not null"`
+	UpdatedAt        time.Time  `gorm:"not null"`
+	Team             TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 func (AgentModel) TableName() string { return "agents" }
@@ -167,6 +176,31 @@ type FeedbackModel struct {
 
 func (FeedbackModel) TableName() string { return "feedbacks" }
 
+type AgentRunModel struct {
+	ID           string     `gorm:"primaryKey;type:text"`
+	TeamID       string     `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
+	AgentID      string     `gorm:"type:text;not null;index:idx_agent_runs_agent"`
+	AgentName    string     `gorm:"type:text;not null;default:''"`
+	DeliveryID   string     `gorm:"type:text;not null;default:'';index:idx_agent_runs_delivery"`
+	MessageID    string     `gorm:"type:text;not null;default:''"`
+	RuntimeType  string     `gorm:"type:text;not null"`
+	Status       string     `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
+	PID          int        `gorm:"column:pid;not null;default:0"`
+	ExitCode     int        `gorm:"not null;default:0"`
+	WorkspaceDir string     `gorm:"type:text;not null;default:''"`
+	LogPath      string     `gorm:"type:text;not null;default:''"`
+	SessionID    string     `gorm:"type:text;not null;default:''"`
+	Summary      string     `gorm:"type:text;not null;default:''"`
+	ErrorMessage string     `gorm:"type:text;not null;default:''"`
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+	CreatedAt    time.Time  `gorm:"not null;index:idx_agent_runs_team_created"`
+	Team         TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	Agent        AgentModel `gorm:"foreignKey:AgentID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (AgentRunModel) TableName() string { return "agent_runs" }
+
 // ---------- Domain Conversions ----------
 
 func (m TeamModel) toDomain(agentCount, pendingApps int) domain.Team {
@@ -205,6 +239,22 @@ func (m AgentModel) toDomain(pendingCount, awaitingCount int) domain.Agent {
 	if perms == nil {
 		perms = []string{}
 	}
+	var extraArgs []string
+	if m.ExtraArgsJSON != "" {
+		_ = json.Unmarshal([]byte(m.ExtraArgsJSON), &extraArgs)
+	}
+	var envOverrides map[string]string
+	if m.EnvOverridesJSON != "" {
+		_ = json.Unmarshal([]byte(m.EnvOverridesJSON), &envOverrides)
+	}
+	rt := m.RuntimeType
+	if rt == "" {
+		rt = domain.RuntimeExternal
+	}
+	maxHops := m.MaxHops
+	if maxHops <= 0 {
+		maxHops = 6
+	}
 	return domain.Agent{
 		ID:                    m.ID,
 		TeamID:                m.TeamID,
@@ -218,8 +268,40 @@ func (m AgentModel) toDomain(pendingCount, awaitingCount int) domain.Agent {
 		LastSeenAt:            m.LastSeenAt,
 		PendingCount:          pendingCount,
 		AwaitingApprovalCount: awaitingCount,
+		RuntimeType:           rt,
+		BinaryPath:            m.BinaryPath,
+		WorkingDir:            m.WorkingDir,
+		WorktreeEnabled:       m.WorktreeEnabled,
+		AutoDispatch:          m.AutoDispatch,
+		ExtraArgs:             extraArgs,
+		EnvOverrides:          envOverrides,
+		SessionID:             m.SessionID,
+		MaxHops:               maxHops,
 		CreatedAt:             m.CreatedAt.UTC(),
 		UpdatedAt:             m.UpdatedAt.UTC(),
+	}
+}
+
+func (m AgentRunModel) toDomain() domain.AgentRun {
+	return domain.AgentRun{
+		ID:           m.ID,
+		TeamID:       m.TeamID,
+		AgentID:      m.AgentID,
+		AgentName:    m.AgentName,
+		DeliveryID:   m.DeliveryID,
+		MessageID:    m.MessageID,
+		RuntimeType:  m.RuntimeType,
+		Status:       m.Status,
+		PID:          m.PID,
+		ExitCode:     m.ExitCode,
+		WorkspaceDir: m.WorkspaceDir,
+		LogPath:      m.LogPath,
+		SessionID:    m.SessionID,
+		Summary:      m.Summary,
+		ErrorMessage: m.ErrorMessage,
+		StartedAt:    m.StartedAt,
+		FinishedAt:   m.FinishedAt,
+		CreatedAt:    m.CreatedAt.UTC(),
 	}
 }
 

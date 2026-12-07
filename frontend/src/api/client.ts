@@ -1,24 +1,205 @@
-import type { Agent, Approval, ArtifactFile, Feedback, HealthInfo, Message, Team, TeamRole } from '../types';
+import type {
+  Agent,
+  AgentRun,
+  Approval,
+  ArtifactFile,
+  DetectedRuntime,
+  Feedback,
+  HealthInfo,
+  IDEClientInfo,
+  IDESyncResult,
+  Message,
+  RuntimeType,
+  Team,
+  TeamRole,
+  WorktreeStatus,
+} from '../types';
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
+export const LOCAL_PROFILE_ID = '__local__';
+
+const PROFILES_STORAGE_KEY = 'ateam_server_profiles';
+const ACTIVE_PROFILE_STORAGE_KEY = 'ateam_active_profile_id';
+const ACTOR_NAME_STORAGE_KEY = 'ateam_actor_name';
+
+export interface ServerProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  token: string;
+  isLocal?: boolean;
+}
+
+export interface DesktopConnectionInfo {
+  is_desktop: boolean;
+  base_url: string;
+  mcp_url: string;
+  admin_token: string;
+  data_dir: string;
+}
+
+let desktopInfo: DesktopConnectionInfo | null = null;
+let desktopInitPromise: Promise<DesktopConnectionInfo | null> | null = null;
+
+export function initDesktopBridge(): Promise<DesktopConnectionInfo | null> {
+  if (desktopInitPromise) return desktopInitPromise;
+  desktopInitPromise = fetch('/ateam-desktop-config.json', { cache: 'no-store' })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return null;
+      const data = (await res.json()) as DesktopConnectionInfo;
+      if (data && data.is_desktop && data.base_url) {
+        desktopInfo = data;
+        return data;
+      }
+      return null;
+    })
+    .catch(() => null);
+  return desktopInitPromise;
+}
+
+export function getDesktopInfo(): DesktopConnectionInfo | null {
+  return desktopInfo;
+}
+
+export function getServerProfiles(): ServerProfile[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is ServerProfile =>
+        Boolean(p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.baseUrl === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveServerProfiles(profiles: ServerProfile[]) {
+  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+}
+
+export function getActiveProfileId(): string {
+  const saved = localStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
+  if (!saved || saved === LOCAL_PROFILE_ID) return LOCAL_PROFILE_ID;
+  const exists = getServerProfiles().some((p) => p.id === saved);
+  return exists ? saved : LOCAL_PROFILE_ID;
+}
+
+export function setActiveProfileId(id: string) {
+  localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, id || LOCAL_PROFILE_ID);
+}
+
+export function getActiveServerProfile(): ServerProfile {
+  const activeId = getActiveProfileId();
+  if (activeId !== LOCAL_PROFILE_ID) {
+    const found = getServerProfiles().find((p) => p.id === activeId);
+    if (found) return found;
+  }
+  return {
+    id: LOCAL_PROFILE_ID,
+    name: desktopInfo?.is_desktop ? 'Local Embedded Engine' : 'Default Local Server',
+    baseUrl: desktopInfo?.base_url ? desktopInfo.base_url.replace(/\/+$/, '') : '',
+    token: desktopInfo?.admin_token || localStorage.getItem('ateam_token') || DEFAULT_TOKEN,
+    isLocal: true,
+  };
+}
+
+export function isRemoteConnection(): boolean {
+  return getActiveProfileId() !== LOCAL_PROFILE_ID;
+}
+
+export function getActorName(): string {
+  return localStorage.getItem(ACTOR_NAME_STORAGE_KEY) || '';
+}
+
+export function setActorNameStorage(name: string) {
+  const trimmed = name.trim();
+  if (trimmed) {
+    localStorage.setItem(ACTOR_NAME_STORAGE_KEY, trimmed);
+  } else {
+    localStorage.removeItem(ACTOR_NAME_STORAGE_KEY);
+  }
+}
+
+export async function pickLocalDirectory(title?: string): Promise<string | null> {
+  if (!desktopInfo?.is_desktop) return null;
+  const res = await fetch('/ateam-desktop/pick-directory', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title || 'Select Workspace Directory' }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { path?: string };
+  return data.path || null;
+}
 
 export function getStoredToken(): string {
-  return localStorage.getItem('ateam_token') || DEFAULT_TOKEN;
+  return getActiveServerProfile().token;
 }
 
 export function setStoredToken(token: string) {
+  const activeId = getActiveProfileId();
+  if (activeId !== LOCAL_PROFILE_ID) {
+    const list = getServerProfiles().map((p) => (p.id === activeId ? { ...p, token } : p));
+    saveServerProfiles(list);
+    return;
+  }
   localStorage.setItem('ateam_token', token);
 }
 
 export function getApiBase(): string {
-  return '';
+  const active = getActiveServerProfile();
+  return active.baseUrl ? active.baseUrl.replace(/\/+$/, '') : '';
+}
+
+export async function testServerConnection(
+  baseUrl: string,
+  token: string,
+): Promise<{
+  ok: boolean;
+  health?: HealthInfo;
+  actorName?: string;
+  actorRole?: string;
+  error?: string;
+}> {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+  try {
+    const healthRes = await fetch(`${cleanBase}/api/v1/health`);
+    if (!healthRes.ok) {
+      return { ok: false, error: `Health check failed (HTTP ${healthRes.status})` };
+    }
+    const health = (await healthRes.json()) as HealthInfo;
+
+    const meRes = await fetch(`${cleanBase}/api/v1/me`, {
+      headers: token ? { Authorization: `Bearer ${token.trim()}` } : {},
+    });
+    if (!meRes.ok) {
+      return {
+        ok: false,
+        health,
+        error: meRes.status === 401 ? 'Token authentication failed (401 Unauthorized)' : `Auth check failed (HTTP ${meRes.status})`,
+      };
+    }
+    const me = (await meRes.json()) as { name?: string; role?: string };
+    return { ok: true, health, actorName: me.name, actorRole: me.role };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Network error' };
+  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
+  const actorName = getActorName();
   const headers = new Headers(init.headers);
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (actorName) {
+    headers.set('X-Actor-Name', actorName);
   }
   if (!(init.body instanceof FormData) && !headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');
@@ -44,6 +225,25 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 
 export const api = {
   health: () => request<HealthInfo>('/api/v1/health'),
+
+  listLocalRuntimes: () =>
+    request<{ runtimes: DetectedRuntime[] }>('/api/v1/local/runtimes').then((r) => r.runtimes || []),
+  testLocalRuntime: (payload: { runtime_type: RuntimeType; binary_path?: string }) =>
+    request<{ runtime: DetectedRuntime }>('/api/v1/local/runtimes/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }).then((r) => r.runtime),
+  listIDEClients: () =>
+    request<{ clients: IDEClientInfo[] }>('/api/v1/local/ide-clients').then((r) => r.clients || []),
+  syncIDEConfig: (payload: { client_type: string; team_id: string; agent_id: string; server_url?: string }) =>
+    request<IDESyncResult>('/api/v1/local/ide-config/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAgentWorktree: (teamId: string, agentId: string) =>
+    request<{ worktree: WorktreeStatus; error?: string }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`),
+  removeAgentWorktree: (teamId: string, agentId: string) =>
+    request<{ ok: boolean }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`, { method: 'DELETE' }),
 
   listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
   createTeam: (payload: { name: string; slug?: string; description?: string }) =>
@@ -78,6 +278,13 @@ export const api = {
       description?: string;
       approval_mode: string;
       approver_scope: string;
+      runtime_type?: RuntimeType;
+      binary_path?: string;
+      working_dir?: string;
+      worktree_enabled?: boolean;
+      auto_dispatch?: boolean;
+      extra_args?: string[];
+      max_hops?: number;
     },
   ) => request<Agent>(`/api/v1/teams/${teamId}/agents`, { method: 'POST', body: JSON.stringify(payload) }),
   updateAgent: (
@@ -90,22 +297,56 @@ export const api = {
       description: string;
       approval_mode: string;
       approver_scope: string;
+      runtime_type: RuntimeType;
+      binary_path: string;
+      working_dir: string;
+      worktree_enabled: boolean;
+      auto_dispatch: boolean;
+      extra_args: string[];
+      session_id: string;
+      max_hops: number;
     }>,
   ) => request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'PATCH', body: JSON.stringify(payload) }),
   rotateAgentToken: (teamId: string, agentId: string) =>
     request<Agent>(`/api/v1/teams/${teamId}/agents/${agentId}/rotate-token`, { method: 'POST' }),
+  dispatchAgent: (teamId: string, agentId: string) =>
+    request<{ ok: boolean; agent_id: string }>(`/api/v1/teams/${teamId}/agents/${agentId}/dispatch`, {
+      method: 'POST',
+    }),
   deleteAgent: (teamId: string, agentId: string) =>
     request<void>(`/api/v1/teams/${teamId}/agents/${agentId}`, { method: 'DELETE' }),
 
-  listMessages: (
+  listAgentRuns: (
     teamId: string,
-    params: { q?: string; kind?: string; sender?: string; limit?: number } = {},
+    params: { agent_id?: string; status?: string; limit?: number } = {},
   ) => {
     const sp = new URLSearchParams();
-    sp.set('limit', String(params.limit || 60));
+    if (params.agent_id) sp.set('agent_id', params.agent_id);
+    if (params.status) sp.set('status', params.status);
+    if (params.limit) sp.set('limit', String(params.limit));
+    const qs = sp.toString();
+    return request<{ runs: AgentRun[] }>(`/api/v1/teams/${teamId}/runs${qs ? `?${qs}` : ''}`).then(
+      (r) => r.runs || [],
+    );
+  },
+  getAgentRunLogs: (teamId: string, runId: string) =>
+    request<{ run_id: string; logs: string }>(`/api/v1/teams/${teamId}/runs/${runId}/logs`),
+  cancelAgentRun: (teamId: string, runId: string) =>
+    request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}/cancel`, {
+      method: 'POST',
+    }),
+
+  listMessages: (
+    teamId: string,
+    params: { q?: string; kind?: string; sender?: string; limit?: number; before_seq?: number; since_seq?: number } = {},
+  ) => {
+    const sp = new URLSearchParams();
+    sp.set('limit', String(params.limit || 30));
     if (params.q) sp.set('q', params.q);
     if (params.kind && params.kind !== 'all') sp.set('kind', params.kind);
     if (params.sender) sp.set('sender', params.sender);
+    if (params.before_seq && params.before_seq > 0) sp.set('before_seq', String(params.before_seq));
+    if (params.since_seq && params.since_seq > 0) sp.set('since_seq', String(params.since_seq));
     return request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?${sp.toString()}`).then(
       (r) => r.messages || [],
     );
@@ -175,14 +416,14 @@ export const api = {
     request<ArtifactFile>(`/api/v1/teams/${teamId}/files`, { method: 'POST', body: JSON.stringify(payload) }),
   getFileContentText: async (teamId: string, fileId: string): Promise<string> => {
     const token = getStoredToken();
-    const res = await fetch(`/api/v1/teams/${teamId}/files/${fileId}/content`, {
+    const res = await fetch(`${getApiBase()}/api/v1/teams/${teamId}/files/${fileId}/content`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.text();
   },
   getFileDownloadUrl: (teamId: string, fileId: string) =>
-    `/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
+    `${getApiBase()}/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
   deleteFile: (teamId: string, fileId: string) =>
     request<void>(`/api/v1/teams/${teamId}/files/${fileId}`, { method: 'DELETE' }),
 
@@ -201,9 +442,16 @@ export const api = {
 };
 
 export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string; team_id: string; payload: unknown }) => void) {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const token = encodeURIComponent(getStoredToken());
-  const url = `${proto}//${window.location.host}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
+  const base = getApiBase();
+  let wsOrigin: string;
+  if (base) {
+    wsOrigin = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  } else {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsOrigin = `${proto}//${window.location.host}`;
+  }
+  const url = `${wsOrigin}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
   const ws = new WebSocket(url);
   ws.onmessage = (evt) => {
     try {

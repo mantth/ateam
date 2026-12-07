@@ -15,6 +15,8 @@ import {
   Pencil,
   Check,
   X,
+  Cpu,
+  Play,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -30,6 +32,7 @@ import {
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { ConnectModal } from './ConnectModal';
+import { LocalRuntimeModal } from './LocalRuntimeModal';
 
 const CUSTOM_ROLE_SENTINEL = '__custom__';
 
@@ -41,17 +44,32 @@ interface Props {
 }
 
 export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
-  const { t } = usePreferences();
+  const { lang, t } = usePreferences();
+  const isZh = lang === 'zh';
 
   const [showCreate, setShowCreate] = useState(false);
   const [showRolesPanel, setShowRolesPanel] = useState(false);
   const [connectAgent, setConnectAgent] = useState<Agent | null>(null);
+  const [runtimeAgent, setRuntimeAgent] = useState<Agent | null>(null);
   const [editingPermsId, setEditingPermsId] = useState<string | null>(null);
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editAgentRoleVal, setEditAgentRoleVal] = useState('');
   const [editAgentRoleCustom, setEditAgentRoleCustom] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
+
+  const handleDispatch = async (agent: Agent) => {
+    setBusyId(agent.id);
+    setError('');
+    try {
+      await api.dispatchAgent(team.id, agent.id);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
 
   // Create Agent form
   const [name, setName] = useState('');
@@ -760,6 +778,49 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   </div>
                 </div>
 
+                {/* Local Runtime Binding Bar */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cpu className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                        <span>{isZh ? '本地运行时' : 'Local Runtime'}:</span>
+                        <span className="rounded bg-indigo-100/80 px-1.5 py-0.2 font-mono text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                          {agent.runtime_type || 'external'}
+                        </span>
+                        {agent.runtime_type && agent.runtime_type !== 'external' && agent.auto_dispatch && (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                            {isZh ? '自动唤醒' : 'Auto'}
+                          </span>
+                        )}
+                      </div>
+                      {agent.working_dir && (
+                        <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {agent.working_dir}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {agent.runtime_type && agent.runtime_type !== 'external' && (
+                      <button
+                        disabled={busyId === agent.id}
+                        onClick={() => handleDispatch(agent)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        <Play className="h-3 w-3" />
+                        {isZh ? '唤醒' : 'Wake'}
+                      </button>
+                    )}
+                    <button
+                      onClick={() => setRuntimeAgent(agent)}
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      {isZh ? '配置' : 'Configure'}
+                    </button>
+                  </div>
+                </div>
+
                 {/* Agent-level Collaboration Policy Switch */}
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
                   <div className="flex items-center gap-2">
@@ -885,6 +946,14 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
 
       {connectAgent && (
         <ConnectModal agent={connectAgent} team={team} onClose={() => setConnectAgent(null)} />
+      )}
+      {runtimeAgent && (
+        <LocalRuntimeModal
+          agent={runtimeAgent}
+          team={team}
+          onClose={() => setRuntimeAgent(null)}
+          onSaved={onRefresh}
+        />
       )}
     </div>
   );

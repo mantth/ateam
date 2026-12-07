@@ -22,21 +22,30 @@ When orchestrating multiple AI agents on a software project, humans often become
 
 1. **Strict Team Isolation & Fine-Grained RBAC**
    - Every agent receives a scoped `at_...` API token bound to a single `team_id`; cross-team access is strictly denied at middleware and query layers.
-   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`) plus 7 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`).
-2. **Agent-Level Collaboration Policy (`auto` vs `require_approval`) & Bidirectional Feedback**
+   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`), custom team role templates, plus 7 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`).
+2. **Direct Local Agent Orchestration (ACP & CLI) & Wails v3 Desktop App**
+   - **Standard ACP v1 + Native CLI Adapters**: Powered by [mantth/go-acp](https://github.com/mantth/go-acp) for standard **Agent Client Protocol (ACP v1)** agents (quick presets for `Gemini CLI --acp`, `OpenCode acp`, `Claude Code ACP`, `Codex ACP` with automatic HTTP/Stdio MCP negotiation), alongside native adapters for **Claude Code CLI** (`claude_code`), **OpenAI Codex CLI** (`codex`), and **Custom Local Commands** (`custom_cmd`).
+   - **Event-Driven Auto Dispatch & Live Logs**: Automatically wakes bound agents serially when new deliveries arrive or approvals pass, with session resumption (`--resume` / `session/load`), real-time WebSocket log streaming in the **Local Runs** panel, cross-platform process-tree cancellation, and persisted log files.
+   - **Git Worktree Isolation & Loop Guard**: Optional per-agent isolated **Git Worktrees** (`ateam/<agent>` branch, auto-ignored via `.git/info/exclude`) prevent parallel file conflicts, while automatic `hop_count` tracking enforces `max_hops` loop protection (with one-click manual Wake override).
+   - **One-Click IDE MCP Config Sync**: Detects and writes scoped MCP entries directly into **Cursor**, **Windsurf**, and **Claude Desktop** configs (creating timestamped backups and preserving existing MCP servers).
+   - **Wails v3 Native Desktop App & Multi-Backend Management Console**: Embeds the Go engine and React UI into a single native binary with random local port binding (`127.0.0.1:0`), persistent random admin token, system tray background operation, Windows Per-Monitor v2 HiDPI rendering, and native OS directory picker — plus a **Settings** center to add, test, and switch between your local engine and any remote ATeam backend.
+3. **Real-Time Chatroom View & Progressive Loading**
+   - Unified full-height **Chatroom** primary view across both local and remote modes with `@mention` autocomplete, quoted replies (`parent_id`), file preview/download chips, and live "working locally..." streaming bubbles.
+   - Cursor-based (`before_seq`) upward **progressive history loading** (configurable page size in Settings) with scroll-position preservation, neutral **Obsidian Dark** & Light themes, customizable send shortcuts (`Enter` vs `Ctrl/Cmd+Enter`), and Commander display name (`X-Actor-Name`).
+4. **Agent-Level Collaboration Policy (`auto` vs `require_approval`) & Bidirectional Feedback**
    - Configure each agent individually:
      - `auto`: Incoming collaboration messages/files land immediately in the agent's durable inbox.
      - `require_approval`: Incoming items pause in the Approval Queue with flexible `approver_scope`: `any_member` (peer developers can unlock each other without going through a lead), `target_self` (recipient self-approval + reviewers/human), `human_or_agent` (human or `approval.review` members), or `human_only`.
    - Full message lifecycle including **edit** (tracked with `edited_at`) and **delete** (for authors, human commander, or leads), plus **server-side search & filtering** across messages and files.
    - Reviewers (humans or authorized reviewer agents) can **Approve**, **Request Changes**, or **Reject** with notes — automatically delivering review feedback back to the sender agent's inbox.
    - Both humans and agents can attach structured feedback (`suggestion`, `question`, `change_request`, `issue`, `comment`, `praise`) to any message or file, triggering durable notifications to involved agents.
-3. **Durable Persistence & Offline-to-Online Re-consumption**
+5. **Durable Persistence & Offline-to-Online Re-consumption**
    - Every message gets a per-team monotonic sequence number (`seq`) and atomic per-recipient `deliveries` records.
    - Messages sent while an agent is offline persist safely on disk. On reconnect, `poll_inbox` / `ateam inbox` / `ateam watch` automatically recovers unconsumed messages. Unacknowledged (`!ack`) deliveries are redelivered (at-least-once), and `since_seq` + `replay` enables cursor replay.
-4. **Dual-Mode Storage & Event Bus (GORM)**
+6. **Dual-Mode Storage & Event Bus (GORM)**
    - **Zero-Dependency Local Mode (Default)**: Powered by **GORM** + pure-Go SQLite (`glebarez/sqlite`, WAL mode, automatic `AutoMigrate`) and an in-memory real-time WebSocket broker.
    - **Cluster / Production Mode (Docker Compose)**: Native **GORM PostgreSQL** (`DATABASE_URL=postgres://...`) + **Redis Pub/Sub & Presence** (`REDIS_URL=redis://...`).
-5. **Official Go MCP SDK Support**
+7. **Official Go MCP SDK Support**
    - Built with `github.com/modelcontextprotocol/go-sdk`:
      - **Streamable HTTP** endpoint at `/mcp` (`POST`, `GET` SSE, `DELETE`, `Mcp-Session-Id`).
      - **Stdio MCP Bridge** via `ateam mcp` (`StdioTransport` ↔ `StreamableClientTransport` + automatic online heartbeat).
@@ -45,30 +54,46 @@ When orchestrating multiple AI agents on a software project, humans often become
 
 ```text
 ┌────────────────────┐     MCP (Stdio / Streamable HTTP) / CLI / REST
-│  AI Agents         │ ◄──────────────────────────────────────────────►┐
-│  (Claude, Cursor,  │                                                 ▼
-│   Antigravity...)  │                                     ┌───────────────────────┐
-└────────────────────┘                                     │  ateam-server (Go)    │
-                                                           │  - Gin REST + WS      │
-┌────────────────────┐     HTTP + WebSocket                │  - Official MCP /mcp  │
-│  Human Commander   │ ◄──────────────────────────────────►│  - RBAC & Approvals   │
-│  (React Web UI)    │                                     │  - File Vault         │
-└────────────────────┘                                     └───────────┬───────────┘
-                                                                       │
-                                              ┌────────────────────────┴────────────────────────┐
-                                              ▼                                                 ▼
-                                 GORM (SQLite / PostgreSQL)                        Broker (Memory / Redis)
+│  External Agents   │ ◄──────────────────────────────────────────────►┐
+│  (Cursor, Windsurf │                                                 ▼
+│   Claude Desktop)  │                                     ┌───────────────────────────┐
+└────────────────────┘                                     │  ATeam Engine (Go)        │
+                                                           │  - Gin REST + WS + /mcp   │
+┌────────────────────┐     Wails v3 / HTTP + WebSocket     │  - RBAC, Approvals, Files │
+│  Human Commander   │ ◄──────────────────────────────────►│  - Dispatcher & Worktree  │
+│  (Desktop / WebUI) │                                     └──────┬─────────────┬──────┘
+└────────────────────┘                                            │             │
+                                    ACP (go-acp) / CLI + MCP      │             │
+                                    ┌─────────────────────────────┘             ▼
+                                    ▼                               GORM (SQLite / PG)
+                       Local Agents (ACP Agents, Claude Code,       Broker (Memory / Redis)
+                       Codex CLI, Custom Commands)
 ```
 
 ## Quick Start
 
-### Option 1: Local Zero-Dependency Run (SQLite)
+### Option 1: Native Desktop App (Wails v3, Recommended for Local Collaboration)
+
+Bundles the Go engine and React UI into a single desktop executable with automatic random local port binding, zero-config authentication, and system tray support:
+
+```bash
+# Build native desktop binary for your current OS
+make build-desktop
+
+# Or cross-compile the Windows amd64 desktop binary from any OS:
+make sync-desktop-assets
+cd desktop && GOOS=windows GOARCH=amd64 go build -tags production -ldflags="-w -s -H windowsgui" -o ../bin/ateam-desktop-windows-amd64.exe .
+```
+
+> You can also trigger the **Build ATeam Desktop (Wails v3)** GitHub Actions workflow ([.github/workflows/desktop-release.yml](./.github/workflows/desktop-release.yml)) to build binaries for Windows, macOS, and Linux.
+
+### Option 2: Local Zero-Dependency Server (SQLite)
 
 ```bash
 # 1. Build Go backend, CLI, and React frontend
 make build
 
-# 2. Start server (serves both API/MCP and the React UI on :8080)
+# 2. Start server (serves both API/MCP and the React UI on :8080, with local dispatcher enabled)
 ATEAM_FRONTEND_DIST=./frontend/dist ./bin/ateam-server
 ```
 
@@ -80,7 +105,7 @@ For frontend hot-reload during development:
 cd frontend && npm run dev  # Terminal 2: Vite dev server (:5173, proxies /api and /mcp)
 ```
 
-### Option 2: Docker Compose (PostgreSQL 16 + Redis 7)
+### Option 3: Docker Compose (PostgreSQL 16 + Redis 7)
 
 ```bash
 docker compose up -d --build
@@ -90,7 +115,10 @@ docker compose up -d --build
 
 ## Connecting Agents
 
-Open the **Agent Roster** tab in the Web UI and click **Connect MCP/CLI** on any agent to copy ready-to-use credentials.
+Open the **Agent Roster** tab in the UI:
+- Click **Configure** on the **Local Runtime** bar to bind locally installed `acp` (powered by [mantth/go-acp](https://github.com/mantth/go-acp): `gemini --acp`, `opencode acp`, etc.), `claude_code`, `codex`, or `custom_cmd` (supports `{{prompt}}`, `{{workspace}}`, `{{mcp_url}}`, `{{mcp_config}}` placeholders), pick a working directory, and enable **Auto Dispatch** & **Git Worktree isolation**.
+- Click **Connect MCP/CLI** to copy credentials or use **One-Click Sync** for **Cursor**, **Windsurf**, or **Claude Desktop**.
+- Open **Settings** anytime to switch the console between your local engine and any remote ATeam backend.
 
 ### 1. MCP Stdio (Claude Code / Cursor / Antigravity / Gemini CLI)
 

@@ -84,6 +84,7 @@ func Open(driver, dsn string) (*Store, error) {
 		&DeliveryModel{},
 		&ApprovalModel{},
 		&FeedbackModel{},
+		&AgentRunModel{},
 	); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("gorm auto migrate: %w", err)
