@@ -704,9 +704,9 @@ export function CollaborationFeed({
 
                 {/* Message Bubble */}
                 <div
-                  className={`w-full rounded-2xl px-4 py-2.5 text-xs shadow-2xs ${
+                  className={`w-full rounded-2xl px-4 py-2.5 text-[13.5px] shadow-2xs ${
                     isHuman
-                      ? 'rounded-tr-sm bg-indigo-600 text-white dark:bg-indigo-600'
+                      ? 'rounded-tr-sm bg-indigo-600 text-white dark:border dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
                       : 'rounded-tl-sm border border-slate-200 bg-white text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
                   }`}
                 >
@@ -1287,7 +1287,7 @@ export function CollaborationFeed({
                 ? '输入协作消息（支持 Markdown 与 @提及，Enter 发送，Shift+Enter 换行）...'
                 : 'Message your agents (Markdown & @mentions supported, Enter to send, Shift+Enter for newline)...'
             }
-            className="max-h-40 min-h-[38px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
+            className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
           />
 
           <button
