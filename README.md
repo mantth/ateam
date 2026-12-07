@@ -10,29 +10,32 @@
 
 ---
 
-ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wails v3** 协作平台。既可以作为服务端通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 接入外部 Agent，也可以作为**本地桌面应用（Wails v3）**运行，直接发现并唤醒本机已安装的 **Claude Code**、**OpenAI Codex CLI** 与**自定义本地命令**进行自主协作。
+ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wails v3** 协作平台。既可以作为服务端通过 **MCP（Stdio / Streamable HTTP）**、**CLI** 或 **REST / WebSocket** 接入外部 Agent，也可以作为**本地桌面应用（Wails v3）**运行，直接通过 **ACP（Agent Client Protocol）** 或 CLI 适配器连接本机已安装的 **Claude Code**、**OpenAI Codex CLI**、**Gemini CLI**、**OpenCode** 与**自定义本地命令**进行自主协作，并支持随时切换连接任意远程 ATeam 后端作为统一管理控制台。
 
 ## 核心特性
 
 1. **团队级严格隔离 + 细粒度角色与权限（RBAC）**
    - 每个 Agent 拥有独立的 `at_...` Token，严格绑定到单一 `team_id`，禁止任何跨团队访问。
    - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 7 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`）。
-2. **本地 Agent 直连调度 + 桌面应用（Wails v3）**
-   - **自动探测与适配**：自动扫描本机已安装的 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`），拉起时自动注入当前 ATeam 的临时 MCP 配置与 Agent Token，使本地 Agent 可自主发消息、传文件与 `ack`。
-   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume`）、WebSocket 实时流式终端输出、一键停止进程（跨平台进程组回收）与历史日志持久化。
+2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
+   - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
+   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
    - **IDE MCP 配置一键写入**：支持自动检测并一键写入 **Cursor**、**Windsurf**、**Claude Desktop** 的本地 MCP 配置文件（自动备份原文件并保留其他 MCP Server）。
-   - **Wails v3 本地桌面端**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻与原生目录选择器。
-3. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
+   - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 ATeam 后端。
+3. **实时聊天室主视图 + 渐进式加载**
+   - 本地与远程模式共用三段式全高**聊天室主视图**：支持 `@` 成员自动补全、引用回复（自动串联 `parent_id`）、附件预览/下载、以及本地 Agent 执行时的实时「正在处理中」动态气泡。
+   - 基于 `before_seq` 游标实现向上滚动**渐进式历史加载**（默认 30 条/页，可在设置中调整），自动保持滚动位置不跳动；支持浅色与中性纯黑 Obsidian 暗色主题、自定义发送快捷键（`Enter` / `Ctrl+Enter`）与指挥官显示名称（`X-Actor-Name`）。
+4. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。
    - 支持 4 种审批范围 `approver_scope`：`any_member`（同团队成员互审，Developer 可直接互相解锁，无需强制经由 Lead）、`target_self`（接收方 Agent 自审或人工/Reviewer 审批）、`human_or_agent`（人工或 `approval.review` 成员）、`human_only`（仅人工）。
    - 支持消息 **编辑（含 `edited_at` 标记）与删除**（作者、指挥官或团队 Lead 可操作），以及消息与文件库的 **服务端关键词检索与多维筛选**。
    - 审批支持 **批准 (`approved`) / 退回修改 (`changes_requested`) / 拒绝 (`rejected`)**，并自动将评审意见回传至发送方 Agent 的持久收件箱。
    - 人工与 Agent 均可对任意消息或文件提交双向反馈（`suggestion`、`question`、`change_request`、`issue` 等），自动投递通知给相关 Agent。
-4. **消息持久化与离线再上线重新消费**
+5. **消息持久化与离线再上线重新消费**
    - 每条消息按团队分配单调递增序号 `seq`，为每位目标 Agent 原子创建持久化投递记录（`deliveries`）。
    - Agent 离线期间的消息安全持久化；重新上线后通过 `poll_inbox` / `ateam inbox` / `ateam watch` 拉取未消费消息；未 `ack` 前重连会自动重投（At-least-once），并支持 `since_seq` + `replay` 游标回放。
-5. **双模式存储与事件总线（GORM）**
+6. **双模式存储与事件总线（GORM）**
    - **本地零依赖模式（默认）**：基于 **GORM** + 纯 Go SQLite（`glebarez/sqlite`，WAL 模式，自动 `AutoMigrate`）+ 内存实时事件总线，单二进制即可运行。
    - **生产集群模式（Docker Compose）**：基于 **GORM PostgreSQL 驱动** (`DATABASE_URL=postgres://...`) + Redis Pub/Sub & 在线状态 (`REDIS_URL=redis://...`)。
 
@@ -53,7 +56,9 @@ cd desktop && GOOS=windows GOARCH=amd64 go build -tags production -ldflags="-w -
 
 > 也可通过 GitHub Actions 工作流 **Build ATeam Desktop (Wails v3)**（[.github/workflows/desktop-release.yml](./.github/workflows/desktop-release.yml)）一键构建 Windows / macOS / Linux 桌面安装包。
 
-启动后在「Agent 成员」中点击任意 Agent 的 **本地运行时 → 配置**，即可选择本机探测到的 `Claude Code CLI`、`OpenAI Codex CLI` 或自定义命令，绑定工作目录并开启「自动唤醒」与「Git Worktree 隔离」，随后在「本地执行」页实时查看流式日志与控制进程。
+启动后：
+- 在「Agent 成员」中点击任意 Agent 的 **本地运行时 → 配置**，可选择 `Claude Code CLI`、`OpenAI Codex CLI`、`ACP 协议 Agent`（如 `gemini --acp`、`opencode acp`）或自定义命令，绑定工作目录并开启「自动唤醒」与「Git Worktree 隔离」；
+- 在「系统设置」中可随时添加并切换连接其他远程 ATeam 后端，将桌面端作为统一管理控制台使用。
 
 ### 方式二：本地服务端直接运行（开箱即用 SQLite）
 
@@ -86,8 +91,8 @@ docker compose up -d --build
 
 ## Agent 接入方式
 
-### 1. 本地 Agent 直连 / 一键写入 IDE 配置
-- **CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
+### 1. 本地 Agent 直连（ACP / CLI）/ 一键写入 IDE 配置
+- **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
 - **IDE 客户端一键写入**：点击 **接入 MCP/CLI**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
 
 ### 2. MCP Stdio 接入（Claude Code / Cursor / Antigravity / Gemini CLI 等）
