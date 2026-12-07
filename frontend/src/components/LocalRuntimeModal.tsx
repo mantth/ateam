@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Cpu, Play, RefreshCw, X, XCircle } from 'lucide-react';
-import { api } from '../api/client';
+import { CheckCircle2, Cpu, FolderOpen, Play, RefreshCw, X, XCircle } from 'lucide-react';
+import { api, getDesktopInfo, pickLocalDirectory } from '../api/client';
 import type { Agent, DetectedRuntime, RuntimeType, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 
@@ -244,13 +244,30 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                   {isZh ? '本地工作目录 (Working Directory)' : 'Working Directory'}
                 </label>
-                <input
-                  type="text"
-                  value={workingDir}
-                  onChange={(e) => setWorkingDir(e.target.value)}
-                  placeholder="/path/to/your/project"
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
-                />
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={workingDir}
+                    onChange={(e) => setWorkingDir(e.target.value)}
+                    placeholder="/path/to/your/project"
+                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  />
+                  {getDesktopInfo()?.is_desktop && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const chosen = await pickLocalDirectory(
+                          isZh ? '选择 Agent 本地工作目录' : 'Select Agent Workspace Directory',
+                        );
+                        if (chosen) setWorkingDir(chosen);
+                      }}
+                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <FolderOpen className="h-3.5 w-3.5" />
+                      {isZh ? '浏览' : 'Browse'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div>

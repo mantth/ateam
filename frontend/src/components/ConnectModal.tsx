@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Check, Copy, Terminal, Plug, Globe, X, Wand2 } from 'lucide-react';
-import { api } from '../api/client';
+import { api, getApiBase } from '../api/client';
 import type { Agent, IDEClientInfo, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 
@@ -50,7 +50,7 @@ export function ConnectModal({ agent, team, onClose }: Props) {
     }
   };
 
-  const serverUrl = `${window.location.protocol}//${window.location.host}`;
+  const serverUrl = getApiBase() || `${window.location.protocol}//${window.location.host}`;
   const token = agent.token || '<AGENT_TOKEN>';
 
   const mcpStdioConfig = JSON.stringify(

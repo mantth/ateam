@@ -17,7 +17,58 @@ import type {
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
 
+export interface DesktopConnectionInfo {
+  is_desktop: boolean;
+  base_url: string;
+  mcp_url: string;
+  admin_token: string;
+  data_dir: string;
+}
+
+let desktopInfo: DesktopConnectionInfo | null = null;
+let desktopInitPromise: Promise<DesktopConnectionInfo | null> | null = null;
+
+export function initDesktopBridge(): Promise<DesktopConnectionInfo | null> {
+  if (desktopInitPromise) return desktopInitPromise;
+  desktopInitPromise = fetch('/ateam-desktop-config.json', { cache: 'no-store' })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return null;
+      const data = (await res.json()) as DesktopConnectionInfo;
+      if (data && data.is_desktop && data.base_url) {
+        desktopInfo = data;
+        if (data.admin_token) {
+          setStoredToken(data.admin_token);
+        }
+        return data;
+      }
+      return null;
+    })
+    .catch(() => null);
+  return desktopInitPromise;
+}
+
+export function getDesktopInfo(): DesktopConnectionInfo | null {
+  return desktopInfo;
+}
+
+export async function pickLocalDirectory(title?: string): Promise<string | null> {
+  if (!desktopInfo?.is_desktop) return null;
+  const res = await fetch('/ateam-desktop/pick-directory', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: title || 'Select Workspace Directory' }),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { path?: string };
+  return data.path || null;
+}
+
 export function getStoredToken(): string {
+  if (desktopInfo?.admin_token) {
+    return desktopInfo.admin_token;
+  }
   return localStorage.getItem('ateam_token') || DEFAULT_TOKEN;
 }
 
@@ -26,7 +77,7 @@ export function setStoredToken(token: string) {
 }
 
 export function getApiBase(): string {
-  return '';
+  return desktopInfo?.base_url ? desktopInfo.base_url.replace(/\/+$/, '') : '';
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -248,14 +299,14 @@ export const api = {
     request<ArtifactFile>(`/api/v1/teams/${teamId}/files`, { method: 'POST', body: JSON.stringify(payload) }),
   getFileContentText: async (teamId: string, fileId: string): Promise<string> => {
     const token = getStoredToken();
-    const res = await fetch(`/api/v1/teams/${teamId}/files/${fileId}/content`, {
+    const res = await fetch(`${getApiBase()}/api/v1/teams/${teamId}/files/${fileId}/content`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.text();
   },
   getFileDownloadUrl: (teamId: string, fileId: string) =>
-    `/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
+    `${getApiBase()}/api/v1/teams/${teamId}/files/${fileId}/content?download=1&token=${encodeURIComponent(getStoredToken())}`,
   deleteFile: (teamId: string, fileId: string) =>
     request<void>(`/api/v1/teams/${teamId}/files/${fileId}`, { method: 'DELETE' }),
 
@@ -274,9 +325,16 @@ export const api = {
 };
 
 export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string; team_id: string; payload: unknown }) => void) {
-  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
   const token = encodeURIComponent(getStoredToken());
-  const url = `${proto}//${window.location.host}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
+  const base = getApiBase();
+  let wsOrigin: string;
+  if (base) {
+    wsOrigin = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  } else {
+    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    wsOrigin = `${proto}//${window.location.host}`;
+  }
+  const url = `${wsOrigin}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
   const ws = new WebSocket(url);
   ws.onmessage = (evt) => {
     try {

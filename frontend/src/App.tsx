@@ -15,7 +15,7 @@ import {
   Languages,
   Terminal,
 } from 'lucide-react';
-import { api, createTeamWebSocket, getStoredToken, setStoredToken } from './api/client';
+import { api, createTeamWebSocket, getStoredToken, initDesktopBridge, setStoredToken } from './api/client';
 import type { Agent, AgentRun, Approval, ArtifactFile, HealthInfo, Message, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
@@ -101,7 +101,9 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    loadTeams();
+    initDesktopBridge().finally(() => {
+      loadTeams();
+    });
   }, [loadTeams]);
 
   useEffect(() => {
