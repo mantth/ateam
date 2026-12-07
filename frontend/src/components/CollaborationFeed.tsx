@@ -124,7 +124,7 @@ export function CollaborationFeed({
   onLoadOlder,
   onRefresh,
 }: Props) {
-  const { lang, t } = usePreferences();
+  const { lang, sendShortcut, t } = usePreferences();
   const isZh = lang === 'zh';
 
   const availableRoles = useMemo(
@@ -380,13 +380,18 @@ export function CollaborationFeed({
       setMentionQuery(null);
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      if (mentionQuery !== null && mentionCandidates.length > 0) {
+    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+      if (mentionQuery !== null && mentionCandidates.length > 0 && !e.shiftKey) {
+        e.preventDefault();
         applyMention(mentionCandidates[0]);
         return;
       }
-      handleSend();
+      const shouldSend =
+        sendShortcut === 'ctrl_enter' ? e.ctrlKey || e.metaKey : !e.shiftKey;
+      if (shouldSend) {
+        e.preventDefault();
+        handleSend();
+      }
     }
   };
 
@@ -1284,8 +1289,12 @@ export function CollaborationFeed({
             onKeyDown={handleKeyDown}
             placeholder={
               isZh
-                ? '输入协作消息（支持 Markdown 与 @提及，Enter 发送，Shift+Enter 换行）...'
-                : 'Message your agents (Markdown & @mentions supported, Enter to send, Shift+Enter for newline)...'
+                ? sendShortcut === 'ctrl_enter'
+                  ? '输入协作消息（支持 Markdown 与 @提及，Ctrl/Cmd+Enter 发送，Enter 换行）...'
+                  : '输入协作消息（支持 Markdown 与 @提及，Enter 发送，Shift+Enter 换行）...'
+                : sendShortcut === 'ctrl_enter'
+                  ? 'Message your agents (Markdown & @mentions, Ctrl/Cmd+Enter to send)...'
+                  : 'Message your agents (Markdown & @mentions, Enter to send, Shift+Enter for newline)...'
             }
             className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
           />

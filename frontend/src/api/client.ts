@@ -16,6 +16,19 @@ import type {
 } from '../types';
 
 const DEFAULT_TOKEN = 'ateam-commander-dev';
+export const LOCAL_PROFILE_ID = '__local__';
+
+const PROFILES_STORAGE_KEY = 'ateam_server_profiles';
+const ACTIVE_PROFILE_STORAGE_KEY = 'ateam_active_profile_id';
+const ACTOR_NAME_STORAGE_KEY = 'ateam_actor_name';
+
+export interface ServerProfile {
+  id: string;
+  name: string;
+  baseUrl: string;
+  token: string;
+  isLocal?: boolean;
+}
 
 export interface DesktopConnectionInfo {
   is_desktop: boolean;
@@ -38,9 +51,6 @@ export function initDesktopBridge(): Promise<DesktopConnectionInfo | null> {
       const data = (await res.json()) as DesktopConnectionInfo;
       if (data && data.is_desktop && data.base_url) {
         desktopInfo = data;
-        if (data.admin_token) {
-          setStoredToken(data.admin_token);
-        }
         return data;
       }
       return null;
@@ -51,6 +61,68 @@ export function initDesktopBridge(): Promise<DesktopConnectionInfo | null> {
 
 export function getDesktopInfo(): DesktopConnectionInfo | null {
   return desktopInfo;
+}
+
+export function getServerProfiles(): ServerProfile[] {
+  try {
+    const raw = localStorage.getItem(PROFILES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (p): p is ServerProfile =>
+        Boolean(p && typeof p.id === 'string' && typeof p.name === 'string' && typeof p.baseUrl === 'string'),
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveServerProfiles(profiles: ServerProfile[]) {
+  localStorage.setItem(PROFILES_STORAGE_KEY, JSON.stringify(profiles));
+}
+
+export function getActiveProfileId(): string {
+  const saved = localStorage.getItem(ACTIVE_PROFILE_STORAGE_KEY);
+  if (!saved || saved === LOCAL_PROFILE_ID) return LOCAL_PROFILE_ID;
+  const exists = getServerProfiles().some((p) => p.id === saved);
+  return exists ? saved : LOCAL_PROFILE_ID;
+}
+
+export function setActiveProfileId(id: string) {
+  localStorage.setItem(ACTIVE_PROFILE_STORAGE_KEY, id || LOCAL_PROFILE_ID);
+}
+
+export function getActiveServerProfile(): ServerProfile {
+  const activeId = getActiveProfileId();
+  if (activeId !== LOCAL_PROFILE_ID) {
+    const found = getServerProfiles().find((p) => p.id === activeId);
+    if (found) return found;
+  }
+  return {
+    id: LOCAL_PROFILE_ID,
+    name: desktopInfo?.is_desktop ? 'Local Embedded Engine' : 'Default Local Server',
+    baseUrl: desktopInfo?.base_url ? desktopInfo.base_url.replace(/\/+$/, '') : '',
+    token: desktopInfo?.admin_token || localStorage.getItem('ateam_token') || DEFAULT_TOKEN,
+    isLocal: true,
+  };
+}
+
+export function isRemoteConnection(): boolean {
+  return getActiveProfileId() !== LOCAL_PROFILE_ID;
+}
+
+export function getActorName(): string {
+  return localStorage.getItem(ACTOR_NAME_STORAGE_KEY) || '';
+}
+
+export function setActorNameStorage(name: string) {
+  const trimmed = name.trim();
+  if (trimmed) {
+    localStorage.setItem(ACTOR_NAME_STORAGE_KEY, trimmed);
+  } else {
+    localStorage.removeItem(ACTOR_NAME_STORAGE_KEY);
+  }
 }
 
 export async function pickLocalDirectory(title?: string): Promise<string | null> {
@@ -66,25 +138,68 @@ export async function pickLocalDirectory(title?: string): Promise<string | null>
 }
 
 export function getStoredToken(): string {
-  if (desktopInfo?.admin_token) {
-    return desktopInfo.admin_token;
-  }
-  return localStorage.getItem('ateam_token') || DEFAULT_TOKEN;
+  return getActiveServerProfile().token;
 }
 
 export function setStoredToken(token: string) {
+  const activeId = getActiveProfileId();
+  if (activeId !== LOCAL_PROFILE_ID) {
+    const list = getServerProfiles().map((p) => (p.id === activeId ? { ...p, token } : p));
+    saveServerProfiles(list);
+    return;
+  }
   localStorage.setItem('ateam_token', token);
 }
 
 export function getApiBase(): string {
-  return desktopInfo?.base_url ? desktopInfo.base_url.replace(/\/+$/, '') : '';
+  const active = getActiveServerProfile();
+  return active.baseUrl ? active.baseUrl.replace(/\/+$/, '') : '';
+}
+
+export async function testServerConnection(
+  baseUrl: string,
+  token: string,
+): Promise<{
+  ok: boolean;
+  health?: HealthInfo;
+  actorName?: string;
+  actorRole?: string;
+  error?: string;
+}> {
+  const cleanBase = baseUrl.trim().replace(/\/+$/, '');
+  try {
+    const healthRes = await fetch(`${cleanBase}/api/v1/health`);
+    if (!healthRes.ok) {
+      return { ok: false, error: `Health check failed (HTTP ${healthRes.status})` };
+    }
+    const health = (await healthRes.json()) as HealthInfo;
+
+    const meRes = await fetch(`${cleanBase}/api/v1/me`, {
+      headers: token ? { Authorization: `Bearer ${token.trim()}` } : {},
+    });
+    if (!meRes.ok) {
+      return {
+        ok: false,
+        health,
+        error: meRes.status === 401 ? 'Token authentication failed (401 Unauthorized)' : `Auth check failed (HTTP ${meRes.status})`,
+      };
+    }
+    const me = (await meRes.json()) as { name?: string; role?: string };
+    return { ok: true, health, actorName: me.name, actorRole: me.role };
+  } catch (err) {
+    return { ok: false, error: (err as Error).message || 'Network error' };
+  }
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
+  const actorName = getActorName();
   const headers = new Headers(init.headers);
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (actorName) {
+    headers.set('X-Actor-Name', actorName);
   }
   if (!(init.body instanceof FormData) && !headers.has('Content-Type') && init.body) {
     headers.set('Content-Type', 'application/json');

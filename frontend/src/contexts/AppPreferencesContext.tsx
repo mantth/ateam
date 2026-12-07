@@ -1,7 +1,9 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { translations, type Lang, type TranslationKey } from '../i18n/translations';
+import { getActorName, setActorNameStorage } from '../api/client';
 
 export type Theme = 'light' | 'dark';
+export type SendShortcut = 'enter' | 'ctrl_enter';
 
 interface PreferencesContextValue {
   lang: Lang;
@@ -10,6 +12,12 @@ interface PreferencesContextValue {
   theme: Theme;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
+  sendShortcut: SendShortcut;
+  setSendShortcut: (shortcut: SendShortcut) => void;
+  messagePageSize: number;
+  setMessagePageSize: (size: number) => void;
+  actorName: string;
+  setActorName: (name: string) => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -27,9 +35,24 @@ function detectInitialTheme(): Theme {
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function detectInitialSendShortcut(): SendShortcut {
+  const saved = localStorage.getItem('ateam_send_shortcut');
+  if (saved === 'enter' || saved === 'ctrl_enter') return saved;
+  return 'enter';
+}
+
+function detectInitialPageSize(): number {
+  const saved = Number(localStorage.getItem('ateam_page_size'));
+  if ([20, 30, 50, 80].includes(saved)) return saved;
+  return 30;
+}
+
 export function AppPreferencesProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(detectInitialLang);
   const [theme, setThemeState] = useState<Theme>(detectInitialTheme);
+  const [sendShortcut, setSendShortcutState] = useState<SendShortcut>(detectInitialSendShortcut);
+  const [messagePageSize, setMessagePageSizeState] = useState<number>(detectInitialPageSize);
+  const [actorName, setActorNameState] = useState<string>(() => getActorName());
 
   useEffect(() => {
     localStorage.setItem('ateam_lang', lang);
@@ -49,10 +72,25 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
     }
   }, [theme]);
 
+  useEffect(() => {
+    localStorage.setItem('ateam_send_shortcut', sendShortcut);
+  }, [sendShortcut]);
+
+  useEffect(() => {
+    localStorage.setItem('ateam_page_size', String(messagePageSize));
+  }, [messagePageSize]);
+
+  useEffect(() => {
+    setActorNameStorage(actorName);
+  }, [actorName]);
+
   const setLang = (next: Lang) => setLangState(next);
   const toggleLang = () => setLangState((prev) => (prev === 'zh' ? 'en' : 'zh'));
   const setTheme = (next: Theme) => setThemeState(next);
   const toggleTheme = () => setThemeState((prev) => (prev === 'light' ? 'dark' : 'light'));
+  const setSendShortcut = (next: SendShortcut) => setSendShortcutState(next);
+  const setMessagePageSize = (next: number) => setMessagePageSizeState(next);
+  const setActorName = (next: string) => setActorNameState(next);
 
   const t = (key: TranslationKey, vars?: Record<string, string | number>): string => {
     let str: string = translations[lang][key] ?? translations.zh[key] ?? key;
@@ -66,7 +104,21 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
 
   return (
     <PreferencesContext.Provider
-      value={{ lang, setLang, toggleLang, theme, setTheme, toggleTheme, t }}
+      value={{
+        lang,
+        setLang,
+        toggleLang,
+        theme,
+        setTheme,
+        toggleTheme,
+        sendShortcut,
+        setSendShortcut,
+        messagePageSize,
+        setMessagePageSize,
+        actorName,
+        setActorName,
+        t,
+      }}
     >
       {children}
     </PreferencesContext.Provider>
