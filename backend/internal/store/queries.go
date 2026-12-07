@@ -539,13 +539,15 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 }
 
 type MessageFilter struct {
-	TeamID   string
-	Query    string
-	Kind     string
-	Sender   string
-	SinceSeq int64
-	Limit    int
-	ParentID string
+	TeamID        string
+	Query         string
+	Kind          string
+	Sender        string
+	SinceSeq      int64
+	Limit         int
+	ParentID      string
+	ViewerAgentID string // when non-empty, pre-filters private DMs at SQL level for pagination accuracy
+	ViewerRole    string
 }
 
 func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Message, error) {
@@ -554,6 +556,18 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 		limit = 50
 	}
 	q := s.db.WithContext(ctx).Where("team_id = ?", f.TeamID)
+	if f.ViewerAgentID != "" {
+		quotedID := `%"` + f.ViewerAgentID + `"%`
+		approvalSub := s.db.WithContext(ctx).Model(&ApprovalModel{}).Select("message_id").Where("team_id = ?", f.TeamID)
+		q = q.Where(
+			"target_type = ? OR (sender_type = ? AND sender_id = ?) OR (target_type = ? AND LOWER(target_role) = ?) OR target_agent_ids_json LIKE ? OR id IN (?)",
+			domain.TargetTeam,
+			domain.ActorAgent, f.ViewerAgentID,
+			domain.TargetRole, strings.ToLower(strings.TrimSpace(f.ViewerRole)),
+			quotedID,
+			approvalSub,
+		)
+	}
 	if kw := strings.TrimSpace(strings.ToLower(f.Query)); kw != "" {
 		like := "%" + kw + "%"
 		q = q.Where(

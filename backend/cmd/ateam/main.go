@@ -218,8 +218,11 @@ func (c *cliClient) cmdMCP(args []string) error {
 		}
 	}()
 
+	var localServer *sdkmcp.Server
+
 	// Connect to ateam-server using the official MCP Go SDK StreamableClientTransport
-	// with Standalone SSE enabled so the server tracks real-time stream liveness.
+	// with Standalone SSE enabled so the server tracks real-time stream liveness
+	// and pushes notifications/resources/updated directly over SSE.
 	httpClient := &http.Client{
 		Transport: bearerRoundTripper{
 			token: c.token,
@@ -229,7 +232,13 @@ func (c *cliClient) cmdMCP(args []string) error {
 	client := sdkmcp.NewClient(&sdkmcp.Implementation{
 		Name:    "ateam-cli-bridge",
 		Version: "1.0.0",
-	}, nil)
+	}, &sdkmcp.ClientOptions{
+		ResourceUpdatedHandler: func(notifyCtx context.Context, req *sdkmcp.ResourceUpdatedNotificationRequest) {
+			if localServer != nil && req != nil && req.Params != nil {
+				_ = localServer.ResourceUpdated(notifyCtx, req.Params)
+			}
+		},
+	})
 
 	remoteSession, err := client.Connect(ctx, &sdkmcp.StreamableClientTransport{
 		Endpoint:   c.server + "/mcp",
@@ -244,15 +253,28 @@ func (c *cliClient) cmdMCP(args []string) error {
 	if err != nil {
 		return fmt.Errorf("list remote MCP tools: %w", err)
 	}
+	resourcesRes, _ := remoteSession.ListResources(ctx, nil)
 
-	// Expose discovered tools over stdin/stdout using the official MCP Go SDK StdioTransport
+	// Expose discovered tools and subscribable resources over stdin/stdout using the official MCP Go SDK StdioTransport
 	// with MCP protocol-level KeepAlive pings to detect frozen/dead local IDE clients.
-	localServer := sdkmcp.NewServer(&sdkmcp.Implementation{
+	localServer = sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
 		KeepAlive:                 25 * time.Second,
 		KeepAliveFailureThreshold: 2,
+		Capabilities: &sdkmcp.ServerCapabilities{
+			Resources: &sdkmcp.ResourceCapabilities{
+				Subscribe:   true,
+				ListChanged: false,
+			},
+		},
+		SubscribeHandler: func(subCtx context.Context, req *sdkmcp.SubscribeRequest) error {
+			return remoteSession.Subscribe(subCtx, req.Params)
+		},
+		UnsubscribeHandler: func(unsubCtx context.Context, req *sdkmcp.UnsubscribeRequest) error {
+			return remoteSession.Unsubscribe(unsubCtx, req.Params)
+		},
 	})
 
 	for _, t := range toolsRes.Tools {
@@ -268,6 +290,16 @@ func (c *cliClient) cmdMCP(args []string) error {
 				Arguments: toolArgs,
 			})
 		})
+	}
+
+	if resourcesRes != nil {
+		for _, res := range resourcesRes.Resources {
+			resCopy := res
+			resURI := res.URI
+			localServer.AddResource(resCopy, func(readCtx context.Context, _ *sdkmcp.ReadResourceRequest) (*sdkmcp.ReadResourceResult, error) {
+				return remoteSession.ReadResource(readCtx, &sdkmcp.ReadResourceParams{URI: resURI})
+			})
+		}
 	}
 
 	return localServer.Run(ctx, &sdkmcp.StdioTransport{})

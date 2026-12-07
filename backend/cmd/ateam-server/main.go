@@ -40,6 +40,7 @@ func main() {
 	}
 
 	srv := api.NewServer(hub, cfg.AdminToken, cfg.FrontendDistDir)
+	defer srv.Close()
 	httpServer := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           srv.Handler(),

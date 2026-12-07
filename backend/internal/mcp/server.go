@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"time"
 	"unicode/utf8"
 
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -16,17 +18,102 @@ import (
 )
 
 // NewServer constructs an official Model Context Protocol Go SDK server scoped to the authenticated actor.
-func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
-	srv := sdkmcp.NewServer(&sdkmcp.Implementation{
+// Pass a PushRouter to enable real-time notifications/resources/updated delivery over Streamable HTTP SSE.
+func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sdkmcp.Server {
+	var router *PushRouter
+	if len(routers) > 0 {
+		router = routers[0]
+	}
+
+	var srv *sdkmcp.Server
+	var cleanupOnce sync.Once
+
+	watchCleanup := func(sess *sdkmcp.ServerSession) {
+		if sess == nil {
+			return
+		}
+		cleanupOnce.Do(func() {
+			go func() {
+				_ = sess.Wait()
+				if router != nil {
+					router.Unregister(srv)
+				}
+			}()
+		})
+	}
+
+	srv = sdkmcp.NewServer(&sdkmcp.Implementation{
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Use poll_inbox on startup to recover offline messages, ack_message after completing each item, send_message/upload_file to collaborate, and submit_feedback or review_approval for bidirectional communication.",
-		InitializedHandler: func(ctx context.Context, _ *sdkmcp.InitializedRequest) {
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate.",
+		Capabilities: &sdkmcp.ServerCapabilities{
+			Resources: &sdkmcp.ResourceCapabilities{
+				Subscribe:   true,
+				ListChanged: false,
+			},
+		},
+		InitializedHandler: func(ctx context.Context, req *sdkmcp.InitializedRequest) {
 			if !actor.IsHuman() {
 				_, _ = hub.Heartbeat(ctx, actor)
 			}
+			if router != nil {
+				router.Register(srv, actor)
+			}
+			if req != nil {
+				watchCleanup(req.Session)
+			}
 		},
+		SubscribeHandler: func(ctx context.Context, req *sdkmcp.SubscribeRequest) error {
+			if req == nil || req.Params == nil || !IsSupportedResourceURI(req.Params.URI) {
+				return fmt.Errorf("unsupported resource URI: %s", req.Params.URI)
+			}
+			if router != nil {
+				router.Register(srv, actor)
+			}
+			watchCleanup(req.Session)
+			return nil
+		},
+		UnsubscribeHandler: func(ctx context.Context, req *sdkmcp.UnsubscribeRequest) error {
+			if req == nil || req.Params == nil || !IsSupportedResourceURI(req.Params.URI) {
+				return fmt.Errorf("unsupported resource URI: %s", req.Params.URI)
+			}
+			return nil
+		},
+	})
+
+	// MCP 2026-07-28 (SEP-2567 / SEP-2575) subscriptions/listen presence binding:
+	// Keeps the agent online for the full lifetime of a long-lived POST subscriptions/listen
+	// SSE stream (both stateful /mcp and stateless /mcp/stateless) and flips offline immediately
+	// when the stream disconnects, without affecting legacy 2025-03-26/06-18 GET /mcp or polling TTL.
+	srv.AddReceivingMiddleware(func(next sdkmcp.MethodHandler) sdkmcp.MethodHandler {
+		return func(ctx context.Context, method string, req sdkmcp.Request) (sdkmcp.Result, error) {
+			if method == "subscriptions/listen" && !actor.IsHuman() && actor.Agent != nil {
+				if slReq, ok := req.(*sdkmcp.SubscriptionsListenRequest); ok && slReq.Params != nil && slReq.Params.Notifications != nil {
+					hub.ConnectAgentStream(ctx, actor)
+					stopKeepalive := make(chan struct{})
+					go func() {
+						ticker := time.NewTicker(20 * time.Second)
+						defer ticker.Stop()
+						for {
+							select {
+							case <-stopKeepalive:
+								return
+							case <-ctx.Done():
+								return
+							case <-ticker.C:
+								_, _ = hub.Heartbeat(context.Background(), actor)
+							}
+						}
+					}()
+					defer func() {
+						close(stopKeepalive)
+						hub.DisconnectAgentStream(actor, "mcp_subscription_listen_closed")
+					}()
+				}
+			}
+			return next(ctx, method, req)
+		}
 	})
 
 	touch := func(ctx context.Context) {
@@ -45,6 +132,69 @@ func NewServer(hub *service.Hub, actor domain.Actor) *sdkmcp.Server {
 		}
 		return t, nil
 	}
+
+	// Register Read-Only Subscribable MCP Resources (scoped strictly to the authenticated actor/team).
+	srv.AddResource(&sdkmcp.Resource{
+		URI:         ResourceInboxPending,
+		Name:        "pending-inbox",
+		Title:       "Pending Inbox Deliveries",
+		Description: "Pending unconsumed collaboration messages in this agent's durable inbox (FIFO order, peek mode).",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, req *sdkmcp.ReadResourceRequest) (*sdkmcp.ReadResourceResult, error) {
+		touch(ctx)
+		teamID, err := resolveTeam("")
+		if err != nil {
+			return nil, err
+		}
+		items, err := hub.PollInbox(ctx, actor, teamID, "", 0, false, true, 25, false)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(map[string]any{"count": len(items), "items": items})
+		if err != nil {
+			return nil, err
+		}
+		return &sdkmcp.ReadResourceResult{
+			Contents: []*sdkmcp.ResourceContents{
+				{
+					URI:      ResourceInboxPending,
+					MIMEType: "application/json",
+					Text:     string(b),
+				},
+			},
+		}, nil
+	})
+
+	srv.AddResource(&sdkmcp.Resource{
+		URI:         ResourceApprovalsPending,
+		Name:        "pending-approvals",
+		Title:       "Pending Approval Requests",
+		Description: "Pending approval requests in this team's approval queue.",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, req *sdkmcp.ReadResourceRequest) (*sdkmcp.ReadResourceResult, error) {
+		touch(ctx)
+		teamID, err := resolveTeam("")
+		if err != nil {
+			return nil, err
+		}
+		apps, err := hub.ListApprovals(ctx, actor, teamID, domain.ApprovalPending, 20)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(map[string]any{"approvals": apps})
+		if err != nil {
+			return nil, err
+		}
+		return &sdkmcp.ReadResourceResult{
+			Contents: []*sdkmcp.ResourceContents{
+				{
+					URI:      ResourceApprovalsPending,
+					MIMEType: "application/json",
+					Text:     string(b),
+				},
+			},
+		}, nil
+	})
 
 	// 1. get_my_profile
 	type emptyArgs struct{}

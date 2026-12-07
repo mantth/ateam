@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -814,7 +815,7 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.ListMessages(ctx, store.MessageFilter{
+	filter := store.MessageFilter{
 		TeamID:   teamID,
 		Query:    in.Query,
 		Kind:     in.Kind,
@@ -822,14 +823,39 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 		SinceSeq: in.SinceSeq,
 		Limit:    in.Limit,
 		ParentID: in.ParentID,
-	})
+	}
+	if !actor.IsHuman() {
+		filter.ViewerAgentID = actor.ID
+		filter.ViewerRole = actor.Role
+	}
+	msgs, err := h.store.ListMessages(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	if actor.IsHuman() {
+		return msgs, nil
+	}
+	visible := make([]domain.Message, 0, len(msgs))
+	for _, m := range msgs {
+		if h.CanViewMessage(ctx, actor, &m) {
+			visible = append(visible, m)
+		}
+	}
+	return visible, nil
 }
 
 func (h *Hub) GetMessage(ctx context.Context, actor domain.Actor, teamID, messageID string) (*domain.Message, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.GetMessage(ctx, teamID, messageID)
+	msg, err := h.store.GetMessage(ctx, teamID, messageID)
+	if err != nil {
+		return nil, err
+	}
+	if !h.CanViewMessage(ctx, actor, msg) {
+		return nil, fmt.Errorf("%w: you do not have access to this direct message", ErrForbidden)
+	}
+	return msg, nil
 }
 
 type UpdateMessageInput struct {
@@ -998,7 +1024,20 @@ func (h *Hub) ListApprovals(ctx context.Context, actor domain.Actor, teamID, sta
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.ListApprovals(ctx, teamID, status, limit)
+	apps, err := h.store.ListApprovals(ctx, teamID, status, limit)
+	if err != nil {
+		return nil, err
+	}
+	if actor.IsHuman() {
+		return apps, nil
+	}
+	visible := make([]domain.Approval, 0, len(apps))
+	for i := range apps {
+		if h.CanViewApproval(actor, &apps[i]) {
+			visible = append(visible, apps[i])
+		}
+	}
+	return visible, nil
 }
 
 func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, approvalID string, in ReviewApprovalInput) (*domain.Approval, error) {
@@ -1101,6 +1140,9 @@ func (h *Hub) CreateFeedback(ctx context.Context, actor domain.Actor, teamID str
 		if err != nil {
 			return nil, err
 		}
+		if !h.CanViewMessage(ctx, actor, msg) {
+			return nil, fmt.Errorf("%w: cannot post feedback on a private message you cannot view", ErrForbidden)
+		}
 		subjectTitle = fallbackStr(msg.Title, msg.ID)
 		if msg.SenderType == domain.ActorAgent && msg.SenderID != actor.ID {
 			notifyAgentIDs = append(notifyAgentIDs, msg.SenderID)
@@ -1173,7 +1215,38 @@ func (h *Hub) ListFeedbacks(ctx context.Context, actor domain.Actor, teamID, mes
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.ListFeedbacks(ctx, teamID, messageID, fileID)
+	if messageID != "" {
+		msg, err := h.store.GetMessage(ctx, teamID, messageID)
+		if err != nil {
+			return nil, err
+		}
+		if !h.CanViewMessage(ctx, actor, msg) {
+			return nil, fmt.Errorf("%w: cannot list feedback on a private message you cannot view", ErrForbidden)
+		}
+	}
+	fbs, err := h.store.ListFeedbacks(ctx, teamID, messageID, fileID)
+	if err != nil || actor.IsHuman() || messageID != "" {
+		return fbs, err
+	}
+	// When listing all team feedbacks without message_id, hide feedbacks belonging to private messages the actor cannot see.
+	visible := make([]domain.Feedback, 0, len(fbs))
+	msgCache := make(map[string]bool)
+	for _, fb := range fbs {
+		if fb.MessageID == "" {
+			visible = append(visible, fb)
+			continue
+		}
+		allowed, cached := msgCache[fb.MessageID]
+		if !cached {
+			m, err := h.store.GetMessage(ctx, teamID, fb.MessageID)
+			allowed = err == nil && h.CanViewMessage(ctx, actor, m)
+			msgCache[fb.MessageID] = allowed
+		}
+		if allowed {
+			visible = append(visible, fb)
+		}
+	}
+	return visible, nil
 }
 
 // sendSystemNotice delivers a durable auto-approved notification message to a specific agent's inbox.
@@ -1275,6 +1348,137 @@ func (h *Hub) SeedDemoIfEmpty(ctx context.Context) error {
 	}
 	return nil
 }
+
+// CanViewApproval reports whether actor is permitted to see an approval record (Option A visibility).
+func (h *Hub) CanViewApproval(actor domain.Actor, ap *domain.Approval) bool {
+	if ap == nil {
+		return false
+	}
+	if actor.IsHuman() {
+		return true
+	}
+	if actor.TeamID != ap.TeamID {
+		return false
+	}
+	if ap.SenderType == domain.ActorAgent && actor.ID == ap.SenderID {
+		return true
+	}
+	if actor.ID == ap.TargetAgentID {
+		return true
+	}
+	return canReviewApproval(actor, ap)
+}
+
+// CanViewMessage enforces Option A visibility:
+// - Human Commander sees all team messages.
+// - Team broadcasts (target_type == "team") are visible to all team members.
+// - Role-targeted messages (target_type == "role") are visible to sender, target role members, recipients, and authorized approvers.
+// - Direct messages (target_type == "agent") are private to sender, target recipient(s), Human Commander, and authorized approvers (when an approval exists on the message).
+func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domain.Message) bool {
+	if msg == nil {
+		return false
+	}
+	if actor.IsHuman() {
+		return true
+	}
+	if actor.TeamID != msg.TeamID {
+		return false
+	}
+	if msg.TargetType == domain.TargetTeam {
+		return true
+	}
+	if msg.SenderType == domain.ActorAgent && actor.ID == msg.SenderID {
+		return true
+	}
+	if msg.TargetType == domain.TargetRole && msg.TargetRole != "" && strings.EqualFold(actor.Role, msg.TargetRole) {
+		return true
+	}
+	for _, tid := range msg.TargetAgentIDs {
+		if tid == actor.ID {
+			return true
+		}
+	}
+	for _, d := range msg.Deliveries {
+		if d.RecipientAgentID == actor.ID {
+			return true
+		}
+	}
+	// If any delivery on this message involves an approval that this actor is authorized to review, allow visibility.
+	for _, d := range msg.Deliveries {
+		if d.ApprovalID != "" {
+			if ap, err := h.store.GetApproval(ctx, msg.TeamID, d.ApprovalID); err == nil {
+				if canReviewApproval(actor, ap) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// CanActorSeeEvent filters real-time WebSocket events so private direct messages, approvals, and feedbacks never leak to non-participants.
+func (h *Hub) CanActorSeeEvent(ctx context.Context, actor domain.Actor, ev domain.Event) bool {
+	if actor.IsHuman() {
+		return true
+	}
+	if ev.TeamID != "" && ev.TeamID != actor.TeamID {
+		return false
+	}
+	switch ev.Type {
+	case "message.created", "message.updated":
+		if msg, ok := extractEventMessage(ev.Payload); ok {
+			return h.CanViewMessage(ctx, actor, msg)
+		}
+	case "delivery.acked", "delivery.nacked":
+		if d, ok := extractEventDelivery(ev.Payload); ok {
+			if d.RecipientAgentID == actor.ID {
+				return true
+			}
+			if m, err := h.store.GetMessage(ctx, ev.TeamID, d.MessageID); err == nil {
+				return h.CanViewMessage(ctx, actor, m)
+			}
+			return false
+		}
+	case "approval.created", "approval.updated":
+		if ap, ok := extractEventApproval(ev.Payload); ok {
+			return h.CanViewApproval(actor, ap)
+		}
+	case "feedback.created":
+		if fb, ok := extractEventFeedback(ev.Payload); ok && fb.MessageID != "" {
+			if m, err := h.store.GetMessage(ctx, ev.TeamID, fb.MessageID); err == nil {
+				return h.CanViewMessage(ctx, actor, m)
+			}
+			return false
+		}
+	}
+	return true
+}
+
+func decodeEventPayload[T any](p any) (*T, bool) {
+	if p == nil {
+		return nil, false
+	}
+	if v, ok := p.(*T); ok {
+		return v, v != nil
+	}
+	if v, ok := p.(T); ok {
+		return &v, true
+	}
+	b, err := json.Marshal(p)
+	if err != nil {
+		return nil, false
+	}
+	var out T
+	if err := json.Unmarshal(b, &out); err != nil {
+		return nil, false
+	}
+	return &out, true
+}
+
+func extractEventMessage(p any) (*domain.Message, bool)   { return decodeEventPayload[domain.Message](p) }
+func extractEventDelivery(p any) (*domain.Delivery, bool) { return decodeEventPayload[domain.Delivery](p) }
+func extractEventApproval(p any) (*domain.Approval, bool) { return decodeEventPayload[domain.Approval](p) }
+func extractEventFeedback(p any) (*domain.Feedback, bool) { return decodeEventPayload[domain.Feedback](p) }
 
 // canReviewApproval evaluates flexible per-agent approval scope rules.
 func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {

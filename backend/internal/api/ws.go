@@ -80,6 +80,9 @@ func (s *Server) handleWS(c *gin.Context) {
 			if !ok {
 				return
 			}
+			if !s.hub.CanActorSeeEvent(context.Background(), actor, ev) {
+				continue
+			}
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 			if err := conn.WriteJSON(ev); err != nil {
 				return

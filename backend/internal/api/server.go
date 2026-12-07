@@ -10,6 +10,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/songsong/ateam/backend/internal/domain"
+	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
 	"github.com/songsong/ateam/backend/internal/service"
 )
 
@@ -25,6 +26,7 @@ type Server struct {
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
+	mcpRouter       *ateammcp.PushRouter
 }
 
 func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
@@ -40,10 +42,17 @@ func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
 		adminToken:      adminToken,
 		frontendDistDir: frontendDistDir,
 		engine:          engine,
+		mcpRouter:       ateammcp.NewPushRouter(hub),
 	}
 	engine.Use(s.corsMiddleware())
 	s.registerRoutes()
 	return s
+}
+
+func (s *Server) Close() {
+	if s.mcpRouter != nil {
+		s.mcpRouter.Close()
+	}
 }
 
 func (s *Server) Engine() *gin.Engine {
@@ -116,9 +125,11 @@ func (s *Server) registerRoutes() {
 		v1.GET("/ws", s.handleWS)
 	}
 
-	// Official MCP Streamable HTTP endpoint (supports POST, GET SSE stream, DELETE session)
-	mcpHandler := s.newMCPHTTPHandler()
-	s.engine.Any("/mcp", s.authMiddleware(), mcpHandler)
+	// Official MCP Streamable HTTP endpoints:
+	// - /mcp: Stateful (Mcp-Session-Id + GET SSE + POST + DELETE, compatible with 2025-03-26/06-18 & 2026-07-28)
+	// - /mcp/stateless: Stateless (no Mcp-Session-Id required; supports 2026-07-28 POST subscriptions/listen SSE push)
+	s.engine.Any("/mcp", s.authMiddleware(), s.newMCPHTTPHandler())
+	s.engine.Any("/mcp/stateless", s.authMiddleware(), s.newMCPStatelessHTTPHandler())
 
 	// Optional static frontend SPA fallback
 	s.engine.NoRoute(s.handleSPAFallback)
@@ -207,7 +218,7 @@ func extractToken(c *gin.Context) string {
 func (s *Server) corsMiddleware() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Header("Access-Control-Allow-Origin", "*")
-		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID")
+		c.Header("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-ATeam-Token, X-Actor-Name, Mcp-Session-Id, MCP-Protocol-Version, Mcp-Method, Mcp-Name, Last-Event-ID")
 		c.Header("Access-Control-Expose-Headers", "Mcp-Session-Id, MCP-Protocol-Version")
 		c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		if c.Request.Method == http.MethodOptions {
