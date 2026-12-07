@@ -535,7 +535,9 @@ export function CollaborationFeed({
                       ? 'claude'
                       : a.runtime_type === 'codex'
                         ? 'codex'
-                        : 'cmd'}
+                        : a.runtime_type === 'acp'
+                          ? 'acp'
+                          : 'cmd'}
                   </span>
                 )}
               </button>

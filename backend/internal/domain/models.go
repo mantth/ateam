@@ -168,12 +168,13 @@ const (
 	RuntimeExternal   = "external"
 	RuntimeClaudeCode = "claude_code"
 	RuntimeCodex      = "codex"
+	RuntimeACP        = "acp"
 	RuntimeCustomCmd  = "custom_cmd"
 )
 
 func IsValidRuntimeType(rt string) bool {
 	switch rt {
-	case RuntimeExternal, RuntimeClaudeCode, RuntimeCodex, RuntimeCustomCmd:
+	case RuntimeExternal, RuntimeClaudeCode, RuntimeCodex, RuntimeACP, RuntimeCustomCmd:
 		return true
 	default:
 		return false

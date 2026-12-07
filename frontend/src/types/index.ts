@@ -47,7 +47,7 @@ export interface TeamRole {
   updated_at: string;
 }
 
-export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'custom_cmd';
+export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'acp' | 'custom_cmd';
 
 export interface Agent {
   id: string;

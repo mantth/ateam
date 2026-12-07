@@ -176,6 +176,9 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                 </option>
                 <option value="claude_code">Claude Code CLI (claude)</option>
                 <option value="codex">OpenAI Codex CLI (codex)</option>
+                <option value="acp">
+                  {isZh ? 'ACP 协议 Agent (Agent Client Protocol)' : 'ACP Agent (Agent Client Protocol)'}
+                </option>
                 <option value="custom_cmd">
                   {isZh ? '自定义本地命令 (custom_cmd)' : 'Custom Local Command'}
                 </option>
@@ -197,6 +200,34 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
             </div>
           </div>
 
+          {runtimeType === 'acp' && (
+            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 dark:border-indigo-900/50 dark:bg-indigo-950/20">
+              <div className="mb-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                {isZh ? 'ACP 快捷预设（点击自动填入命令与参数）' : 'ACP Quick Presets'}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { label: 'Gemini CLI (--acp)', bin: 'gemini', args: '--acp' },
+                  { label: 'OpenCode (acp)', bin: 'opencode', args: 'acp' },
+                  { label: 'Claude Code ACP', bin: 'claude-code-acp', args: '' },
+                  { label: 'Codex ACP', bin: 'codex-acp', args: '' },
+                ].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setBinaryPath(preset.bin);
+                      setExtraArgsText(preset.args);
+                    }}
+                    className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
           {runtimeType !== 'external' && (
             <>
               <div>
@@ -213,7 +244,9 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                         ? 'claude'
                         : runtimeType === 'codex'
                           ? 'codex'
-                          : '/usr/local/bin/my-agent'
+                          : runtimeType === 'acp'
+                            ? 'gemini / opencode / claude-code-acp'
+                            : '/usr/local/bin/my-agent'
                     }
                     className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
                   />

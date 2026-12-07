@@ -120,7 +120,7 @@ func TestCustomCmdAdapterCancel(t *testing.T) {
 func TestRegistryDetectAll(t *testing.T) {
 	reg := NewRegistry()
 	list := reg.DetectAll(context.Background())
-	if len(list) != 3 {
-		t.Fatalf("expected 3 registered runtimes (claude_code, codex, custom_cmd), got %d", len(list))
+	if len(list) != 4 {
+		t.Fatalf("expected 4 registered runtimes (claude_code, codex, acp, custom_cmd), got %d", len(list))
 	}
 }

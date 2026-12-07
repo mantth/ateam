@@ -282,7 +282,7 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 		runtimeType = domain.RuntimeExternal
 	}
 	if !domain.IsValidRuntimeType(runtimeType) {
-		return nil, fmt.Errorf("%w: runtime_type must be 'external', 'claude_code', 'codex', or 'custom_cmd'", ErrBadRequest)
+		return nil, fmt.Errorf("%w: runtime_type must be 'external', 'claude_code', 'codex', 'acp', or 'custom_cmd'", ErrBadRequest)
 	}
 	maxHops := in.MaxHops
 	if maxHops <= 0 {

@@ -18,6 +18,7 @@ func NewRegistry() *Registry {
 	}
 	r.Register(NewClaudeCodeAdapter())
 	r.Register(NewCodexAdapter())
+	r.Register(NewACPAdapter())
 	r.Register(NewCustomCmdAdapter())
 	return r
 }
