@@ -24,3 +24,7 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# Agent workspace / local toolchain
+.agents/
+.toolchain/
