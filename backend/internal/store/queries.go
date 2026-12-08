@@ -193,6 +193,7 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		Description:      a.Description,
 		ApprovalMode:     a.ApprovalMode,
 		ApproverScope:    a.ApproverScope,
+		StrictFIFO:       a.StrictFIFO,
 		Token:            a.Token,
 		LastSeenAt:       a.LastSeenAt,
 		RuntimeType:      rt,
@@ -207,7 +208,13 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 		CreatedAt:        a.CreatedAt.UTC(),
 		UpdatedAt:        a.UpdatedAt.UTC(),
 	}
-	return s.db.WithContext(ctx).Create(&m).Error
+	if err := s.db.WithContext(ctx).Create(&m).Error; err != nil {
+		return err
+	}
+	if !a.StrictFIFO {
+		return s.db.WithContext(ctx).Model(&AgentModel{}).Where("id = ?", m.ID).Update("strict_fifo", false).Error
+	}
+	return nil
 }
 
 func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
@@ -237,6 +244,7 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 			"description":        a.Description,
 			"approval_mode":      a.ApprovalMode,
 			"approver_scope":     a.ApproverScope,
+			"strict_fifo":        a.StrictFIFO,
 			"runtime_type":       rt,
 			"binary_path":        a.BinaryPath,
 			"working_dir":        a.WorkingDir,
@@ -509,6 +517,7 @@ func (s *Store) CreateMessageWithDeliveries(
 			ID:                 msg.ID,
 			TeamID:             msg.TeamID,
 			Seq:                msg.Seq,
+			Project:            msg.Project,
 			SenderType:         msg.SenderType,
 			SenderID:           msg.SenderID,
 			SenderName:         msg.SenderName,
@@ -530,12 +539,14 @@ func (s *Store) CreateMessageWithDeliveries(
 
 		for i := range deliveries {
 			deliveries[i].MessageSeq = msg.Seq
+			deliveries[i].Project = msg.Project
 			d := deliveries[i]
 			dm := DeliveryModel{
 				ID:               d.ID,
 				TeamID:           d.TeamID,
 				MessageID:        d.MessageID,
 				MessageSeq:       d.MessageSeq,
+				Project:          d.Project,
 				RecipientAgentID: d.RecipientAgentID,
 				Status:           d.Status,
 				RequiresApproval: d.RequiresApproval,
@@ -599,6 +610,7 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 
 type MessageFilter struct {
 	TeamID        string
+	Project       string
 	Query         string
 	Kind          string
 	Sender        string
@@ -616,6 +628,9 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 		limit = 50
 	}
 	q := s.db.WithContext(ctx).Where("team_id = ?", f.TeamID)
+	if proj := strings.TrimSpace(f.Project); proj != "" {
+		q = q.Where("project = ?", proj)
+	}
 	if f.ViewerAgentID != "" {
 		quotedID := `%"` + f.ViewerAgentID + `"%`
 		approvalSub := s.db.WithContext(ctx).Model(&ApprovalModel{}).Select("message_id").Where("team_id = ?", f.TeamID)
@@ -744,9 +759,11 @@ func (s *Store) ListDeliveriesByMessage(ctx context.Context, teamID, messageID s
 type InboxQuery struct {
 	TeamID        string
 	AgentID       string
+	Project       string
 	SinceSeq      int64
 	IncludeAcked  bool
 	IncludeLeased bool
+	StrictFIFO    bool
 	Limit         int
 	LeaseTimeout  time.Duration
 	MarkDelivered bool
@@ -759,32 +776,104 @@ func (s *Store) PollInbox(ctx context.Context, q InboxQuery) ([]domain.InboxItem
 
 	now := time.Now().UTC()
 	leaseCutoff := now.Add(-q.LeaseTimeout)
+	proj := strings.TrimSpace(q.Project)
 
-	tx := s.db.WithContext(ctx).
-		Preload("Recipient").
-		Where("team_id = ? AND recipient_agent_id = ? AND message_seq > ?", q.TeamID, q.AgentID, q.SinceSeq)
-
-	switch {
-	case q.IncludeAcked:
-		tx = tx.Where("status IN ?", []string{domain.DeliveryPending, domain.DeliveryDelivered, domain.DeliveryAcked})
-	case q.IncludeLeased:
-		tx = tx.Where("status IN ?", []string{domain.DeliveryPending, domain.DeliveryDelivered})
-	default:
-		tx = tx.Where(
-			"status = ? OR (status = ? AND (last_delivered_at IS NULL OR last_delivered_at < ?))",
-			domain.DeliveryPending, domain.DeliveryDelivered, leaseCutoff,
-		)
+	// Replay mode (include_acked=true): read-only chronological history without FIFO head-of-line blocking.
+	if q.IncludeAcked {
+		tx := s.db.WithContext(ctx).
+			Preload("Recipient").
+			Where("team_id = ? AND recipient_agent_id = ? AND message_seq > ?", q.TeamID, q.AgentID, q.SinceSeq).
+			Where("status IN ?", []string{domain.DeliveryPending, domain.DeliveryDelivered, domain.DeliveryAcked})
+		if proj != "" {
+			tx = tx.Where("project = ?", proj)
+		}
+		var models []DeliveryModel
+		if err := tx.Order("message_seq ASC").Limit(q.Limit).Find(&models).Error; err != nil {
+			return nil, err
+		}
+		return s.hydrateInboxDeliveries(ctx, models, false, now), nil
 	}
 
-	var models []DeliveryModel
-	if err := tx.Order("message_seq ASC").Limit(q.Limit).Find(&models).Error; err != nil {
+	// Non-FIFO mode: return all eligible pending/redeliverable deliveries ordered by seq without head-of-line blocking.
+	if !q.StrictFIFO {
+		tx := s.db.WithContext(ctx).
+			Preload("Recipient").
+			Where("team_id = ? AND recipient_agent_id = ? AND message_seq > ?", q.TeamID, q.AgentID, q.SinceSeq)
+		if proj != "" {
+			tx = tx.Where("project = ?", proj)
+		}
+		if q.IncludeLeased {
+			tx = tx.Where("status IN ?", []string{domain.DeliveryPending, domain.DeliveryDelivered})
+		} else {
+			tx = tx.Where(
+				"status = ? OR (status = ? AND (last_delivered_at IS NULL OR last_delivered_at < ?))",
+				domain.DeliveryPending, domain.DeliveryDelivered, leaseCutoff,
+			)
+		}
+		var models []DeliveryModel
+		if err := tx.Order("message_seq ASC").Limit(q.Limit).Find(&models).Error; err != nil {
+			return nil, err
+		}
+		return s.hydrateInboxDeliveries(ctx, models, q.MarkDelivered, now), nil
+	}
+
+	// Strict per-(agent, project) FIFO mode:
+	// Active blocking statuses include pending, delivered, awaiting_approval, and changes_requested.
+	// Only terminal statuses (acked, rejected) unblock subsequent items in the same project queue.
+	activeStatuses := []string{
+		domain.DeliveryPending,
+		domain.DeliveryDelivered,
+		domain.DeliveryAwaitingApproval,
+		domain.DeliveryChangesRequested,
+	}
+	tx := s.db.WithContext(ctx).
+		Preload("Recipient").
+		Where("team_id = ? AND recipient_agent_id = ? AND status IN ?", q.TeamID, q.AgentID, activeStatuses)
+	if proj != "" {
+		tx = tx.Where("project = ?", proj)
+	}
+
+	var active []DeliveryModel
+	if err := tx.Order("message_seq ASC").Find(&active).Error; err != nil {
 		return nil, err
 	}
 
+	// Evaluate the head-of-line (smallest message_seq) per project independently.
+	seenProject := make(map[string]struct{})
+	eligible := make([]DeliveryModel, 0, len(active))
+	for _, dm := range active {
+		if _, alreadySeen := seenProject[dm.Project]; alreadySeen {
+			// Blocked behind an earlier active delivery in the same project queue.
+			continue
+		}
+		seenProject[dm.Project] = struct{}{}
+
+		// Head-of-line is awaiting approval or changes_requested -> blocks the entire project queue.
+		if dm.Status == domain.DeliveryAwaitingApproval || dm.Status == domain.DeliveryChangesRequested {
+			continue
+		}
+		// Head-of-line is currently leased by an active worker -> blocks the project queue when IncludeLeased=false.
+		if dm.Status == domain.DeliveryDelivered && !q.IncludeLeased &&
+			dm.LastDeliveredAt != nil && !dm.LastDeliveredAt.Before(leaseCutoff) {
+			continue
+		}
+		if dm.MessageSeq <= q.SinceSeq {
+			continue
+		}
+		eligible = append(eligible, dm)
+		if len(eligible) >= q.Limit {
+			break
+		}
+	}
+
+	return s.hydrateInboxDeliveries(ctx, eligible, q.MarkDelivered, now), nil
+}
+
+func (s *Store) hydrateInboxDeliveries(ctx context.Context, models []DeliveryModel, markDelivered bool, now time.Time) []domain.InboxItem {
 	items := make([]domain.InboxItem, 0, len(models))
 	for _, dm := range models {
 		d := dm.toDomain(dm.Recipient.Name)
-		if q.MarkDelivered && d.Status != domain.DeliveryAcked {
+		if markDelivered && d.Status != domain.DeliveryAcked {
 			d.Attempts++
 			d.Status = domain.DeliveryDelivered
 			t := now
@@ -808,27 +897,145 @@ func (s *Store) PollInbox(ctx context.Context, q InboxQuery) ([]domain.InboxItem
 			Message:  *msg,
 		})
 	}
-	return items, nil
+	return items
 }
 
-func (s *Store) AckDelivery(ctx context.Context, teamID, agentID, deliveryID, note string, now time.Time) (*domain.Delivery, error) {
+func (s *Store) AckDelivery(ctx context.Context, teamID, agentID, deliveryID, note string, strictFIFO bool, now time.Time) (*domain.Delivery, error) {
 	t := now.UTC()
-	res := s.db.WithContext(ctx).Model(&DeliveryModel{}).
-		Where("id = ? AND team_id = ? AND recipient_agent_id = ? AND status IN ?",
-			deliveryID, teamID, agentID, []string{domain.DeliveryPending, domain.DeliveryDelivered, domain.DeliveryAcked}).
-		Updates(map[string]any{
-			"status":     domain.DeliveryAcked,
-			"acked_at":   &t,
-			"ack_note":   note,
-			"updated_at": t,
-		})
-	if res.Error != nil {
-		return nil, res.Error
-	}
-	if res.RowsAffected == 0 {
-		return nil, ErrNotFound
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var dm DeliveryModel
+		err := tx.Where("id = ? AND team_id = ? AND recipient_agent_id = ?", deliveryID, teamID, agentID).First(&dm).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if dm.Status != domain.DeliveryPending && dm.Status != domain.DeliveryDelivered && dm.Status != domain.DeliveryAcked {
+			return ErrNotFound
+		}
+
+		// Enforce strict per-(agent, project) FIFO on ack when enabled (unless already acked).
+		if strictFIFO && dm.Status != domain.DeliveryAcked {
+			var blocker DeliveryModel
+			bErr := tx.Where(
+				"team_id = ? AND recipient_agent_id = ? AND project = ? AND message_seq < ? AND status IN ?",
+				teamID, agentID, dm.Project, dm.MessageSeq,
+				[]string{domain.DeliveryPending, domain.DeliveryDelivered, domain.DeliveryAwaitingApproval, domain.DeliveryChangesRequested},
+			).Order("message_seq ASC").First(&blocker).Error
+			if bErr == nil {
+				return fmt.Errorf("%w: out-of-order ack blocked by earlier delivery %s (seq=%d, status=%s, project=%q)",
+					ErrConflict, blocker.ID, blocker.MessageSeq, blocker.Status, dm.Project)
+			}
+			if !errors.Is(bErr, gorm.ErrRecordNotFound) {
+				return bErr
+			}
+		}
+
+		res := tx.Model(&DeliveryModel{}).
+			Where("id = ? AND team_id = ? AND recipient_agent_id = ?", deliveryID, teamID, agentID).
+			Updates(map[string]any{
+				"status":     domain.DeliveryAcked,
+				"acked_at":   &t,
+				"ack_note":   note,
+				"updated_at": t,
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return s.GetDelivery(ctx, teamID, deliveryID)
+}
+
+// ResubmitAndRequeueMessage resets any changes_requested approvals on a revised message back to pending
+// (preserving original message_seq for FIFO) and, when requeue=true, resets delivered/acked deliveries
+// back to pending so recipient agents re-consume the updated message in place.
+func (s *Store) ResubmitAndRequeueMessage(ctx context.Context, teamID, messageID string, requeue bool, now time.Time) ([]domain.Approval, []domain.Delivery, error) {
+	t := now.UTC()
+	var resubmittedIDs []string
+	var requeuedIDs []string
+
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 1. Auto-resubmit any changes_requested approvals on this message.
+		var crApps []ApprovalModel
+		if err := tx.Where("team_id = ? AND message_id = ? AND status = ?", teamID, messageID, domain.ApprovalChangesRequested).
+			Find(&crApps).Error; err != nil {
+			return err
+		}
+		for _, ap := range crApps {
+			if err := tx.Model(&ApprovalModel{}).
+				Where("id = ? AND team_id = ?", ap.ID, teamID).
+				Updates(map[string]any{
+					"status":        domain.ApprovalPending,
+					"reviewer_type": "",
+					"reviewer_id":   "",
+					"reviewer_name": "",
+					"review_note":   "",
+					"reviewed_at":   nil,
+					"updated_at":    t,
+				}).Error; err != nil {
+				return err
+			}
+			if err := tx.Model(&DeliveryModel{}).
+				Where("id = ? AND team_id = ?", ap.DeliveryID, teamID).
+				Updates(map[string]any{
+					"status":     domain.DeliveryAwaitingApproval,
+					"updated_at": t,
+				}).Error; err != nil {
+				return err
+			}
+			resubmittedIDs = append(resubmittedIDs, ap.ID)
+		}
+
+		// 2. If requeue=true, reset delivered/acked deliveries back to pending in place.
+		if requeue {
+			var dels []DeliveryModel
+			if err := tx.Where("team_id = ? AND message_id = ? AND status IN ?",
+				teamID, messageID, []string{domain.DeliveryDelivered, domain.DeliveryAcked}).
+				Find(&dels).Error; err != nil {
+				return err
+			}
+			for _, dm := range dels {
+				if err := tx.Model(&DeliveryModel{}).
+					Where("id = ? AND team_id = ?", dm.ID, teamID).
+					Updates(map[string]any{
+						"status":            domain.DeliveryPending,
+						"last_delivered_at": nil,
+						"acked_at":          nil,
+						"ack_note":          "",
+						"updated_at":        t,
+					}).Error; err != nil {
+					return err
+				}
+				requeuedIDs = append(requeuedIDs, dm.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+
+	resubmitted := make([]domain.Approval, 0, len(resubmittedIDs))
+	for _, id := range resubmittedIDs {
+		if ap, err := s.GetApproval(ctx, teamID, id); err == nil {
+			resubmitted = append(resubmitted, *ap)
+		}
+	}
+	requeued := make([]domain.Delivery, 0, len(requeuedIDs))
+	for _, id := range requeuedIDs {
+		if d, err := s.GetDelivery(ctx, teamID, id); err == nil {
+			requeued = append(requeued, *d)
+		}
+	}
+	return resubmitted, requeued, nil
 }
 
 func (s *Store) NackDelivery(ctx context.Context, teamID, agentID, deliveryID, note string, now time.Time) (*domain.Delivery, error) {

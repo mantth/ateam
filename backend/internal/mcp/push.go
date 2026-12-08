@@ -105,7 +105,7 @@ func (r *PushRouter) handleEvent(ev domain.Event) {
 			}
 		}
 
-	case "delivery.acked", "delivery.nacked":
+	case "delivery.acked", "delivery.nacked", "delivery.requeued":
 		var d domain.Delivery
 		if decodePayload(ev.Payload, &d) && d.RecipientAgentID != "" {
 			r.notifyAgent(ev.TeamID, d.RecipientAgentID, ResourceInboxPending)
@@ -127,7 +127,7 @@ func (r *PushRouter) handleEvent(ev domain.Event) {
 		var ap domain.Approval
 		if decodePayload(ev.Payload, &ap) {
 			r.notifyApprovalWatchers(&ap)
-			if ap.Status == domain.ApprovalApproved && ap.TargetAgentID != "" {
+			if (ap.Status == domain.ApprovalApproved || ap.Status == domain.ApprovalRejected) && ap.TargetAgentID != "" {
 				r.notifyAgent(ev.TeamID, ap.TargetAgentID, ResourceInboxPending)
 			}
 		} else {

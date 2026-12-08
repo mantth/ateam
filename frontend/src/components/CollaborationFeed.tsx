@@ -156,6 +156,7 @@ export function CollaborationFeed({
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
   const [targetRole, setTargetRole] = useState('developer');
   const [kind, setKind] = useState('task');
+  const [project, setProject] = useState('');
   const [title, setTitle] = useState('');
   const [showTitleInput, setShowTitleInput] = useState(false);
   const [body, setBody] = useState('');
@@ -167,6 +168,14 @@ export function CollaborationFeed({
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+
+  const knownProjects = useMemo(() => {
+    const set = new Set<string>();
+    for (const m of messages) {
+      if (m.project) set.add(m.project);
+    }
+    return Array.from(set);
+  }, [messages]);
 
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -181,6 +190,7 @@ export function CollaborationFeed({
   const [editingMsgId, setEditingMsgId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
   const [editBody, setEditBody] = useState('');
+  const [editRequeue, setEditRequeue] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
   const [openFeedbackMsgId, setOpenFeedbackMsgId] = useState<string | null>(null);
@@ -355,6 +365,7 @@ export function CollaborationFeed({
         target_type: targetType,
         target_agent_ids: targetType === 'agent' ? selectedAgents : undefined,
         target_role: targetType === 'role' ? targetRole : undefined,
+        project: project.trim() || undefined,
         kind,
         title: title.trim(),
         body: body.trim(),
@@ -423,8 +434,10 @@ export function CollaborationFeed({
       await api.updateMessage(team.id, msgId, {
         title: editTitle.trim(),
         body: editBody.trim(),
+        requeue: editRequeue || undefined,
       });
       setEditingMsgId(null);
+      setEditRequeue(false);
       onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -695,6 +708,11 @@ export function CollaborationFeed({
                       {formatRoleLabel(msg.sender_role)}
                     </span>
                   )}
+                  {msg.project && (
+                    <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                      {msg.project}
+                    </span>
+                  )}
                   <span className="text-[10px] opacity-65">
                     {new Date(msg.created_at).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -764,23 +782,58 @@ export function CollaborationFeed({
                         onChange={(e) => setEditBody(e.target.value)}
                         className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
                       />
-                      <div className="flex justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setEditingMsgId(null)}
-                          className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                        >
-                          {t('cancel')}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={savingEdit}
-                          onClick={() => handleSaveEdit(msg.id)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white"
-                        >
-                          <Check className="h-3 w-3" />
-                          {isZh ? '保存' : 'Save'}
-                        </button>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {msg.deliveries?.some(
+                            (d) => d.status === 'delivered' || d.status === 'acked',
+                          ) && (
+                            <label
+                              className={`inline-flex cursor-pointer items-center gap-1.5 ${
+                                isHuman ? 'text-indigo-100 dark:text-slate-300' : 'text-slate-600 dark:text-slate-300'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={editRequeue}
+                                onChange={(e) => setEditRequeue(e.target.checked)}
+                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                              />
+                              <span>
+                                {isZh ? '修订后重新投递（重跑）' : 'Requeue for re-processing'}
+                              </span>
+                            </label>
+                          )}
+                          {msg.deliveries?.some((d) => d.status === 'changes_requested') && (
+                            <span
+                              className={`text-[10px] ${
+                                isHuman ? 'text-amber-200 dark:text-amber-300' : 'text-amber-600 dark:text-amber-400'
+                              }`}
+                            >
+                              {isZh ? '保存后将自动重新提交审批' : 'Saving will resubmit for approval'}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMsgId(null);
+                              setEditRequeue(false);
+                            }}
+                            className="rounded-lg bg-slate-100 px-2.5 py-1 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            {t('cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingEdit}
+                            onClick={() => handleSaveEdit(msg.id)}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white"
+                          >
+                            <Check className="h-3 w-3" />
+                            {isZh ? '保存' : 'Save'}
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ) : (
@@ -1144,6 +1197,23 @@ export function CollaborationFeed({
           )}
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <input
+              type="text"
+              list="ateam-project-list"
+              value={project}
+              onChange={(e) => setProject(e.target.value)}
+              placeholder={isZh ? '项目标识（可选）' : 'Project (optional)'}
+              title={isZh ? '指定所属项目，防止跨项目误消费并按项目串行排队' : 'Tag message with a project for scoped FIFO delivery'}
+              className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            />
+            {knownProjects.length > 0 && (
+              <datalist id="ateam-project-list">
+                {knownProjects.map((p) => (
+                  <option key={p} value={p} />
+                ))}
+              </datalist>
+            )}
+
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value)}

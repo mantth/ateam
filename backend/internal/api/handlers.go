@@ -343,6 +343,7 @@ func (s *Server) handleDeleteFile(c *gin.Context) {
 
 func (s *Server) handleListMessages(c *gin.Context) {
 	msgs, err := s.hub.ListMessages(c.Request.Context(), actorFromGin(c), c.Param("teamID"), service.ListMessagesInput{
+		Project:   c.Query("project"),
 		Query:     c.Query("q"),
 		Kind:      c.Query("kind"),
 		Sender:    c.Query("sender"),
@@ -409,14 +410,15 @@ func (s *Server) handlePollInbox(c *gin.Context) {
 	actor := actorFromGin(c)
 	teamID := c.Param("teamID")
 	targetAgentID := c.Query("agent_id")
+	project := c.Query("project")
 	sinceSeq := parseInt64Query(c, "since_seq", 0)
 	limit := parseIntQuery(c, "limit", 30)
 	includeAcked := c.Query("include_acked") == "true" || c.Query("replay") == "true"
 	includeLeased := c.Query("include_leased") != "false"
 	peek := c.Query("peek") == "true"
 
-	items, err := s.hub.PollInbox(
-		c.Request.Context(), actor, teamID, targetAgentID,
+	items, err := s.hub.PollInboxFiltered(
+		c.Request.Context(), actor, teamID, targetAgentID, project,
 		sinceSeq, includeAcked, includeLeased, limit, !peek && !actor.IsHuman(),
 	)
 	if err != nil {

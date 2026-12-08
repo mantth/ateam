@@ -228,6 +228,7 @@ type CreateAgentInput struct {
 	Description     string            `json:"description"`
 	ApprovalMode    string            `json:"approval_mode"`
 	ApproverScope   string            `json:"approver_scope"`
+	StrictFIFO      *bool             `json:"strict_fifo"`
 	RuntimeType     string            `json:"runtime_type"`
 	BinaryPath      string            `json:"binary_path"`
 	WorkingDir      string            `json:"working_dir"`
@@ -289,6 +290,10 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	if maxHops <= 0 {
 		maxHops = 6
 	}
+	strictFIFO := true
+	if in.StrictFIFO != nil {
+		strictFIFO = *in.StrictFIFO
+	}
 
 	now := time.Now().UTC()
 	a := &domain.Agent{
@@ -300,6 +305,7 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 		Description:     strings.TrimSpace(in.Description),
 		ApprovalMode:    approvalMode,
 		ApproverScope:   approverScope,
+		StrictFIFO:      strictFIFO,
 		Token:           "at_" + randomHex(24),
 		RuntimeType:     runtimeType,
 		BinaryPath:      strings.TrimSpace(in.BinaryPath),
@@ -326,6 +332,7 @@ type UpdateAgentInput struct {
 	Description     *string           `json:"description"`
 	ApprovalMode    *string           `json:"approval_mode"`
 	ApproverScope   *string           `json:"approver_scope"`
+	StrictFIFO      *bool             `json:"strict_fifo"`
 	RuntimeType     *string           `json:"runtime_type"`
 	BinaryPath      *string           `json:"binary_path"`
 	WorkingDir      *string           `json:"working_dir"`
@@ -345,7 +352,7 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	if err != nil {
 		return nil, err
 	}
-	// Agents can update their own approval_mode/approver_scope, or full update with agent.manage.
+	// Agents can update their own approval_mode/approver_scope/strict_fifo, or full update with agent.manage.
 	isSelf := !actor.IsHuman() && actor.ID == existing.ID
 	if !actor.HasPermission(domain.PermAgentManage) {
 		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil ||
@@ -385,6 +392,9 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 			return nil, fmt.Errorf("%w: invalid approver_scope", ErrBadRequest)
 		}
 		existing.ApproverScope = *in.ApproverScope
+	}
+	if in.StrictFIFO != nil {
+		existing.StrictFIFO = *in.StrictFIFO
 	}
 	if in.RuntimeType != nil {
 		rt := strings.TrimSpace(*in.RuntimeType)
@@ -728,6 +738,7 @@ type SendMessageInput struct {
 	TargetType     string         `json:"target_type"`      // "agent", "role", "team"
 	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
 	TargetRole     string         `json:"target_role"`
+	Project        string         `json:"project"`          // optional project identifier (prevents cross-project misconsumption & scopes FIFO queue)
 	Kind           string         `json:"kind"`
 	Title          string         `json:"title"`
 	Body           string         `json:"body"`
@@ -797,26 +808,46 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		resolvedIDs = append(resolvedIDs, r.ID)
 	}
 
-	meta := make(map[string]any, len(in.Metadata)+1)
+	meta := make(map[string]any, len(in.Metadata)+2)
 	for k, v := range in.Metadata {
 		meta[k] = v
 	}
+
+	var parentMsg *domain.Message
+	if pid := strings.TrimSpace(in.ParentID); pid != "" {
+		if pm, err := h.store.GetMessage(ctx, teamID, pid); err == nil && pm != nil {
+			parentMsg = pm
+		}
+	}
+
+	// Resolve project identifier: explicit field -> metadata.project -> parent message's project.
+	project := strings.TrimSpace(in.Project)
+	if project == "" {
+		if rawProj, ok := meta["project"].(string); ok {
+			project = strings.TrimSpace(rawProj)
+		}
+	}
+	if project == "" && parentMsg != nil {
+		project = parentMsg.Project
+	}
+	if project != "" {
+		meta["project"] = project
+	}
+
 	if _, hasHop := meta["hop_count"]; !hasHop {
 		if actor.IsHuman() {
 			meta["hop_count"] = 0
 		} else {
 			parentHop := 0
-			if strings.TrimSpace(in.ParentID) != "" {
-				if parentMsg, err := h.store.GetMessage(ctx, teamID, strings.TrimSpace(in.ParentID)); err == nil && parentMsg != nil {
-					if rawHop, ok := parentMsg.Metadata["hop_count"]; ok {
-						switch n := rawHop.(type) {
-						case int:
-							parentHop = n
-						case int64:
-							parentHop = int(n)
-						case float64:
-							parentHop = int(n)
-						}
+			if parentMsg != nil {
+				if rawHop, ok := parentMsg.Metadata["hop_count"]; ok {
+					switch n := rawHop.(type) {
+					case int:
+						parentHop = n
+					case int64:
+						parentHop = int(n)
+					case float64:
+						parentHop = int(n)
 					}
 				}
 			}
@@ -827,6 +858,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
+		Project:        project,
 		SenderType:     actor.Type,
 		SenderID:       actor.ID,
 		SenderName:     actor.Name,
@@ -884,6 +916,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 			ID:               delID,
 			TeamID:           teamID,
 			MessageID:        msg.ID,
+			Project:          project,
 			RecipientAgentID: rec.ID,
 			RecipientName:    rec.Name,
 			Status:           status,
@@ -921,6 +954,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type ListMessagesInput struct {
+	Project   string
 	Query     string
 	Kind      string
 	Sender    string
@@ -936,6 +970,7 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 	}
 	filter := store.MessageFilter{
 		TeamID:    teamID,
+		Project:   in.Project,
 		Query:     in.Query,
 		Kind:      in.Kind,
 		Sender:    in.Sender,
@@ -983,6 +1018,7 @@ type UpdateMessageInput struct {
 	Body    *string  `json:"body"`
 	Kind    *string  `json:"kind"`
 	FileIDs []string `json:"file_ids"`
+	Requeue bool     `json:"requeue"` // reset delivered/acked deliveries back to pending in place
 }
 
 func (h *Hub) UpdateMessage(ctx context.Context, actor domain.Actor, teamID, messageID string, in UpdateMessageInput) (*domain.Message, error) {
@@ -1024,6 +1060,10 @@ func (h *Hub) UpdateMessage(ctx context.Context, actor domain.Actor, teamID, mes
 	if err := h.store.UpdateMessage(ctx, msg); err != nil {
 		return nil, err
 	}
+	resubmittedApps, requeuedDels, err := h.store.ResubmitAndRequeueMessage(ctx, teamID, messageID, in.Requeue, now)
+	if err != nil {
+		return nil, err
+	}
 	updated, err := h.store.GetMessage(ctx, teamID, messageID)
 	if err != nil {
 		return nil, err
@@ -1033,6 +1073,23 @@ func (h *Hub) UpdateMessage(ctx context.Context, actor domain.Actor, teamID, mes
 		TeamID:  teamID,
 		Payload: updated,
 	})
+	for _, ap := range resubmittedApps {
+		apCopy := ap
+		apCopy.Message = updated
+		h.broker.Publish(domain.Event{
+			Type:    "approval.updated",
+			TeamID:  teamID,
+			Payload: apCopy,
+		})
+	}
+	for _, d := range requeuedDels {
+		dCopy := d
+		h.broker.Publish(domain.Event{
+			Type:    "delivery.requeued",
+			TeamID:  teamID,
+			Payload: dCopy,
+		})
+	}
 	return updated, nil
 }
 
@@ -1070,6 +1127,18 @@ func (h *Hub) PollInbox(
 	limit int,
 	markDelivered bool,
 ) ([]domain.InboxItem, error) {
+	return h.PollInboxFiltered(ctx, actor, teamID, targetAgentID, "", sinceSeq, includeAcked, includeLeased, limit, markDelivered)
+}
+
+func (h *Hub) PollInboxFiltered(
+	ctx context.Context,
+	actor domain.Actor,
+	teamID, targetAgentID, project string,
+	sinceSeq int64,
+	includeAcked, includeLeased bool,
+	limit int,
+	markDelivered bool,
+) ([]domain.InboxItem, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
@@ -1083,12 +1152,19 @@ func (h *Hub) PollInbox(
 		return nil, fmt.Errorf("%w: agent_id is required", ErrBadRequest)
 	}
 
+	strictFIFO := true
+	if ag, err := h.store.GetAgent(ctx, teamID, agentID); err == nil && ag != nil {
+		strictFIFO = ag.StrictFIFO
+	}
+
 	return h.store.PollInbox(ctx, store.InboxQuery{
 		TeamID:        teamID,
 		AgentID:       agentID,
+		Project:       strings.TrimSpace(project),
 		SinceSeq:      sinceSeq,
 		IncludeAcked:  includeAcked,
 		IncludeLeased: includeLeased,
+		StrictFIFO:    strictFIFO,
 		Limit:         limit,
 		LeaseTimeout:  h.leaseTimeout,
 		MarkDelivered: markDelivered,
@@ -1102,7 +1178,11 @@ func (h *Hub) AckDelivery(ctx context.Context, actor domain.Actor, teamID, deliv
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	d, err := h.store.AckDelivery(ctx, teamID, actor.ID, deliveryID, note, time.Now().UTC())
+	strictFIFO := true
+	if ag, err := h.store.GetAgent(ctx, teamID, actor.ID); err == nil && ag != nil {
+		strictFIFO = ag.StrictFIFO
+	}
+	d, err := h.store.AckDelivery(ctx, teamID, actor.ID, deliveryID, note, strictFIFO, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
@@ -1375,10 +1455,23 @@ func (h *Hub) sendSystemNotice(ctx context.Context, teamID, recipientAgentID, pa
 	if err != nil {
 		return
 	}
+	var project string
+	if pid := strings.TrimSpace(parentID); pid != "" {
+		if pm, err := h.store.GetMessage(ctx, teamID, pid); err == nil && pm != nil {
+			project = pm.Project
+		}
+	}
+	if project != "" {
+		if meta == nil {
+			meta = map[string]any{}
+		}
+		meta["project"] = project
+	}
 	now := time.Now().UTC()
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
+		Project:        project,
 		SenderType:     domain.ActorSystem,
 		SenderID:       "system",
 		SenderName:     "ATeam Hub",
@@ -1395,6 +1488,7 @@ func (h *Hub) sendSystemNotice(ctx context.Context, teamID, recipientAgentID, pa
 		ID:               "dlv_" + shortUUID(),
 		TeamID:           teamID,
 		MessageID:        msg.ID,
+		Project:          project,
 		RecipientAgentID: rec.ID,
 		RecipientName:    rec.Name,
 		Status:           domain.DeliveryPending,

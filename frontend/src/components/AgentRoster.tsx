@@ -248,6 +248,20 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
     }
   };
 
+  const handleToggleFIFO = async (agent: Agent) => {
+    setBusyId(agent.id);
+    setError('');
+    try {
+      const current = agent.strict_fifo !== false;
+      await api.updateAgent(team.id, agent.id, { strict_fifo: !current });
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const handleChangeScope = async (agent: Agent, nextScope: ApproverScope) => {
     setBusyId(agent.id);
     setError('');
@@ -879,6 +893,57 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                       {isAuto ? t('switchToRequire') : t('switchToAuto')}
                     </button>
                   </div>
+                </div>
+
+                {/* Per-Project Strict FIFO Toggle & Risk Notice */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                      <span>{isZh ? '按项目严格顺序处理（FIFO）' : 'Per-Project Strict Order (FIFO)'}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                          agent.strict_fifo !== false
+                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {agent.strict_fifo !== false
+                          ? isZh
+                            ? '已开启'
+                            : 'Enabled'
+                          : isZh
+                            ? '已关闭'
+                            : 'Disabled'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      {agent.strict_fifo !== false
+                        ? isZh
+                          ? '同项目严格按序逐条处理。风险提示：队头消息处于待审批、退回修改或处理中时，会阻塞同项目后续消息（不同项目互不影响）。'
+                          : 'Strictly processes one message at a time per project. Risk: a pending approval, revision, or stuck item blocks later messages in the same project.'
+                        : isZh
+                          ? '允许跳过前序或并发消费，避免队头阻塞。风险提示：存在上下游依赖的消息可能被乱序处理。'
+                          : 'Allows out-of-order or concurrent consumption to avoid head-of-line blocking. Risk: dependent messages may execute out of sequence.'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === agent.id}
+                    onClick={() => handleToggleFIFO(agent)}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      agent.strict_fifo !== false
+                        ? 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+                        : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
+                    }`}
+                  >
+                    {agent.strict_fifo !== false
+                      ? isZh
+                        ? '关闭 FIFO'
+                        : 'Disable FIFO'
+                      : isZh
+                        ? '开启 FIFO'
+                        : 'Enable FIFO'}
+                  </button>
                 </div>
 
                 {/* Permissions */}

@@ -246,6 +246,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, or team"`
 		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
+		Project        string   `json:"project,omitempty" jsonschema:"Target project identifier (e.g. repo or workspace name) to scope FIFO ordering and prevent cross-project misconsumption"`
 		Kind           string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
 		Title          string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
 		Body           string   `json:"body" jsonschema:"Markdown collaboration message body"`
@@ -267,6 +268,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 			TargetType:     in.TargetType,
 			TargetAgentIDs: in.TargetAgentIDs,
 			TargetRole:     in.TargetRole,
+			Project:        in.Project,
 			Kind:           in.Kind,
 			Title:          in.Title,
 			Body:           in.Body,
@@ -285,6 +287,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	type pollInboxArgs struct {
 		TeamID        string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
 		AgentID       string `json:"agent_id,omitempty" jsonschema:"Optional target agent ID (human commander only)"`
+		Project       string `json:"project,omitempty" jsonschema:"Optional project filter: only return messages matching this project (per-project strict FIFO)"`
 		SinceSeq      int64  `json:"since_seq,omitempty" jsonschema:"Only return messages with seq > since_seq"`
 		Replay        bool   `json:"replay,omitempty" jsonschema:"Include already-acked messages after since_seq for replay"`
 		IncludeLeased *bool  `json:"include_leased,omitempty" jsonschema:"Redeliver unacked previously fetched messages (default true)"`
@@ -293,7 +296,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "poll_inbox",
-		Description: "Pull persistent unconsumed collaboration messages from your durable inbox (automatically recovers messages sent while offline).",
+		Description: "Pull persistent unconsumed collaboration messages from your durable inbox in per-project FIFO order (automatically recovers messages sent while offline).",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in pollInboxArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -308,7 +311,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		if limit <= 0 {
 			limit = 25
 		}
-		items, err := hub.PollInbox(ctx, actor, teamID, in.AgentID, in.SinceSeq, in.Replay, includeLeased, limit, !in.Peek)
+		items, err := hub.PollInboxFiltered(ctx, actor, teamID, in.AgentID, in.Project, in.SinceSeq, in.Replay, includeLeased, limit, !in.Peek)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -588,6 +591,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	// 14. search_messages
 	type searchMessagesArgs struct {
 		TeamID   string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		Project  string `json:"project,omitempty" jsonschema:"Optional project identifier filter"`
 		Query    string `json:"query,omitempty" jsonschema:"Case-insensitive search keyword matching message title, body, or sender name"`
 		Kind     string `json:"kind,omitempty" jsonschema:"Optional kind filter: task, handoff, doc_sync, question, update, feedback_notice, approval_notice"`
 		Sender   string `json:"sender,omitempty" jsonschema:"Optional sender name or ID filter"`
@@ -596,7 +600,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "search_messages",
-		Description: "Search and filter persisted team collaboration messages by keyword, kind, sender, or sequence cursor.",
+		Description: "Search and filter persisted team collaboration messages by project, keyword, kind, sender, or sequence cursor.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in searchMessagesArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -608,6 +612,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 			limit = 30
 		}
 		msgs, err := hub.ListMessages(ctx, actor, teamID, service.ListMessagesInput{
+			Project:  in.Project,
 			Query:    in.Query,
 			Kind:     in.Kind,
 			Sender:   in.Sender,
@@ -628,10 +633,11 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		Body      *string  `json:"body,omitempty" jsonschema:"Updated Markdown body"`
 		Kind      *string  `json:"kind,omitempty" jsonschema:"Updated kind"`
 		FileIDs   []string `json:"file_ids,omitempty" jsonschema:"Updated list of attached file IDs"`
+		Requeue   bool     `json:"requeue,omitempty" jsonschema:"If true, resets delivered/acked deliveries back to pending in place so recipients re-process the revised message"`
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "edit_message",
-		Description: "Edit an existing message's title, body, kind, or file attachments (allowed for the message author, human commander, or team lead).",
+		Description: "Edit an existing message's title, body, kind, or file attachments. Automatically resubmits changes_requested approvals in place; set requeue=true to re-deliver already delivered/acked messages.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in editMessageArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -646,6 +652,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 			Body:    in.Body,
 			Kind:    in.Kind,
 			FileIDs: in.FileIDs,
+			Requeue: in.Requeue,
 		})
 		if err != nil {
 			return nil, nil, err

@@ -199,6 +199,7 @@ type Agent struct {
 	Description           string            `json:"description"`
 	ApprovalMode          string            `json:"approval_mode"`
 	ApproverScope         string            `json:"approver_scope"`
+	StrictFIFO            bool              `json:"strict_fifo"`
 	Token                 string            `json:"token,omitempty"`
 	Online                bool              `json:"online"`
 	LastSeenAt            *time.Time        `json:"last_seen_at,omitempty"`
@@ -302,6 +303,7 @@ type Message struct {
 	ID             string         `json:"id"`
 	TeamID         string         `json:"team_id"`
 	Seq            int64          `json:"seq"`
+	Project        string         `json:"project,omitempty"`
 	SenderType     string         `json:"sender_type"`
 	SenderID       string         `json:"sender_id"`
 	SenderName     string         `json:"sender_name"`
@@ -327,6 +329,7 @@ type Delivery struct {
 	TeamID           string     `json:"team_id"`
 	MessageID        string     `json:"message_id"`
 	MessageSeq       int64      `json:"message_seq"`
+	Project          string     `json:"project,omitempty"`
 	RecipientAgentID string     `json:"recipient_agent_id"`
 	RecipientName    string     `json:"recipient_name,omitempty"`
 	Status           string     `json:"status"`

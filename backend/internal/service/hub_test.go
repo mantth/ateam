@@ -193,13 +193,22 @@ func TestApprovalFlowAndBidirectionalFeedback(t *testing.T) {
 		t.Fatalf("create feedback: %v", err)
 	}
 
-	feInbox, err := hub.PollInbox(ctx, agentActor(fe), team.ID, "", 0, false, true, 10, true)
+	feInbox1, err := hub.PollInbox(ctx, agentActor(fe), team.ID, "", 0, false, true, 10, true)
 	if err != nil {
-		t.Fatalf("poll fe inbox: %v", err)
+		t.Fatalf("poll fe inbox (1st): %v", err)
 	}
-	// Expect both approval_notice and feedback_notice!
-	if len(feInbox) < 2 {
-		t.Fatalf("expected at least 2 durable notices (approval + feedback) in frontend inbox, got %d", len(feInbox))
+	if len(feInbox1) != 1 {
+		t.Fatalf("expected 1 head-of-line notice under strict FIFO, got %d", len(feInbox1))
+	}
+	if _, err := hub.AckDelivery(ctx, agentActor(fe), team.ID, feInbox1[0].Delivery.ID, "noted"); err != nil {
+		t.Fatalf("ack 1st notice: %v", err)
+	}
+	feInbox2, err := hub.PollInbox(ctx, agentActor(fe), team.ID, "", 0, false, true, 10, true)
+	if err != nil {
+		t.Fatalf("poll fe inbox (2nd): %v", err)
+	}
+	if len(feInbox2) != 1 {
+		t.Fatalf("expected 2nd durable notice (feedback) after acking 1st, got %d", len(feInbox2))
 	}
 }
 
@@ -929,4 +938,247 @@ func TestForcedApprovalTargetSameAsReviewer(t *testing.T) {
 		t.Fatalf("explicit target_self approval should allow target reviewer: %v", err)
 	}
 }
+
+func TestPerProjectStrictFIFOAndApprovalBlocking(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "fifo.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "FIFOTeam"})
+	worker, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "multi-proj-worker",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+
+	// 1. Send 2 messages to proj-a (m1 requires approval, m2 is auto) and 1 message to proj-b (auto).
+	mA1, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{worker.ID},
+		Project:        "proj-a",
+		Title:          "A1 (needs approval)",
+		Body:           "Step 1 for proj-a",
+		ForceApproval:  true,
+	})
+	if err != nil {
+		t.Fatalf("send mA1: %v", err)
+	}
+	mA2, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{worker.ID},
+		Project:        "proj-a",
+		Title:          "A2 (depends on A1)",
+		Body:           "Step 2 for proj-a",
+	})
+	if err != nil {
+		t.Fatalf("send mA2: %v", err)
+	}
+	mB1, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{worker.ID},
+		Project:        "proj-b",
+		Title:          "B1 (independent project)",
+		Body:           "Step 1 for proj-b",
+	})
+	if err != nil {
+		t.Fatalf("send mB1: %v", err)
+	}
+
+	// Verify project metadata is populated.
+	if mA1.Project != "proj-a" || mA1.Metadata["project"] != "proj-a" {
+		t.Fatalf("expected project=proj-a on mA1, got field=%q meta=%v", mA1.Project, mA1.Metadata)
+	}
+
+	// 2. proj-a is blocked by mA1 (awaiting_approval), so polling proj-a MUST return 0 items!
+	itemsA, err := hub.PollInboxFiltered(ctx, agentActor(worker), team.ID, "", "proj-a", 0, false, true, 10, true)
+	if err != nil {
+		t.Fatalf("poll proj-a: %v", err)
+	}
+	if len(itemsA) != 0 {
+		t.Fatalf("expected proj-a to be blocked by awaiting_approval mA1, got %d items", len(itemsA))
+	}
+
+	// Attempting to out-of-order ack mA2 while mA1 is awaiting_approval MUST fail with ErrConflict!
+	if _, err := hub.AckDelivery(ctx, agentActor(worker), team.ID, mA2.Deliveries[0].ID, "skip"); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("expected ErrConflict for out-of-order ack on mA2 while mA1 awaiting approval, got %v", err)
+	}
+
+	// 3. Meanwhile, proj-b is NOT blocked by proj-a!
+	itemsB, err := hub.PollInboxFiltered(ctx, agentActor(worker), team.ID, "", "proj-b", 0, false, true, 10, true)
+	if err != nil {
+		t.Fatalf("poll proj-b: %v", err)
+	}
+	if len(itemsB) != 1 || itemsB[0].Message.ID != mB1.ID {
+		t.Fatalf("expected proj-b to return mB1 independently, got %+v", itemsB)
+	}
+
+	// 4. Approve mA1 -> now mA1 becomes head-of-line for proj-a (mA2 still blocked until mA1 is acked).
+	apps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d", len(apps))
+	}
+	if _, err := hub.ReviewApproval(ctx, humanActor(), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); err != nil {
+		t.Fatalf("approve mA1: %v", err)
+	}
+
+	itemsA1, err := hub.PollInboxFiltered(ctx, agentActor(worker), team.ID, "", "proj-a", 0, false, true, 10, true)
+	if err != nil || len(itemsA1) != 1 || itemsA1[0].Message.ID != mA1.ID {
+		t.Fatalf("expected only head-of-line mA1 after approval, got %d items (err=%v)", len(itemsA1), err)
+	}
+
+	// mA2 still cannot be acked before mA1 is acked!
+	if _, err := hub.AckDelivery(ctx, agentActor(worker), team.ID, mA2.Deliveries[0].ID, "early"); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("expected ErrConflict for out-of-order ack on mA2 while mA1 delivered, got %v", err)
+	}
+
+	// Ack mA1 -> now mA2 is released!
+	if _, err := hub.AckDelivery(ctx, agentActor(worker), team.ID, mA1.Deliveries[0].ID, "done A1"); err != nil {
+		t.Fatalf("ack mA1: %v", err)
+	}
+	itemsA2, err := hub.PollInboxFiltered(ctx, agentActor(worker), team.ID, "", "proj-a", 0, false, true, 10, true)
+	if err != nil || len(itemsA2) != 1 || itemsA2[0].Message.ID != mA2.ID {
+		t.Fatalf("expected mA2 after acking mA1, got %d items (err=%v)", len(itemsA2), err)
+	}
+	if _, err := hub.AckDelivery(ctx, agentActor(worker), team.ID, mA2.Deliveries[0].ID, "done A2"); err != nil {
+		t.Fatalf("ack mA2: %v", err)
+	}
+
+	// 5. Replying to mA2 without specifying project inherits "proj-a".
+	reply, err := hub.SendMessage(ctx, agentActor(worker), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		ParentID:   mA2.ID,
+		Body:       "Inherited project reply",
+	})
+	if err != nil {
+		t.Fatalf("send reply: %v", err)
+	}
+	if reply.Project != "proj-a" {
+		t.Fatalf("expected reply to inherit project=proj-a, got %q", reply.Project)
+	}
+}
+
+func TestFIFOToggleChangesRequestedAndRequeue(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "fifo-requeue.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "RequeueTeam"})
+	strictWorker, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "strict-worker",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	fifoOff := false
+	relaxedWorker, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "relaxed-worker",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+		StrictFIFO:   &fifoOff,
+	})
+	if !strictWorker.StrictFIFO || relaxedWorker.StrictFIFO {
+		t.Fatalf("expected strictWorker.StrictFIFO=true and relaxedWorker.StrictFIFO=false, got %v / %v", strictWorker.StrictFIFO, relaxedWorker.StrictFIFO)
+	}
+
+	// 1. With StrictFIFO=false, relaxedWorker gets both messages at once and can ack out of order.
+	r1, _ := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{relaxedWorker.ID},
+		Project:        "proj-x",
+		Body:           "R1",
+	})
+	r2, _ := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{relaxedWorker.ID},
+		Project:        "proj-x",
+		Body:           "R2",
+	})
+	rItems, err := hub.PollInboxFiltered(ctx, agentActor(relaxedWorker), team.ID, "", "proj-x", 0, false, true, 10, true)
+	if err != nil || len(rItems) != 2 {
+		t.Fatalf("expected 2 items with StrictFIFO=false, got %d (err=%v)", len(rItems), err)
+	}
+	if _, err := hub.AckDelivery(ctx, agentActor(relaxedWorker), team.ID, r2.Deliveries[0].ID, "out of order ok"); err != nil {
+		t.Fatalf("expected out-of-order ack to succeed when StrictFIFO=false: %v", err)
+	}
+	_ = r1
+
+	// 2. With StrictFIFO=true, changes_requested on m1 STILL blocks m2 until m1 is revised, resubmitted, approved, and acked.
+	m1, _ := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{strictWorker.ID},
+		Project:        "proj-y",
+		Body:           "Draft v1",
+		ForceApproval:  true,
+	})
+	m2, _ := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{strictWorker.ID},
+		Project:        "proj-y",
+		Body:           "Follow-up depending on m1",
+	})
+
+	apps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d", len(apps))
+	}
+	if _, err := hub.ReviewApproval(ctx, humanActor(), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalChangesRequested,
+		Note:     "Please clarify acceptance criteria",
+	}); err != nil {
+		t.Fatalf("request changes: %v", err)
+	}
+
+	// m2 MUST still be blocked while m1 is changes_requested!
+	blocked, _ := hub.PollInboxFiltered(ctx, agentActor(strictWorker), team.ID, "", "proj-y", 0, false, true, 10, true)
+	if len(blocked) != 0 {
+		t.Fatalf("expected 0 items while m1 is changes_requested, got %d", len(blocked))
+	}
+	if _, err := hub.AckDelivery(ctx, agentActor(strictWorker), team.ID, m2.Deliveries[0].ID, "skip"); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("expected ErrConflict acking m2 while m1 is changes_requested, got %v", err)
+	}
+
+	// Edit m1 in place -> auto-resubmits approval to pending (preserving original seq)!
+	revisedBody := "Draft v2 with clear acceptance criteria"
+	if _, err := hub.UpdateMessage(ctx, humanActor(), team.ID, m1.ID, service.UpdateMessageInput{
+		Body: &revisedBody,
+	}); err != nil {
+		t.Fatalf("update m1: %v", err)
+	}
+	appsAfterEdit, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(appsAfterEdit) != 1 || appsAfterEdit[0].ID != apps[0].ID {
+		t.Fatalf("expected m1 approval to auto-resubmit to pending, got %+v", appsAfterEdit)
+	}
+
+	// Approve m1 -> strictWorker consumes revised m1 -> acks m1.
+	if _, err := hub.ReviewApproval(ctx, humanActor(), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); err != nil {
+		t.Fatalf("approve revised m1: %v", err)
+	}
+	gotM1, _ := hub.PollInboxFiltered(ctx, agentActor(strictWorker), team.ID, "", "proj-y", 0, false, true, 10, true)
+	if len(gotM1) != 1 || gotM1[0].Message.Body != revisedBody {
+		t.Fatalf("expected revised m1 body, got %+v", gotM1)
+	}
+	if _, err := hub.AckDelivery(ctx, agentActor(strictWorker), team.ID, m1.Deliveries[0].ID, "done v2"); err != nil {
+		t.Fatalf("ack m1: %v", err)
+	}
+
+	// 3. Requeue=true on already-acked m1 resets m1 to pending in place (ahead of m2 in FIFO!).
+	v3Body := "Draft v3 urgent hotfix"
+	if _, err := hub.UpdateMessage(ctx, humanActor(), team.ID, m1.ID, service.UpdateMessageInput{
+		Body:    &v3Body,
+		Requeue: true,
+	}); err != nil {
+		t.Fatalf("requeue m1: %v", err)
+	}
+	gotRequeued, _ := hub.PollInboxFiltered(ctx, agentActor(strictWorker), team.ID, "", "proj-y", 0, false, true, 10, true)
+	if len(gotRequeued) != 1 || gotRequeued[0].Message.ID != m1.ID || gotRequeued[0].Message.Body != v3Body {
+		t.Fatalf("expected requeued m1 (v3) at head of FIFO, got %+v", gotRequeued)
+	}
+}
+
+
 

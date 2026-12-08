@@ -152,8 +152,15 @@ func (s *Supervisor) handleEvent(ctx context.Context, ev domain.Event) {
 		if !ok {
 			return
 		}
-		if ap.Status == domain.ApprovalApproved && ap.TargetAgentID != "" {
+		if (ap.Status == domain.ApprovalApproved || ap.Status == domain.ApprovalRejected) && ap.TargetAgentID != "" {
 			s.enqueue(ctx, ev.TeamID, ap.TargetAgentID, false)
+		}
+	case "delivery.acked", "delivery.requeued":
+		var d domain.Delivery
+		if b, err := json.Marshal(ev.Payload); err == nil {
+			if json.Unmarshal(b, &d) == nil && d.RecipientAgentID != "" {
+				s.enqueue(ctx, ev.TeamID, d.RecipientAgentID, false)
+			}
 		}
 	}
 }

@@ -48,6 +48,7 @@ type AgentModel struct {
 	Description      string     `gorm:"type:text;not null;default:''"`
 	ApprovalMode     string     `gorm:"type:text;not null;default:'auto'"`
 	ApproverScope    string     `gorm:"type:text;not null;default:'human_or_agent'"`
+	StrictFIFO       bool       `gorm:"not null;default:true"`
 	Token            string     `gorm:"type:text;not null;uniqueIndex:idx_agents_token"`
 	LastSeenAt       *time.Time
 	RuntimeType      string     `gorm:"type:text;not null;default:'external'"`
@@ -89,6 +90,7 @@ type MessageModel struct {
 	ID                 string    `gorm:"primaryKey;type:text"`
 	TeamID             string    `gorm:"type:text;not null;uniqueIndex:idx_messages_team_seq;index:idx_messages_parent"`
 	Seq                int64     `gorm:"not null;uniqueIndex:idx_messages_team_seq"`
+	Project            string    `gorm:"type:text;not null;default:'';index:idx_messages_project"`
 	SenderType         string    `gorm:"type:text;not null"`
 	SenderID           string    `gorm:"type:text;not null"`
 	SenderName         string    `gorm:"type:text;not null"`
@@ -114,6 +116,7 @@ type DeliveryModel struct {
 	TeamID           string       `gorm:"type:text;not null;index:idx_deliveries_inbox"`
 	MessageID        string       `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_msg"`
 	MessageSeq       int64        `gorm:"not null;index:idx_deliveries_inbox"`
+	Project          string       `gorm:"type:text;not null;default:'';index:idx_deliveries_inbox"`
 	RecipientAgentID string       `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_inbox"`
 	Status           string       `gorm:"type:text;not null;index:idx_deliveries_inbox"`
 	RequiresApproval bool         `gorm:"not null;default:false"`
@@ -264,6 +267,7 @@ func (m AgentModel) toDomain(pendingCount, awaitingCount int) domain.Agent {
 		Description:           m.Description,
 		ApprovalMode:          m.ApprovalMode,
 		ApproverScope:         m.ApproverScope,
+		StrictFIFO:            m.StrictFIFO,
 		Token:                 m.Token,
 		LastSeenAt:            m.LastSeenAt,
 		PendingCount:          pendingCount,
@@ -334,6 +338,7 @@ func (m MessageModel) toDomain() domain.Message {
 		ID:             m.ID,
 		TeamID:         m.TeamID,
 		Seq:            m.Seq,
+		Project:        m.Project,
 		SenderType:     m.SenderType,
 		SenderID:       m.SenderID,
 		SenderName:     m.SenderName,
@@ -358,6 +363,7 @@ func (m DeliveryModel) toDomain(recipientName string) domain.Delivery {
 		TeamID:           m.TeamID,
 		MessageID:        m.MessageID,
 		MessageSeq:       m.MessageSeq,
+		Project:          m.Project,
 		RecipientAgentID: m.RecipientAgentID,
 		RecipientName:    recipientName,
 		Status:           m.Status,

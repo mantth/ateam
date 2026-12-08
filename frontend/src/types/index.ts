@@ -58,6 +58,7 @@ export interface Agent {
   description: string;
   approval_mode: ApprovalMode;
   approver_scope: ApproverScope;
+  strict_fifo?: boolean;
   token?: string;
   online: boolean;
   last_seen_at?: string;
@@ -192,6 +193,7 @@ export interface Message {
   id: string;
   team_id: string;
   seq: number;
+  project?: string;
   sender_type: 'human' | 'agent' | 'system';
   sender_id: string;
   sender_name: string;

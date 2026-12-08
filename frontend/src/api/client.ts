@@ -278,6 +278,7 @@ export const api = {
       description?: string;
       approval_mode: string;
       approver_scope: string;
+      strict_fifo?: boolean;
       runtime_type?: RuntimeType;
       binary_path?: string;
       working_dir?: string;
@@ -297,6 +298,7 @@ export const api = {
       description: string;
       approval_mode: string;
       approver_scope: string;
+      strict_fifo: boolean;
       runtime_type: RuntimeType;
       binary_path: string;
       working_dir: string;
@@ -357,6 +359,7 @@ export const api = {
       target_type: 'agent' | 'role' | 'team';
       target_agent_ids?: string[];
       target_role?: string;
+      project?: string;
       kind: string;
       title: string;
       body: string;
@@ -370,7 +373,7 @@ export const api = {
   updateMessage: (
     teamId: string,
     messageId: string,
-    payload: { title?: string; body?: string; kind?: string; file_ids?: string[] },
+    payload: { title?: string; body?: string; kind?: string; file_ids?: string[]; requeue?: boolean },
   ) =>
     request<Message>(`/api/v1/teams/${teamId}/messages/${messageId}`, {
       method: 'PATCH',
