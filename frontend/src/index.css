@@ -166,6 +166,39 @@
   color: #f4f4f5;
 }
 
+/* Markdown rendered inside a solid colored bubble (e.g. own human messages).
+   The bubble's text color must win over the default prose palette. */
+.md-prose.md-prose-on-accent {
+  color: inherit;
+}
+.md-prose-on-accent h1,
+.md-prose-on-accent h2,
+.md-prose-on-accent h3 {
+  color: inherit;
+  border-bottom-color: currentColor;
+}
+.md-prose-on-accent blockquote {
+  background: rgba(255, 255, 255, 0.12);
+  border-left-color: rgba(255, 255, 255, 0.85);
+  color: inherit;
+}
+.md-prose-on-accent a {
+  color: inherit;
+  text-decoration-color: currentColor;
+}
+.md-prose-on-accent :not(pre) > code {
+  background: rgba(255, 255, 255, 0.18);
+  color: inherit;
+}
+.md-prose-on-accent th {
+  background: rgba(255, 255, 255, 0.12);
+  color: inherit;
+}
+.md-prose-on-accent th,
+.md-prose-on-accent td {
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;

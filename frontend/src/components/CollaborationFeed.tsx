@@ -837,9 +837,7 @@ export function CollaborationFeed({
                       </div>
                     </div>
                   ) : (
-                    <div className={isHuman ? 'prose-invert [&_a]:text-indigo-100 [&_code]:bg-white/15 [&_code]:text-white' : ''}>
-                      <MarkdownBody content={msg.body} />
-                    </div>
+                    <MarkdownBody content={msg.body} className={isHuman ? 'md-prose-on-accent' : ''} />
                   )}
 
                   {/* Attached Files */}
