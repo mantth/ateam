@@ -101,6 +101,21 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
 
   const localAgents = agents.filter((a) => a.runtime_type && a.runtime_type !== 'external');
 
+  const formatRuntime = (rt?: string) => {
+    switch (rt) {
+      case 'claude_code':
+        return 'Claude Code';
+      case 'codex':
+        return 'Codex';
+      case 'acp':
+        return isZh ? 'ACP 协议' : 'ACP';
+      case 'custom_cmd':
+        return isZh ? '自定义命令' : 'Custom';
+      default:
+        return rt || '';
+    }
+  };
+
   const statusBadge = (status: AgentRun['status']) => {
     switch (status) {
       case 'running':
@@ -148,12 +163,12 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Terminal className="h-4 w-4 text-indigo-500" />
-            {isZh ? '本地 Agent 实时执行与日志' : 'Local Agent Execution & Live Logs'}
+            {isZh ? '本地执行记录' : 'Local Runs'}
           </h2>
           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
             {isZh
-              ? '自动调度或手动唤醒已绑定本地运行时（Claude Code / Codex / 自定义命令）的 Agent，并实时查看输出流。'
-              : 'Auto-dispatch or manually wake locally bound agents (Claude Code / Codex / Custom Cmd) and inspect live output.'}
+              ? '查看本地成员的运行状态与输出日志，也可手动唤醒处理待办消息。'
+              : 'Inspect local member execution status and logs, or wake a member manually.'}
           </p>
         </div>
 
@@ -163,7 +178,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
             onChange={(e) => setFilterAgentId(e.target.value)}
             className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
           >
-            <option value="all">{isZh ? '全部 Agent' : 'All Agents'}</option>
+            <option value="all">{isZh ? '全部成员' : 'All Members'}</option>
             {agents.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
@@ -186,19 +201,19 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 dark:border-indigo-900/40 dark:bg-indigo-950/20">
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
             <Cpu className="h-3.5 w-3.5" />
-            {isZh ? '已绑定本地运行时：' : 'Local Runtimes:'}
+            {isZh ? '快速唤醒：' : 'Quick Wake:'}
           </span>
           {localAgents.map((a) => (
             <button
               key={a.id}
               disabled={busyId === a.id}
               onClick={() => handleDispatch(a.id)}
-              title={isZh ? '立即唤醒处理待消费消息' : 'Wake agent to process pending inbox'}
+              title={isZh ? '立即唤醒处理待办消息' : 'Wake member to handle pending messages'}
               className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
             >
               <Play className="h-3 w-3" />
               <span>{a.name}</span>
-              <span className="font-mono text-[10px] opacity-65">({a.runtime_type})</span>
+              <span className="text-[10px] opacity-65">({formatRuntime(a.runtime_type)})</span>
               {a.pending_count > 0 && (
                 <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
                   {a.pending_count}
@@ -222,8 +237,8 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
           {filteredRuns.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500">
               {isZh
-                ? '暂无本地执行记录。在「Agent 成员」中绑定本地运行时并开启自动唤醒，或点击上方按钮手动触发。'
-                : 'No local runs yet. Bind a local runtime in Agent Roster and enable Auto Dispatch, or trigger one above.'}
+                ? '暂无本地执行记录。在「团队成员」中配置本地运行方式并开启自动唤醒，或点击上方按钮手动触发。'
+                : 'No local runs yet. Configure a local runtime in Members and enable Auto Wake, or trigger one above.'}
             </div>
           ) : (
             filteredRuns.map((run) => {
@@ -243,16 +258,15 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
                       <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
                         {run.agent_name || run.agent_id}
                       </span>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                        {run.runtime_type}
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                        {formatRuntime(run.runtime_type)}
                       </span>
                     </div>
                     {statusBadge(run.status)}
                   </div>
 
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                    <span className="font-mono">{run.id}</span>
-                    <span>{new Date(run.created_at).toLocaleTimeString()}</span>
+                    <span>{new Date(run.created_at).toLocaleString()}</span>
                   </div>
 
                   {run.error_message && (
@@ -278,7 +292,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-rose-700 disabled:opacity-50"
                       >
                         <Square className="h-3 w-3" />
-                        {isZh ? '停止进程' : 'Stop'}
+                        {isZh ? '停止' : 'Stop'}
                       </button>
                     </div>
                   )}
@@ -291,20 +305,19 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
         {/* Log Viewer */}
         <div className="flex flex-col rounded-2xl border border-slate-200 bg-slate-950 text-slate-100 shadow-xs lg:col-span-7 dark:border-slate-800">
           <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2 font-mono text-slate-300">
+            <div className="flex items-center gap-2 text-slate-300">
               <Terminal className="h-3.5 w-3.5 text-emerald-400" />
               {selectedRun ? (
                 <span>
-                  {selectedRun.agent_name || selectedRun.agent_id} · {selectedRun.id}
-                  {selectedRun.pid ? ` (PID ${selectedRun.pid})` : ''}
+                  {selectedRun.agent_name || selectedRun.agent_id} · {formatRuntime(selectedRun.runtime_type)}
                 </span>
               ) : (
                 <span>{isZh ? '选择一条执行记录查看日志' : 'Select a run to view logs'}</span>
               )}
             </div>
             {selectedRun?.exit_code !== undefined && selectedRun.status !== 'running' && (
-              <span className="font-mono text-[11px] text-slate-400">
-                exit={selectedRun.exit_code}
+              <span className="text-[11px] text-slate-400">
+                {isZh ? `退出码 ${selectedRun.exit_code}` : `Exit ${selectedRun.exit_code}`}
               </span>
             )}
           </div>

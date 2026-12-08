@@ -160,8 +160,8 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                     <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {ap.message.title || t('untitledMessage')}
                     </div>
-                    <span className="font-mono text-[11px] text-slate-400">
-                      #{ap.message.seq} · {ap.message.kind}
+                    <span className="rounded bg-slate-200/70 px-1.5 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {t(`kind_${ap.message.kind}` as TranslationKey) || ap.message.kind}
                     </span>
                   </div>
                   {ap.message.body && <MarkdownBody content={ap.message.body} />}

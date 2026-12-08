@@ -363,6 +363,7 @@ export const api = {
       file_ids?: string[];
       parent_id?: string;
       force_approval?: boolean;
+      approver_scope?: string;
       bypass_approval?: boolean;
     },
   ) => request<Message>(`/api/v1/teams/${teamId}/messages`, { method: 'POST', body: JSON.stringify(payload) }),

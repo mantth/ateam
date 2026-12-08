@@ -163,6 +163,7 @@ export function CollaborationFeed({
   const [attachedFileIds, setAttachedFileIds] = useState<string[]>([]);
   const [showVaultPicker, setShowVaultPicker] = useState(false);
   const [forceApproval, setForceApproval] = useState(false);
+  const [approverScope, setApproverScope] = useState('');
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -360,12 +361,14 @@ export function CollaborationFeed({
         file_ids: attachedFileIds.length > 0 ? attachedFileIds : undefined,
         parent_id: replyTo?.id || undefined,
         force_approval: forceApproval || undefined,
+        approver_scope: forceApproval && approverScope ? approverScope : undefined,
       });
       setTitle('');
       setBody('');
       setReplyTo(null);
       setAttachedFileIds([]);
       setForceApproval(false);
+      setApproverScope('');
       setMentionQuery(null);
       onRefresh();
     } catch (err) {
@@ -431,7 +434,8 @@ export function CollaborationFeed({
   };
 
   const handleDeleteMsg = async (msg: Message) => {
-    if (!confirm(t('confirmDeleteMsg', { seq: msg.seq }))) return;
+    const label = msg.title || msg.body.slice(0, 24) || t('untitledMessage');
+    if (!confirm(t('confirmDeleteMsg', { seq: msg.seq, title: label }))) return;
     setDeletingMsgId(msg.id);
     setError('');
     try {
@@ -470,15 +474,31 @@ export function CollaborationFeed({
     }
   };
 
+  const formatRoleLabel = (role?: string) => {
+    if (!role) return '';
+    if (role in ROLE_PRESETS) {
+      return t(`role_${role}` as TranslationKey);
+    }
+    return role;
+  };
+
+  const formatKindLabel = (k?: string) => {
+    if (!k) return '';
+    const key = `kind_${k}` as TranslationKey;
+    const translated = t(key);
+    return translated === key ? k : translated;
+  };
+
   const renderDeliveryChip = (d: Delivery) => {
     const info = DELIVERY_CLS[d.status] || {
       key: 'del_pending' as TranslationKey,
       cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
     };
+    const statusText = t(info.key);
     return (
       <span
         key={d.id}
-        title={d.ack_note ? `Note: ${d.ack_note}` : `${d.recipient_name || d.recipient_agent_id}: ${d.status}`}
+        title={d.ack_note ? `${d.recipient_name || d.recipient_agent_id}: ${d.ack_note}` : `${d.recipient_name || d.recipient_agent_id} · ${statusText}`}
         className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium ${info.cls}`}
       >
         {d.status === 'acked' ? (
@@ -489,7 +509,7 @@ export function CollaborationFeed({
           <AlertCircle className="h-2.5 w-2.5" />
         )}
         <span>{d.recipient_name || d.recipient_agent_id}</span>
-        <span className="opacity-75">· {t(info.key)}</span>
+        <span className="opacity-75">· {statusText}</span>
       </span>
     );
   };
@@ -505,7 +525,6 @@ export function CollaborationFeed({
             {isZh ? '成员' : 'Members'}:
           </span>
           {agents.map((a) => {
-            const isLocal = a.runtime_type && a.runtime_type !== 'external';
             const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
             return (
               <button
@@ -514,8 +533,8 @@ export function CollaborationFeed({
                 onClick={() => quickTargetAgent(a)}
                 title={
                   isZh
-                    ? `点击 @${a.name}（${isLocal ? `本地 ${a.runtime_type}` : '远程 MCP/CLI'}）`
-                    : `Click to target @${a.name} (${isLocal ? `local ${a.runtime_type}` : 'remote MCP/CLI'})`
+                    ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
+                    : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
                 }
                 className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition ${
                   isSelected
@@ -529,17 +548,6 @@ export function CollaborationFeed({
                   }`}
                 />
                 <span>{a.name}</span>
-                {isLocal && (
-                  <span className="rounded bg-indigo-100/80 px-1 font-mono text-[9px] text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300">
-                    {a.runtime_type === 'claude_code'
-                      ? 'claude'
-                      : a.runtime_type === 'codex'
-                        ? 'codex'
-                        : a.runtime_type === 'acp'
-                          ? 'acp'
-                          : 'cmd'}
-                  </span>
-                )}
               </button>
             );
           })}
@@ -553,7 +561,7 @@ export function CollaborationFeed({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isZh ? '检索消息...' : 'Search chat...'}
+              placeholder={isZh ? '搜索消息...' : 'Search chat...'}
               className="w-40 rounded-lg border border-slate-200 bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-indigo-500 sm:w-48 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
             />
             {searchQuery && (
@@ -618,7 +626,7 @@ export function CollaborationFeed({
         {searching && (
           <div className="flex items-center justify-center gap-1.5 py-2 text-xs text-slate-400">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            {isZh ? '检索中...' : 'Searching...'}
+            {isZh ? '搜索中...' : 'Searching...'}
           </div>
         )}
 
@@ -643,8 +651,7 @@ export function CollaborationFeed({
                 <div className="max-w-xl rounded-xl border border-slate-200/80 bg-white/80 px-3.5 py-2 text-center text-[11px] text-slate-600 shadow-2xs dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
                   <div className="flex items-center justify-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
                     <Cpu className="h-3 w-3 text-indigo-500" />
-                    <span>{msg.title || msg.kind}</span>
-                    <span className="font-mono text-[10px] opacity-60">#{msg.seq}</span>
+                    <span>{msg.title || formatKindLabel(msg.kind)}</span>
                   </div>
                   {msg.body && (
                     <div className="mt-1 text-left">
@@ -683,19 +690,11 @@ export function CollaborationFeed({
                   <span className="font-semibold text-slate-800 dark:text-slate-200">
                     {msg.sender_name}
                   </span>
-                  {msg.sender_role && (
+                  {msg.sender_role && !isHuman && (
                     <span className="rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      {msg.sender_role}
+                      {formatRoleLabel(msg.sender_role)}
                     </span>
                   )}
-                  {senderAgent && (
-                    <span className="rounded bg-indigo-50 px-1.5 py-0.2 font-mono text-[9px] text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
-                      {senderAgent.runtime_type && senderAgent.runtime_type !== 'external'
-                        ? senderAgent.runtime_type
-                        : 'MCP'}
-                    </span>
-                  )}
-                  <span className="font-mono text-[10px] opacity-65">#{msg.seq}</span>
                   <span className="text-[10px] opacity-65">
                     {new Date(msg.created_at).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -827,13 +826,21 @@ export function CollaborationFeed({
 
                 {/* Delivery Chips & Hover Actions Row */}
                 <div
-                  className={`mt-1 flex flex-wrap items-center gap-1.5 ${
-                    isHuman ? 'justify-end' : 'justify-start'
+                  className={`mt-1 flex items-center gap-1.5 ${
+                    isHuman ? 'flex-row-reverse' : 'flex-row'
                   }`}
                 >
-                  {msg.deliveries && msg.deliveries.map((d) => renderDeliveryChip(d))}
+                  {msg.deliveries && msg.deliveries.length > 0 && (
+                    <div
+                      className={`flex flex-wrap items-center gap-1.5 ${
+                        isHuman ? 'justify-end' : 'justify-start'
+                      }`}
+                    >
+                      {msg.deliveries.map((d) => renderDeliveryChip(d))}
+                    </div>
+                  )}
 
-                  <div className="inline-flex items-center gap-1 opacity-0 transition group-hover:opacity-100">
+                  <div className="pointer-events-none inline-flex shrink-0 items-center gap-1 opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100">
                     <button
                       type="button"
                       onClick={() => {
@@ -959,11 +966,8 @@ export function CollaborationFeed({
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-300">
                     <span>{run.agent_name || run.agent_id}</span>
-                    <span className="rounded bg-indigo-100 px-1.5 py-0.2 font-mono text-[10px] dark:bg-indigo-900/60">
-                      {run.runtime_type}
-                    </span>
                     <span className="text-[11px] font-normal opacity-80">
-                      {isZh ? '正在本地处理中...' : 'working locally...'}
+                      {isZh ? '正在处理中...' : 'working...'}
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -993,7 +997,7 @@ export function CollaborationFeed({
                   <div className="mt-2 max-h-48 overflow-y-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[10px] text-slate-200">
                     {chunks.slice(-40).map((c, idx) => (
                       <div key={idx} className={c.stream === 'stderr' ? 'text-rose-400' : ''}>
-                        [{c.stream}] {c.text}
+                        {c.text}
                       </div>
                     ))}
                   </div>
@@ -1048,7 +1052,7 @@ export function CollaborationFeed({
           <div className="mb-2 flex items-center justify-between rounded-lg border-l-2 border-indigo-500 bg-indigo-50/60 px-3 py-1.5 text-[11px] text-slate-700 dark:bg-indigo-950/30 dark:text-slate-300">
             <div className="truncate">
               <span className="font-semibold text-indigo-700 dark:text-indigo-300">
-                {isZh ? '回复' : 'Replying to'} {replyTo.sender_name} (#{replyTo.seq}):
+                {isZh ? '回复' : 'Replying to'} {replyTo.sender_name}:
               </span>{' '}
               {replyTo.title || replyTo.body}
             </div>
@@ -1077,7 +1081,7 @@ export function CollaborationFeed({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              @team
+              {isZh ? '全团队' : 'Everyone'}
             </button>
             <button
               type="button"
@@ -1088,7 +1092,7 @@ export function CollaborationFeed({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              {isZh ? '@指定 Agent' : '@Agents'}
+              {isZh ? '指定成员' : 'Members'}
             </button>
             <button
               type="button"
@@ -1099,7 +1103,7 @@ export function CollaborationFeed({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              {isZh ? '@按角色' : '@Role'}
+              {isZh ? '按角色' : 'Role'}
             </button>
           </div>
 
@@ -1133,13 +1137,13 @@ export function CollaborationFeed({
             >
               {availableRoles.map((r) => (
                 <option key={r} value={r}>
-                  @{r}
+                  {formatRoleLabel(r)}
                 </option>
               ))}
             </select>
           )}
 
-          <div className="ml-auto flex items-center gap-1.5">
+          <div className="ml-auto flex flex-wrap items-center gap-1.5">
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value)}
@@ -1166,8 +1170,13 @@ export function CollaborationFeed({
 
             <button
               type="button"
-              onClick={() => setForceApproval((v) => !v)}
-              title={isZh ? '强制进入审批队列' : 'Require approval before delivery'}
+              onClick={() => {
+                setForceApproval((v) => {
+                  if (v) setApproverScope('');
+                  return !v;
+                });
+              }}
+              title={isZh ? '发送前需要审批通过' : 'Require approval before delivery'}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
                 forceApproval
                   ? 'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
@@ -1177,6 +1186,21 @@ export function CollaborationFeed({
               <ShieldAlert className="h-3 w-3" />
               {isZh ? '需审批' : 'Approve'}
             </button>
+
+            {forceApproval && (
+              <select
+                value={approverScope}
+                onChange={(e) => setApproverScope(e.target.value)}
+                title={isZh ? '指定审批人范围' : 'Choose who can approve'}
+                className="rounded-lg border border-amber-300 bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+              >
+                <option value="">{isZh ? '默认（自动避开接收方自审）' : 'Default (no self-approval)'}</option>
+                <option value="human_only">{t('scope_human_only_label')}</option>
+                <option value="human_or_agent">{t('scope_human_or_agent_label')}</option>
+                <option value="any_member">{t('scope_any_member_label')}</option>
+                <option value="target_self">{t('scope_target_self_label')}</option>
+              </select>
+            )}
           </div>
         </div>
 

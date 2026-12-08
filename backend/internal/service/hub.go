@@ -725,17 +725,18 @@ func (h *Hub) DeleteFile(ctx context.Context, actor domain.Actor, teamID, fileID
 // ---------- Messaging, Routing & Approval Gate ----------
 
 type SendMessageInput struct {
-	TargetType      string         `json:"target_type"`      // "agent", "role", "team"
-	TargetAgentIDs  []string       `json:"target_agent_ids"` // IDs or names within team
-	TargetRole      string         `json:"target_role"`
-	Kind            string         `json:"kind"`
-	Title           string         `json:"title"`
-	Body            string         `json:"body"`
-	FileIDs         []string       `json:"file_ids"`
-	ParentID        string         `json:"parent_id"`
-	Metadata        map[string]any `json:"metadata"`
-	ForceApproval   bool           `json:"force_approval"`
-	BypassApproval  bool           `json:"bypass_approval"` // human-only override
+	TargetType     string         `json:"target_type"`      // "agent", "role", "team"
+	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
+	TargetRole     string         `json:"target_role"`
+	Kind           string         `json:"kind"`
+	Title          string         `json:"title"`
+	Body           string         `json:"body"`
+	FileIDs        []string       `json:"file_ids"`
+	ParentID       string         `json:"parent_id"`
+	Metadata       map[string]any `json:"metadata"`
+	ForceApproval  bool           `json:"force_approval"`
+	ApproverScope  string         `json:"approver_scope"`  // optional per-message override: human_only, human_or_agent, target_self, any_member
+	BypassApproval bool           `json:"bypass_approval"` // human-only override
 }
 
 func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string, in SendMessageInput) (*domain.Message, error) {
@@ -744,6 +745,9 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	}
 	if strings.TrimSpace(in.Body) == "" && strings.TrimSpace(in.Title) == "" && len(in.FileIDs) == 0 {
 		return nil, fmt.Errorf("%w: message body, title, or file_ids is required", ErrBadRequest)
+	}
+	if in.ApproverScope != "" && !domain.IsValidApproverScope(in.ApproverScope) {
+		return nil, fmt.Errorf("%w: approver_scope must be 'human_only', 'human_or_agent', 'target_self', or 'any_member'", ErrBadRequest)
 	}
 
 	targetType := in.TargetType
@@ -858,6 +862,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		if needsApproval {
 			status = domain.DeliveryAwaitingApproval
 			appID = "app_" + shortUUID()
+			effectiveScope := resolveApprovalScope(teamAgents, actor, rec, in.ForceApproval, in.ApproverScope)
 			approvals = append(approvals, domain.Approval{
 				ID:              appID,
 				TeamID:          teamID,
@@ -868,7 +873,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 				SenderName:      actor.Name,
 				TargetAgentID:   rec.ID,
 				TargetAgentName: rec.Name,
-				ApproverScope:   rec.ApproverScope,
+				ApproverScope:   effectiveScope,
 				Status:          domain.ApprovalPending,
 				CreatedAt:       now,
 				UpdatedAt:       now,
@@ -1595,6 +1600,52 @@ func extractEventDelivery(p any) (*domain.Delivery, bool) { return decodeEventPa
 func extractEventApproval(p any) (*domain.Approval, bool) { return decodeEventPayload[domain.Approval](p) }
 func extractEventFeedback(p any) (*domain.Feedback, bool) { return decodeEventPayload[domain.Feedback](p) }
 
+// resolveApprovalScope determines the effective approver_scope for a message approval.
+// When forceApproval is set without an explicit target_self override, target self-approval is
+// disallowed; if no other eligible agent reviewer exists in the team, scope escalates to human_only.
+func resolveApprovalScope(teamAgents []domain.Agent, sender domain.Actor, target domain.Agent, forceApproval bool, requestedScope string) string {
+	scope := strings.TrimSpace(requestedScope)
+	explicit := scope != ""
+	if !explicit {
+		scope = target.ApproverScope
+	}
+	if scope == "" {
+		scope = domain.ApproverScopeHumanOrAgent
+	}
+	// Forced approval should not silently allow the target agent to self-approve unless explicitly set to target_self.
+	if forceApproval && !explicit && scope == domain.ApproverScopeTargetSelf {
+		scope = domain.ApproverScopeHumanOrAgent
+	}
+	// If the scope relies on another agent reviewer (human_or_agent / any_member) but no other
+	// eligible agent exists (e.g., target itself is the only reviewer), escalate to human_only.
+	if scope == domain.ApproverScopeHumanOrAgent || scope == domain.ApproverScopeAnyMember {
+		if !hasOtherEligibleAgentApprover(teamAgents, sender, target.ID, scope) {
+			return domain.ApproverScopeHumanOnly
+		}
+	}
+	return scope
+}
+
+func hasOtherEligibleAgentApprover(teamAgents []domain.Agent, sender domain.Actor, targetAgentID, scope string) bool {
+	for _, a := range teamAgents {
+		if a.ID == targetAgentID {
+			continue
+		}
+		if !sender.IsHuman() && a.ID == sender.ID {
+			continue
+		}
+		if scope == domain.ApproverScopeAnyMember {
+			return true
+		}
+		for _, p := range a.Permissions {
+			if p == domain.PermApprovalReview {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // canReviewApproval evaluates flexible per-agent approval scope rules.
 func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {
 	if actor.IsHuman() {
@@ -1608,15 +1659,17 @@ func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {
 	case domain.ApproverScopeHumanOnly:
 		return false
 	case domain.ApproverScopeAnyMember:
-		// Any non-sender team member (including developers & target agent) can review and unlock.
-		return true
+		// Any non-sender, non-target team member can review and unlock.
+		// Target self-approval requires explicit target_self scope.
+		return actor.ID != ap.TargetAgentID
 	case domain.ApproverScopeTargetSelf:
-		// The target recipient agent itself, or any member with approval.review.
+		// The target recipient agent itself, or any other member with approval.review.
 		return actor.ID == ap.TargetAgentID || actor.HasPermission(domain.PermApprovalReview)
 	case domain.ApproverScopeHumanOrAgent, "":
-		return actor.HasPermission(domain.PermApprovalReview)
+		// Human or another team member (not the target itself) with approval.review.
+		return actor.ID != ap.TargetAgentID && actor.HasPermission(domain.PermApprovalReview)
 	default:
-		return actor.HasPermission(domain.PermApprovalReview)
+		return actor.ID != ap.TargetAgentID && actor.HasPermission(domain.PermApprovalReview)
 	}
 }
 

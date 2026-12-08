@@ -465,12 +465,6 @@ export default function App() {
               {lang === 'zh' ? '切换' : 'Switch'}
             </span>
           </button>
-          {health && (
-            <div className="flex items-center justify-between font-mono text-[10px]">
-              <span>DB: {health.db_driver}</span>
-              <span>Bus: {health.broker_backend}</span>
-            </div>
-          )}
           <button
             onClick={() => {
               setTokenDraft(getStoredToken());
@@ -492,11 +486,6 @@ export default function App() {
               <h1 className="truncate text-base font-bold text-slate-900 dark:text-slate-50">
                 {selectedTeam ? selectedTeam.name : t('selectOrCreateTeam')}
               </h1>
-              {selectedTeam && (
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                  {selectedTeam.id}
-                </span>
-              )}
             </div>
             {selectedTeam?.description && (
               <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">

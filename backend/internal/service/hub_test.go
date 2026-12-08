@@ -821,3 +821,112 @@ func TestDirectMessagePrivateVisibility(t *testing.T) {
 		t.Fatalf("expected human commander to see gatedDM approval in ListApprovals")
 	}
 }
+
+func TestForcedApprovalTargetSameAsReviewer(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "forced-approval.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "ReviewTeam"})
+	dev, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "dev-agent",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	reviewer1, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "reviewer-one",
+		Role:          domain.RoleReviewer,
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+
+	// Case 1: Only one reviewer in the team, and the forced-approval message targets reviewer1 itself.
+	// Should escalate to human_only; reviewer1 CANNOT self-approve, human CAN approve.
+	_, err := hub.SendMessage(ctx, agentActor(dev), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{reviewer1.ID},
+		Title:          "Critical change for sole reviewer",
+		Body:           "Please review",
+		ForceApproval:  true,
+	})
+	if err != nil {
+		t.Fatalf("send forced approval msg: %v", err)
+	}
+	apps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d", len(apps))
+	}
+	if apps[0].ApproverScope != domain.ApproverScopeHumanOnly {
+		t.Fatalf("expected escalated approver_scope=%s when target is the sole reviewer, got %s", domain.ApproverScopeHumanOnly, apps[0].ApproverScope)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(reviewer1), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for target reviewer self-approving without target_self, got %v", err)
+	}
+	if _, err := hub.ReviewApproval(ctx, humanActor(), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); err != nil {
+		t.Fatalf("human approval should succeed: %v", err)
+	}
+
+	// Case 2: Add a second reviewer. Forced approval to reviewer1 stays human_or_agent;
+	// reviewer1 still CANNOT self-approve, but reviewer2 CAN approve.
+	reviewer2, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "reviewer-two",
+		Role:          domain.RoleReviewer,
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+	_, err = hub.SendMessage(ctx, agentActor(dev), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{reviewer1.ID},
+		Title:          "Second review check",
+		Body:           "Needs another reviewer",
+		ForceApproval:  true,
+	})
+	if err != nil {
+		t.Fatalf("send second forced approval msg: %v", err)
+	}
+	apps2, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps2) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d", len(apps2))
+	}
+	if apps2[0].ApproverScope != domain.ApproverScopeHumanOrAgent {
+		t.Fatalf("expected approver_scope=%s when another reviewer exists, got %s", domain.ApproverScopeHumanOrAgent, apps2[0].ApproverScope)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(reviewer1), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for target reviewer self-approving under human_or_agent, got %v", err)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(reviewer2), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); err != nil {
+		t.Fatalf("other reviewer should be able to approve: %v", err)
+	}
+
+	// Case 3: Explicitly specifying approver_scope=target_self allows reviewer1 to self-approve.
+	_, err = hub.SendMessage(ctx, agentActor(dev), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{reviewer1.ID},
+		Title:          "Explicit target_self check",
+		Body:           "Target may self-accept",
+		ForceApproval:  true,
+		ApproverScope:  domain.ApproverScopeTargetSelf,
+	})
+	if err != nil {
+		t.Fatalf("send explicit target_self msg: %v", err)
+	}
+	apps3, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps3) != 1 || apps3[0].ApproverScope != domain.ApproverScopeTargetSelf {
+		t.Fatalf("expected 1 target_self approval, got %+v", apps3)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(reviewer1), team.ID, apps3[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); err != nil {
+		t.Fatalf("explicit target_self approval should allow target reviewer: %v", err)
+	}
+}
+
