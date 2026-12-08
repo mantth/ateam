@@ -38,16 +38,16 @@ func EnsureWorktree(ctx context.Context, repoDir, agentName string) (string, str
 	}
 
 	// Prune stale worktree metadata first.
-	_ = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "prune").Run()
+	_ = gitCommand(ctx, "-C", repoRoot, "worktree", "prune").Run()
 
 	// Check if branch already exists.
-	branchExists := exec.CommandContext(ctx, "git", "-C", repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+	branchExists := gitCommand(ctx, "-C", repoRoot, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
 
 	var cmd *exec.Cmd
 	if branchExists {
-		cmd = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "add", wtPath, branch)
+		cmd = gitCommand(ctx, "-C", repoRoot, "worktree", "add", wtPath, branch)
 	} else {
-		cmd = exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "add", "-b", branch, wtPath, "HEAD")
+		cmd = gitCommand(ctx, "-C", repoRoot, "worktree", "add", "-b", branch, wtPath, "HEAD")
 	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", "", fmt.Errorf("git worktree add failed: %w (%s)", err, strings.TrimSpace(string(out)))
@@ -76,7 +76,7 @@ func GetWorktreeStatus(ctx context.Context, repoDir, agentName string) (domain.W
 		return st, nil
 	}
 	st.Exists = true
-	if out, err := exec.CommandContext(ctx, "git", "-C", wtPath, "status", "--porcelain").Output(); err == nil {
+	if out, err := gitCommand(ctx, "-C", wtPath, "status", "--porcelain").Output(); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			if strings.TrimSpace(line) != "" {
 				st.DirtyFiles++
@@ -97,15 +97,21 @@ func RemoveWorktree(ctx context.Context, repoDir, agentName string) error {
 	if _, err := os.Stat(wtPath); os.IsNotExist(err) {
 		return nil
 	}
-	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "worktree", "remove", "--force", wtPath)
+	cmd := gitCommand(ctx, "-C", repoRoot, "worktree", "remove", "--force", wtPath)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("git worktree remove failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }
 
+func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	hideWindow(cmd)
+	return cmd
+}
+
 func gitRepoRoot(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel")
+	cmd := gitCommand(ctx, "-C", dir, "rev-parse", "--show-toplevel")
 	out, err := cmd.Output()
 	if err != nil {
 		return "", err
@@ -114,7 +120,7 @@ func gitRepoRoot(ctx context.Context, dir string) (string, error) {
 }
 
 func ensureGitExclude(ctx context.Context, repoRoot, pattern string) error {
-	cmd := exec.CommandContext(ctx, "git", "-C", repoRoot, "rev-parse", "--git-path", "info/exclude")
+	cmd := gitCommand(ctx, "-C", repoRoot, "rev-parse", "--git-path", "info/exclude")
 	out, err := cmd.Output()
 	if err != nil {
 		return err

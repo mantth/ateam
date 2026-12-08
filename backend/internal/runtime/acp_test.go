@@ -91,6 +91,7 @@ for raw in sys.stdin:
 
 func TestACPAdapterFullProtocolFlow(t *testing.T) {
 	adapter := NewACPAdapter()
+	defer adapter.Close()
 	var (
 		mu   sync.Mutex
 		logs []string
@@ -143,6 +144,32 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 	}
 	if !strings.Contains(joinedLogs, "stopReason=end_turn") {
 		t.Fatalf("expected stopReason log, got: %s", joinedLogs)
+	}
+
+	// Second turn on the same agent must reuse the warm ACP subprocess (identical PID & sessionId).
+	var logs2 []string
+	req2 := req
+	req2.RunID = "run_acp_2"
+	req2.Prompt = "follow-up check #43"
+	res2, err := adapter.Run(context.Background(), req2, nil, func(c LogChunk) {
+		mu.Lock()
+		logs2 = append(logs2, c.Text)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatalf("ACPAdapter.Run (2nd turn) failed: %v", err)
+	}
+	if res2.PID != res.PID || res2.PID == 0 {
+		t.Fatalf("expected warm ACP subprocess reuse with same PID (%d), got %d", res.PID, res2.PID)
+	}
+	if res2.SessionID != res.SessionID {
+		t.Fatalf("expected same sessionId %q, got %q", res.SessionID, res2.SessionID)
+	}
+	if !strings.Contains(res2.FinalOutput, "prompt=follow-up check #43") || strings.Contains(res2.FinalOutput, "fix bug #42") {
+		t.Fatalf("unexpected 2nd turn final output: %q", res2.FinalOutput)
+	}
+	if !strings.Contains(strings.Join(logs2, "\n"), "Reusing warm ACP session") {
+		t.Fatalf("expected warm session reuse log, got: %v", logs2)
 	}
 }
 

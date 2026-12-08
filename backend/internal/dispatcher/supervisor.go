@@ -133,6 +133,9 @@ func (s *Supervisor) Stop() {
 		close(ch)
 	}
 	s.wg.Wait()
+	if s.registry != nil {
+		s.registry.Close()
+	}
 }
 
 func (s *Supervisor) handleEvent(ctx context.Context, ev domain.Event) {

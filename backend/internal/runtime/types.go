@@ -171,6 +171,7 @@ func detectBinaryVersion(ctx context.Context, binary string, versionArgs ...stri
 	vCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(vCtx, resolved, versionArgs...)
+	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	ver := firstNonEmptyLine(string(out))
 	if err != nil && ver == "" {

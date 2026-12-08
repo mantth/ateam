@@ -8,6 +8,8 @@ import (
 	"time"
 )
 
+func hideWindow(_ *exec.Cmd) {}
+
 func configureProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }

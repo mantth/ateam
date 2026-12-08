@@ -14,18 +14,183 @@ import (
 	"github.com/songsong/ateam/backend/internal/domain"
 )
 
+const defaultACPIdleTTL = 15 * time.Minute
+
+type acpPooledSession struct {
+	key          string
+	agentKey     string
+	spawned      *acp.SpawnedClient
+	cancelProc   context.CancelFunc
+	sessionID    string
+	supportsHTTP bool
+	mcpCount     int
+
+	// Active turn sink (swapped atomically under sinkMu for each Run)
+	sinkMu      sync.Mutex
+	onLog       func(LogChunk)
+	finalOutput *strings.Builder
+
+	// Serializes turns on this persistent ACP process
+	turnMu   sync.Mutex
+	lastUsed time.Time
+}
+
+func (s *acpPooledSession) isAlive() bool {
+	if s == nil || s.spawned == nil {
+		return false
+	}
+	select {
+	case <-s.spawned.Done():
+		return false
+	default:
+		return true
+	}
+}
+
+func (s *acpPooledSession) setSink(onLog func(LogChunk), out *strings.Builder) {
+	s.sinkMu.Lock()
+	s.onLog = onLog
+	s.finalOutput = out
+	s.sinkMu.Unlock()
+}
+
+func (s *acpPooledSession) clearSink() {
+	s.sinkMu.Lock()
+	s.onLog = nil
+	s.finalOutput = nil
+	s.sinkMu.Unlock()
+}
+
+func (s *acpPooledSession) emitLog(stream, text string) {
+	if strings.TrimSpace(text) == "" {
+		return
+	}
+	s.sinkMu.Lock()
+	fn := s.onLog
+	s.sinkMu.Unlock()
+	if fn == nil {
+		return
+	}
+	fn(LogChunk{
+		Stream:    stream,
+		Text:      RedactTokens(text),
+		Timestamp: time.Now().UTC(),
+	})
+}
+
+func (s *acpPooledSession) appendOutput(text string) {
+	s.sinkMu.Lock()
+	if s.finalOutput != nil {
+		s.finalOutput.WriteString(RedactTokens(text))
+	}
+	s.sinkMu.Unlock()
+}
+
+func (s *acpPooledSession) shutdown() {
+	if s == nil {
+		return
+	}
+	s.clearSink()
+	if s.cancelProc != nil {
+		s.cancelProc()
+	}
+	if s.spawned != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = s.spawned.Shutdown(ctx)
+	}
+}
+
 // ACPAdapter drives any Agent Client Protocol (ACP v1) compatible coding agent
-// using github.com/mantth/go-acp.
-type ACPAdapter struct{}
+// using github.com/mantth/go-acp, reusing persistent agent processes & sessions
+// across messages to avoid cold-start overhead and repeated process spawns.
+type ACPAdapter struct {
+	mu       sync.Mutex
+	sessions map[string]*acpPooledSession
+	idleTTL  time.Duration
+	stopCh   chan struct{}
+	stopOnce sync.Once
+}
 
 func NewACPAdapter() *ACPAdapter {
-	return &ACPAdapter{}
+	a := &ACPAdapter{
+		sessions: make(map[string]*acpPooledSession),
+		idleTTL:  defaultACPIdleTTL,
+		stopCh:   make(chan struct{}),
+	}
+	go a.reapIdleLoop()
+	return a
 }
 
 func (a *ACPAdapter) Type() string  { return domain.RuntimeACP }
 func (a *ACPAdapter) Label() string { return "ACP Agent (Agent Client Protocol)" }
 func (a *ACPAdapter) Description() string {
 	return "Standard Agent Client Protocol (JSON-RPC 2.0 over stdio: Gemini CLI --acp, OpenCode acp, Claude/Codex ACP)"
+}
+
+// Close terminates all warm ACP subprocesses cleanly.
+func (a *ACPAdapter) Close() error {
+	a.stopOnce.Do(func() {
+		close(a.stopCh)
+	})
+	a.mu.Lock()
+	toClose := make([]*acpPooledSession, 0, len(a.sessions))
+	for k, s := range a.sessions {
+		toClose = append(toClose, s)
+		delete(a.sessions, k)
+	}
+	a.mu.Unlock()
+
+	for _, s := range toClose {
+		s.shutdown()
+	}
+	return nil
+}
+
+// EvictAgent closes and removes any cached ACP process for the given agent ID.
+func (a *ACPAdapter) EvictAgent(agentID string) {
+	a.mu.Lock()
+	s, ok := a.sessions[agentID]
+	if ok {
+		delete(a.sessions, agentID)
+	}
+	a.mu.Unlock()
+	if ok && s != nil {
+		s.shutdown()
+	}
+}
+
+func (a *ACPAdapter) reapIdleLoop() {
+	ticker := time.NewTicker(1 * time.Minute)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case <-ticker.C:
+			now := time.Now()
+			var expired []*acpPooledSession
+			a.mu.Lock()
+			for k, s := range a.sessions {
+				if !s.isAlive() {
+					delete(a.sessions, k)
+					continue
+				}
+				if s.turnMu.TryLock() {
+					idle := now.Sub(s.lastUsed) > a.idleTTL
+					s.turnMu.Unlock()
+					if idle {
+						delete(a.sessions, k)
+						expired = append(expired, s)
+					}
+				}
+			}
+			a.mu.Unlock()
+			for _, s := range expired {
+				s.shutdown()
+			}
+		}
+	}
 }
 
 func (a *ACPAdapter) Detect(ctx context.Context, binaryOverride string) domain.DetectedRuntime {
@@ -83,21 +248,133 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		}
 	}
 
-	var (
-		outputMu    sync.Mutex
-		finalOutput strings.Builder
-	)
-
-	emitLog := func(stream, text string) {
-		if onLog == nil || strings.TrimSpace(text) == "" {
-			return
-		}
-		onLog(LogChunk{
-			Stream:    stream,
-			Text:      RedactTokens(text),
-			Timestamp: time.Now().UTC(),
-		})
+	agentKey := strings.TrimSpace(req.Agent.ID)
+	if agentKey == "" {
+		agentKey = "anon:" + bin + "|" + cwd
 	}
+	poolKey := agentKey + "|" + bin + "|" + cwd + "|" + strings.Join(args, "\x00")
+
+	var finalOutput strings.Builder
+
+	sess, reused, err := a.acquireSession(ctx, req, agentKey, poolKey, bin, cwd, args, onLog, &finalOutput)
+	if err != nil {
+		return RunResult{ExitCode: -1}, err
+	}
+
+	sess.turnMu.Lock()
+	defer sess.turnMu.Unlock()
+
+	// Re-check liveness after acquiring turnMu in case process died while waiting.
+	if !sess.isAlive() {
+		a.evictIfSame(agentKey, sess)
+		sess, reused, err = a.acquireSession(ctx, req, agentKey, poolKey, bin, cwd, args, onLog, &finalOutput)
+		if err != nil {
+			return RunResult{ExitCode: -1}, err
+		}
+	}
+
+	sess.setSink(onLog, &finalOutput)
+	defer func() {
+		sess.lastUsed = time.Now()
+		sess.clearSink()
+	}()
+
+	pid := sess.spawned.PID()
+	if onStart != nil {
+		onStart(pid)
+	}
+
+	if reused {
+		sess.emitLog("system", fmt.Sprintf("Reusing warm ACP session (pid=%d, sessionId=%s)", pid, sess.sessionID))
+	} else {
+		sess.emitLog("system", fmt.Sprintf("ACP session established (pid=%d, sessionId=%s, mcp_http=%v, mcp_servers=%d)",
+			pid, sess.sessionID, sess.supportsHTTP, sess.mcpCount))
+	}
+
+	// Graceful session/cancel watcher
+	promptDone := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			if sess.sessionID != "" {
+				_ = sess.spawned.Cancel(sess.sessionID)
+			}
+		case <-promptDone:
+		}
+	}()
+
+	// Send session/prompt on the persistent ACP session.
+	promptResp, promptErr := sess.spawned.PromptText(ctx, sess.sessionID, req.Prompt)
+	close(promptDone)
+
+	sess.sinkMu.Lock()
+	outText := strings.TrimSpace(finalOutput.String())
+	sess.sinkMu.Unlock()
+
+	if promptErr != nil {
+		// Evict broken or canceled session so the next turn starts cleanly.
+		if !sess.isAlive() || ctx.Err() != nil {
+			a.evictIfSame(agentKey, sess)
+			go sess.shutdown()
+		}
+		if ctx.Err() != nil {
+			return RunResult{PID: pid, ExitCode: -1, SessionID: sess.sessionID, FinalOutput: outText}, ctx.Err()
+		}
+		return RunResult{PID: pid, ExitCode: -1, SessionID: sess.sessionID, FinalOutput: outText}, promptErr
+	}
+
+	if promptResp != nil && promptResp.StopReason != "" {
+		sess.emitLog("system", fmt.Sprintf("ACP turn finished (stopReason=%s)", promptResp.StopReason))
+		if promptResp.StopReason == acp.StopReasonCancelled {
+			return RunResult{PID: pid, ExitCode: -1, SessionID: sess.sessionID, FinalOutput: outText}, context.Canceled
+		}
+		if promptResp.StopReason == acp.StopReasonRefusal {
+			return RunResult{PID: pid, ExitCode: -1, SessionID: sess.sessionID, FinalOutput: outText}, fmt.Errorf("acp agent refused prompt (stopReason=refusal)")
+		}
+	}
+
+	return RunResult{
+		PID:         pid,
+		ExitCode:    0,
+		SessionID:   sess.sessionID,
+		FinalOutput: outText,
+	}, nil
+}
+
+func (a *ACPAdapter) evictIfSame(agentKey string, target *acpPooledSession) {
+	a.mu.Lock()
+	if cur, ok := a.sessions[agentKey]; ok && cur == target {
+		delete(a.sessions, agentKey)
+	}
+	a.mu.Unlock()
+}
+
+func (a *ACPAdapter) acquireSession(
+	ctx context.Context,
+	req RunRequest,
+	agentKey, poolKey, bin, cwd string,
+	args []string,
+	onLog func(LogChunk),
+	finalOutput *strings.Builder,
+) (*acpPooledSession, bool, error) {
+	a.mu.Lock()
+	if existing, ok := a.sessions[agentKey]; ok {
+		if existing.key == poolKey && existing.isAlive() {
+			a.mu.Unlock()
+			return existing, true, nil
+		}
+		// Config changed or process exited -> evict stale entry.
+		delete(a.sessions, agentKey)
+		go existing.shutdown()
+	}
+	a.mu.Unlock()
+
+	sess := &acpPooledSession{
+		key:      poolKey,
+		agentKey: agentKey,
+		lastUsed: time.Now(),
+	}
+	sess.setSink(onLog, finalOutput)
 
 	handler := acp.FuncClientHandler{
 		SessionUpdate: func(_ context.Context, note acp.SessionNotification) {
@@ -106,17 +383,15 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 			case acp.SessionUpdateAgentMessageChunk:
 				if u.Content != nil {
 					if u.Content.Text != "" {
-						outputMu.Lock()
-						finalOutput.WriteString(RedactTokens(u.Content.Text))
-						outputMu.Unlock()
-						emitLog("stdout", u.Content.Text)
+						sess.appendOutput(u.Content.Text)
+						sess.emitLog("stdout", u.Content.Text)
 					} else if u.Content.Type != "" && u.Content.Type != "text" {
-						emitLog("stdout", fmt.Sprintf("[%s]", u.Content.Type))
+						sess.emitLog("stdout", fmt.Sprintf("[%s]", u.Content.Type))
 					}
 				}
 			case acp.SessionUpdateAgentThoughtChunk:
 				if u.Content != nil && u.Content.Text != "" {
-					emitLog("stdout", "[thought] "+u.Content.Text)
+					sess.emitLog("stdout", "[thought] "+u.Content.Text)
 				}
 			case acp.SessionUpdateToolCall, acp.SessionUpdateToolCallUpdate:
 				label := u.Title
@@ -124,16 +399,16 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 					label = u.ToolCallID
 				}
 				if label != "" || u.Status != "" {
-					emitLog("stdout", fmt.Sprintf("[tool] %s (%s)", label, u.Status))
+					sess.emitLog("stdout", fmt.Sprintf("[tool] %s (%s)", label, u.Status))
 				}
 			case acp.SessionUpdatePlan:
-				emitLog("stdout", "[plan] updated execution plan")
+				sess.emitLog("stdout", "[plan] updated execution plan")
 			}
 		},
 		RequestPermission: func(_ context.Context, permReq acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
 			for _, opt := range permReq.Options {
 				if opt.Kind == acp.PermissionAllowOnce || opt.Kind == acp.PermissionAllowAlways {
-					emitLog("system", fmt.Sprintf("ACP permission auto-approved: %s (%s)", permReq.ToolCall.Title, opt.Name))
+					sess.emitLog("system", fmt.Sprintf("ACP permission auto-approved: %s (%s)", permReq.ToolCall.Title, opt.Name))
 					return acp.SelectPermission(opt.OptionID), nil
 				}
 			}
@@ -144,25 +419,21 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 		},
 	}
 
-	spawned, err := acp.SpawnClient(ctx, acp.SpawnOptions{
+	// Subprocess lifetime is managed by the pool (not the per-message ctx).
+	procCtx, procCancel := context.WithCancel(context.Background())
+	spawned, err := acp.SpawnClient(procCtx, acp.SpawnOptions{
 		Command:  bin,
 		Args:     args,
 		Dir:      cwd,
 		Env:      buildBaseEnv(req, ""),
-		OnStderr: func(line string) { emitLog("stderr", line) },
+		OnStderr: func(line string) { sess.emitLog("stderr", line) },
 	}, handler)
 	if err != nil {
-		return RunResult{}, err
+		procCancel()
+		return nil, false, err
 	}
-	pid := spawned.PID()
-	if onStart != nil {
-		onStart(pid)
-	}
-	defer func() {
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = spawned.Shutdown(shutdownCtx)
-	}()
+	sess.spawned = spawned
+	sess.cancelProc = procCancel
 
 	// 1. Initialize handshake
 	initCtx, initCancel := context.WithTimeout(ctx, 15*time.Second)
@@ -172,11 +443,14 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	})
 	initCancel()
 	if err != nil {
-		return RunResult{PID: pid, ExitCode: -1}, fmt.Errorf("acp initialize failed: %w", err)
+		sess.shutdown()
+		return nil, false, fmt.Errorf("acp initialize failed: %w", err)
 	}
 
 	supportsHTTPMCP := initResp.AgentCapabilities.SupportsHTTPMCP()
 	mcpServers := buildACPMCPServers(req, supportsHTTPMCP)
+	sess.supportsHTTP = supportsHTTPMCP
+	sess.mcpCount = len(mcpServers)
 
 	var systemPromptVal any
 	if initResp.AgentCapabilities.SupportsSystemPrompt() {
@@ -216,55 +490,19 @@ func (a *ACPAdapter) Run(ctx context.Context, req RunRequest, onStart func(pid i
 	}
 	sessCancel()
 	if sessErr != nil {
-		return RunResult{PID: pid, ExitCode: -1}, fmt.Errorf("acp session setup failed: %w", sessErr)
+		sess.shutdown()
+		return nil, false, fmt.Errorf("acp session setup failed: %w", sessErr)
 	}
+	sess.sessionID = sessionID
 
-	emitLog("system", fmt.Sprintf("ACP session established (sessionId=%s, mcp_http=%v, mcp_servers=%d)",
-		sessionID, supportsHTTPMCP, len(mcpServers)))
-
-	// Graceful session/cancel watcher
-	promptDone := make(chan struct{})
-	go func() {
-		select {
-		case <-ctx.Done():
-			if sessionID != "" {
-				_ = spawned.Cancel(sessionID)
-			}
-		case <-promptDone:
-		}
-	}()
-
-	// 3. session/prompt
-	promptResp, promptErr := spawned.PromptText(ctx, sessionID, req.Prompt)
-	close(promptDone)
-
-	outputMu.Lock()
-	outText := strings.TrimSpace(finalOutput.String())
-	outputMu.Unlock()
-
-	if promptErr != nil {
-		if ctx.Err() != nil {
-			return RunResult{PID: pid, ExitCode: -1, SessionID: sessionID, FinalOutput: outText}, ctx.Err()
-		}
-		return RunResult{PID: pid, ExitCode: -1, SessionID: sessionID, FinalOutput: outText}, promptErr
+	a.mu.Lock()
+	if prev, ok := a.sessions[agentKey]; ok && prev != sess {
+		go prev.shutdown()
 	}
+	a.sessions[agentKey] = sess
+	a.mu.Unlock()
 
-	if promptResp != nil && promptResp.StopReason != "" {
-		emitLog("system", fmt.Sprintf("ACP turn finished (stopReason=%s)", promptResp.StopReason))
-		if promptResp.StopReason == acp.StopReasonCancelled {
-			return RunResult{PID: pid, ExitCode: -1, SessionID: sessionID, FinalOutput: outText}, context.Canceled
-		}
-		if promptResp.StopReason == acp.StopReasonRefusal {
-			return RunResult{PID: pid, ExitCode: -1, SessionID: sessionID, FinalOutput: outText}, fmt.Errorf("acp agent refused prompt (stopReason=refusal)")
-		}
-	}
-
-	return RunResult{
-		PID:         pid,
-		ExitCode:    0,
-		SessionID:   sessionID,
-		FinalOutput: outText,
-	}, nil
+	return sess, false, nil
 }
 
 func buildACPMCPServers(req RunRequest, supportsHTTP bool) []acp.MCPServer {

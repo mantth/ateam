@@ -72,8 +72,8 @@ github.com/klauspost/cpuid/v2 v2.3.0 h1:S4CRMLnYUhGeDFDqkGriYKdfoFlDnMtqTiI/sFzh
 github.com/klauspost/cpuid/v2 v2.3.0/go.mod h1:hqwkgyIinND0mEev00jJYCxPNVRVXFQeu1XKlok6oO0=
 github.com/leodido/go-urn v1.4.0 h1:WT9HwE9SGECu3lg4d/dIA+jxlljEa1/ffXKmRjqdmIQ=
 github.com/leodido/go-urn v1.4.0/go.mod h1:bvxc+MVxLKB4z00jd1z+Dvzr47oO32F/QSNjSBOlFxI=
-github.com/mantth/go-acp v0.1.0 h1:YSmg34Smo4FnUDOg/20o5ypZMReWjh7YwBNFsJ4naFo=
-github.com/mantth/go-acp v0.1.0/go.mod h1:/9jz9hu8+xyTdjRFj14PyV3ETr7z+lDmwHehaw9IkOY=
+github.com/mantth/go-acp v0.1.1 h1:iUNNg1drStxNU37hobmVr/w6aOBn0hobY1Qdj/6kcpo=
+github.com/mantth/go-acp v0.1.1/go.mod h1:/9jz9hu8+xyTdjRFj14PyV3ETr7z+lDmwHehaw9IkOY=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=
 github.com/mattn/go-isatty v0.0.20/go.mod h1:W+V8PltTTMOvKvAeJH7IuucS94S2C6jfK/D7dTCTo3Y=
 github.com/modelcontextprotocol/go-sdk v1.9.0 h1:XVjBrIMg82x7ff2bqwSPgRThLp4TC1lGTX74Ofaie1g=
