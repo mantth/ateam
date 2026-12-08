@@ -63,6 +63,7 @@ func main() {
 	app := application.New(application.Options{
 		Name:        "ATeam",
 		Description: "Local Multi-Agent Collaboration Hub",
+		Icon:        appIconPNG,
 		Services: []application.Service{
 			application.NewService(nativeSvc),
 		},
@@ -105,6 +106,7 @@ func main() {
 
 	// System Tray for background operation & quick actions.
 	tray := app.SystemTray.New()
+	tray.SetIcon(trayIconPNG)
 	tray.SetTooltip("ATeam · Local Multi-Agent Hub (" + engine.BaseURL() + ")")
 	trayMenu := app.NewMenu()
 	trayMenu.Add("Show ATeam").OnClick(func(ctx *application.Context) {
