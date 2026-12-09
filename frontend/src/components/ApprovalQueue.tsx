@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { useConfirm } from '../contexts/ConfirmContext';
 import {
   CheckCircle2,
   XCircle,
@@ -64,6 +65,7 @@ const SOURCE_ICON = {
 
 export function ApprovalQueue({ team, approvals, groups, onRefresh }: Props) {
   const { t } = usePreferences();
+  const confirmDialog = useConfirm();
   const [filter, setFilter] = useState<'pending' | 'all'>('pending');
   const [sourceFilter, setSourceFilter] = useState('all');
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -157,7 +159,13 @@ export function ApprovalQueue({ team, approvals, groups, onRefresh }: Props) {
   };
 
   const handleDelete = async (ap: Approval) => {
-    if (!confirm(t('confirmDeleteApproval'))) return;
+    const confirmed = await confirmDialog({
+      title: t('deleteApproval'),
+      description: t('confirmDeleteApproval'),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusyId(ap.id);
     setError('');
     try {

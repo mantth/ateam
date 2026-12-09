@@ -17,6 +17,7 @@ import {
 import { api } from '../api/client';
 import type { Agent, AgentRun, RunLogChunk, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { RoleIcon } from './RoleIcon';
 
 interface Props {
@@ -43,6 +44,7 @@ export function AgentRunsPanel({
   onOpenTerminal,
 }: Props) {
   const { lang, t } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const [selectedRunId, setSelectedRunId] = useState<string>('');
@@ -114,7 +116,13 @@ export function AgentRunsPanel({
 
   const handleDelete = async (run: AgentRun) => {
     if (run.status === 'running') return;
-    if (!window.confirm(t('runDeleteConfirm'))) return;
+    const confirmed = await confirmDialog({
+      title: t('runDelete'),
+      description: t('runDeleteConfirm'),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusyId(run.id);
     setError('');
     try {

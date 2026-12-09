@@ -14,6 +14,7 @@ import {
 import { api } from '../api/client';
 import type { ArtifactFile, Feedback, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import { CodeDocRenderer } from './CodeDocRenderer';
 
 interface Props {
@@ -24,6 +25,7 @@ interface Props {
 
 export function FileVault({ team, files, onRefresh }: Props) {
   const { t } = usePreferences();
+  const confirmDialog = useConfirm();
 
   const [selected, setSelected] = useState<ArtifactFile | null>(null);
   const [previewText, setPreviewText] = useState<string>('');
@@ -130,7 +132,13 @@ export function FileVault({ team, files, onRefresh }: Props) {
   };
 
   const handleDeleteFile = async (f: ArtifactFile) => {
-    if (!confirm(t('confirmDeleteFile', { name: f.name, version: f.version }))) return;
+    const confirmed = await confirmDialog({
+      title: t('deleteFile'),
+      description: t('confirmDeleteFile', { name: f.name, version: f.version }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setDeletingId(f.id);
     setError('');
     try {

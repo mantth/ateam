@@ -38,6 +38,7 @@ import {
 import type { DetectedRuntime, HealthInfo, IDEClientInfo } from '../types';
 import { sidebarPanels } from '../sidebar/registry';
 import { usePreferences, type SendShortcut } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 
 interface Props {
   health: HealthInfo | null;
@@ -62,6 +63,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
     showAllSidebarPanels,
     t,
   } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
   const desktop = getDesktopInfo();
   const enabledPanelCount = sidebarPanels.filter(
@@ -193,16 +195,16 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
     }
   };
 
-  const handleDeleteProfile = (p: ServerProfile) => {
-    if (
-      !confirm(
-        isZh
-          ? `确定移除远程后端配置「${p.name}」吗？`
-          : `Remove remote server profile "${p.name}"?`,
-      )
-    ) {
-      return;
-    }
+  const handleDeleteProfile = async (p: ServerProfile) => {
+    const confirmed = await confirmDialog({
+      title: isZh ? '移除后端配置' : 'Remove Server Profile',
+      description: isZh
+        ? `确定移除远程后端配置「${p.name}」吗？`
+        : `Remove remote server profile "${p.name}"?`,
+      confirmLabel: isZh ? '移除' : 'Remove',
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     const next = profiles.filter((x) => x.id !== p.id);
     saveServerProfiles(next);
     setProfiles(next);

@@ -3,6 +3,7 @@ import { Check, Loader2, Search, Trash2, Users, X } from 'lucide-react';
 import { api } from '../api/client';
 import { ROLE_PRESETS, type Agent, type ChatGroup, type Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import type { TranslationKey } from '../i18n/translations';
 import { EntityAvatar } from './EntityAvatar';
 import { RoleIcon } from './RoleIcon';
@@ -18,6 +19,7 @@ interface Props {
 
 export function ChatGroupModal({ team, agents, group = null, onClose, onSaved, onDeleted }: Props) {
   const { lang, t } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const [name, setName] = useState(group?.name || '');
@@ -89,7 +91,13 @@ export function ChatGroupModal({ team, agents, group = null, onClose, onSaved, o
 
   const handleDelete = async () => {
     if (!group || busy) return;
-    if (!window.confirm(t('groupDeleteConfirm', { name: group.name }))) return;
+    const confirmed = await confirmDialog({
+      title: t('groupDelete'),
+      description: t('groupDeleteConfirm', { name: group.name }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusy(true);
     setError('');
     try {

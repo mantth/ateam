@@ -39,6 +39,7 @@ import {
   type TeamRole,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
@@ -144,6 +145,7 @@ export function CollaborationFeed({
   onRefresh,
 }: Props) {
   const { lang, sendShortcut, t } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const availableRoles = useMemo(
@@ -608,7 +610,13 @@ export function CollaborationFeed({
 
   const handleDeleteMsg = async (msg: Message) => {
     const label = msg.title || msg.body.slice(0, 24) || t('untitledMessage');
-    if (!confirm(t('confirmDeleteMsg', { seq: msg.seq, title: label }))) return;
+    const confirmed = await confirmDialog({
+      title: t('deleteMessage'),
+      description: t('confirmDeleteMsg', { seq: msg.seq, title: label }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setDeletingMsgId(msg.id);
     setError('');
     try {

@@ -32,6 +32,7 @@ import {
   type TeamRole,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 import type { TranslationKey } from '../i18n/translations';
 import { ConnectModal } from './ConnectModal';
 import { LocalRuntimeModal } from './LocalRuntimeModal';
@@ -50,6 +51,7 @@ interface Props {
 
 export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Props) {
   const { lang, t } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const [showCreate, setShowCreate] = useState(false);
@@ -195,7 +197,13 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
   };
 
   const handleDeleteRoleTemplate = async (r: TeamRole) => {
-    if (!confirm(t('confirmDeleteRole', { name: r.name }))) return;
+    const confirmed = await confirmDialog({
+      title: isZh ? '删除角色模板' : 'Delete Role Template',
+      description: t('confirmDeleteRole', { name: r.name }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setError('');
     try {
       await api.deleteRole(team.id, r.id);
@@ -300,7 +308,13 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
   };
 
   const handleRotateToken = async (agent: Agent) => {
-    if (!confirm(t('confirmRotateToken', { name: agent.name }))) return;
+    const confirmed = await confirmDialog({
+      title: isZh ? '重置访问凭据' : 'Reset Access Token',
+      description: t('confirmRotateToken', { name: agent.name }),
+      confirmLabel: t('dialogConfirm'),
+      tone: 'warning',
+    });
+    if (!confirmed) return;
     setBusyId(agent.id);
     try {
       const updated = await api.rotateAgentToken(team.id, agent.id);
@@ -314,7 +328,13 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
   };
 
   const handleDelete = async (agent: Agent) => {
-    if (!confirm(t('confirmDeleteAgent', { name: agent.name }))) return;
+    const confirmed = await confirmDialog({
+      title: isZh ? '移除团队成员' : 'Remove Team Member',
+      description: t('confirmDeleteAgent', { name: agent.name }),
+      confirmLabel: t('removeAgent'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     setBusyId(agent.id);
     try {
       await api.deleteAgent(team.id, agent.id);

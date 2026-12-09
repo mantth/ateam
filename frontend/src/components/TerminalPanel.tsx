@@ -20,6 +20,7 @@ import type {
   TerminalServerEvent,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { useConfirm } from '../contexts/ConfirmContext';
 
 interface Props {
   team: Team;
@@ -110,6 +111,7 @@ export function TerminalPanel({
   compact = false,
 }: Props) {
   const { lang, theme, t } = usePreferences();
+  const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const localAgents = useMemo(
@@ -326,8 +328,14 @@ export function TerminalPanel({
     send({ type: 'restart', cols, rows });
   };
 
-  const stopTerminal = () => {
-    if (!window.confirm(t('terminalConfirmStop'))) return;
+  const stopTerminal = async () => {
+    const confirmed = await confirmDialog({
+      title: isZh ? '停止终端进程' : 'Stop Terminal Process',
+      description: t('terminalConfirmStop'),
+      confirmLabel: t('terminalStop'),
+      tone: 'warning',
+    });
+    if (!confirmed) return;
     send({ type: 'stop' });
   };
 

@@ -3,11 +3,14 @@ import { createRoot } from 'react-dom/client';
 import './index.css';
 import App from './App';
 import { AppPreferencesProvider } from './contexts/AppPreferencesContext';
+import { ConfirmProvider } from './contexts/ConfirmContext';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <AppPreferencesProvider>
-      <App />
+      <ConfirmProvider>
+        <App />
+      </ConfirmProvider>
     </AppPreferencesProvider>
   </StrictMode>,
 );
