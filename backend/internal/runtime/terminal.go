@@ -502,7 +502,14 @@ func (m *TerminalManager) spawn(agent domain.Agent, cols, rows int) (*terminalSe
 	}
 	_ = p.Resize(cols, rows)
 
-	cmd := p.Command(bin, args...)
+	cmd, err := preparePTYCommand(p, workDir, bin, args)
+	if err != nil {
+		_ = p.Close()
+		if cleanup != nil {
+			cleanup()
+		}
+		return nil, TerminalStatus{}, fmt.Errorf("start terminal process: %w", err)
+	}
 	cmd.Env = ensureTerminalEnv(env)
 	cmd.Dir = workDir
 	if err := cmd.Start(); err != nil {
