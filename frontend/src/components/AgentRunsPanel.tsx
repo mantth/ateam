@@ -159,24 +159,19 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
   return (
     <div className="space-y-5">
       {/* Header & Quick Manual Dispatch */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
-            <Terminal className="h-4 w-4 text-indigo-500" />
+            <Terminal className="h-4 w-4 text-slate-400" />
             {isZh ? '本地执行记录' : 'Local Runs'}
           </h2>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-            {isZh
-              ? '查看本地成员的运行状态与输出日志，也可手动唤醒处理待办消息。'
-              : 'Inspect local member execution status and logs, or wake a member manually.'}
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={filterAgentId}
             onChange={(e) => setFilterAgentId(e.target.value)}
-            className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
           >
             <option value="all">{isZh ? '全部成员' : 'All Members'}</option>
             {agents.map((a) => (
@@ -188,7 +183,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
 
           <button
             onClick={onRefresh}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
           >
             <RefreshCw className="h-3.5 w-3.5" />
             {isZh ? '刷新' : 'Refresh'}
@@ -198,8 +193,8 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
 
       {/* Local Agent Quick Wake Bar */}
       {localAgents.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 dark:border-indigo-900/40 dark:bg-indigo-950/20">
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl bg-white px-4 py-3 dark:bg-slate-900">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
             <Cpu className="h-3.5 w-3.5" />
             {isZh ? '快速唤醒：' : 'Quick Wake:'}
           </span>
@@ -209,11 +204,11 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
               disabled={busyId === a.id}
               onClick={() => handleDispatch(a.id)}
               title={isZh ? '立即唤醒处理待办消息' : 'Wake member to handle pending messages'}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 shadow-2xs transition hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
               <Play className="h-3 w-3" />
               <span>{a.name}</span>
-              <span className="text-[10px] opacity-65">({formatRuntime(a.runtime_type)})</span>
+              <span className="text-[10px] opacity-65">· {formatRuntime(a.runtime_type)}</span>
               {a.pending_count > 0 && (
                 <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
                   {a.pending_count}
@@ -225,7 +220,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
       )}
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+        <div className="rounded-xl border border-transparent bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/40 dark:text-rose-300">
           {error}
         </div>
       )}
@@ -235,7 +230,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
         {/* Run List */}
         <div className="space-y-2 lg:col-span-5">
           {filteredRuns.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-200 bg-white p-8 text-center text-xs text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-500">
+            <div className="rounded-2xl border border-dashed border-transparent bg-white p-8 text-center text-xs text-slate-400 dark:border-transparent dark:bg-slate-900 dark:text-slate-500">
               {isZh
                 ? '暂无本地执行记录。在「团队成员」中配置本地运行方式并开启自动唤醒，或点击上方按钮手动触发。'
                 : 'No local runs yet. Configure a local runtime in Members and enable Auto Wake, or trigger one above.'}
@@ -249,8 +244,8 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
                   onClick={() => setSelectedRunId(run.id)}
                   className={`cursor-pointer rounded-2xl border p-3.5 transition ${
                     active
-                      ? 'border-indigo-500 bg-indigo-50/40 shadow-xs dark:border-indigo-500/80 dark:bg-indigo-950/30'
-                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700'
+                      ? 'border-transparent bg-indigo-50/40 dark:border-transparent dark:bg-indigo-950/30'
+                      : 'border-transparent bg-white hover:border-transparent dark:border-transparent dark:bg-slate-900 dark:hover:border-transparent'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -303,8 +298,8 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
         </div>
 
         {/* Log Viewer */}
-        <div className="flex flex-col rounded-2xl border border-slate-200 bg-slate-950 text-slate-100 shadow-xs lg:col-span-7 dark:border-slate-800">
-          <div className="flex items-center justify-between border-b border-slate-800 px-4 py-2.5 text-xs">
+        <div className="flex flex-col rounded-2xl border border-transparent bg-slate-950 text-slate-100 lg:col-span-7 dark:border-transparent">
+          <div className="flex items-center justify-between border-b border-transparent px-4 py-2.5 text-xs">
             <div className="flex items-center gap-2 text-slate-300">
               <Terminal className="h-3.5 w-3.5 text-emerald-400" />
               {selectedRun ? (
@@ -353,7 +348,7 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
                   ))}
                 {!persistedLogs && currentLiveChunks.length === 0 && (
                   <div className="text-slate-500">
-                    {isZh ? '（暂无输出）' : '(No output yet)'}
+                    {isZh ? '暂无输出' : 'No output yet'}
                   </div>
                 )}
                 <div ref={logEndRef} />

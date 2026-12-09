@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import {
-  Bot,
   KeyRound,
   Plug,
   Plus,
@@ -33,6 +32,7 @@ import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { ConnectModal } from './ConnectModal';
 import { LocalRuntimeModal } from './LocalRuntimeModal';
+import { EntityAvatar } from './EntityAvatar';
 
 const CUSTOM_ROLE_SENTINEL = '__custom__';
 
@@ -325,23 +325,22 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
           <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
             {t('rosterTitle')}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{t('rosterSubtitle')}</p>
         </div>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setShowRolesPanel((v) => !v)}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-medium transition ${
               showRolesPanel
-                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                ? 'border-transparent bg-indigo-50 text-indigo-700 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300'
+                : 'border-transparent bg-white text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
             }`}
           >
             <Tags className="h-3.5 w-3.5" />
-            {t('manageRolesBtn')} ({roles.length})
+            {t('manageRolesBtn')}
           </button>
           <button
             onClick={() => setShowCreate((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white shadow-xs transition hover:bg-indigo-700"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-700"
           >
             <Plus className="h-4 w-4" />
             {t('registerAgentBtn')}
@@ -350,14 +349,14 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+        <div className="rounded-xl border border-transparent bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300">
           {error}
         </div>
       )}
 
       {/* Team Custom Role Templates Manager */}
       {showRolesPanel && (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="rounded-2xl border border-transparent bg-white p-5 space-y-4 dark:border-transparent dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -381,11 +380,11 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               {roles.map((r) => (
                 <div
                   key={r.id}
-                  className="flex flex-col justify-between rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 dark:border-slate-800 dark:bg-slate-800/50"
+                  className="flex flex-col justify-between rounded-xl border border-transparent bg-slate-50/70 p-3.5 dark:border-transparent dark:bg-slate-800/50"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-mono text-xs font-semibold text-indigo-700 dark:text-indigo-400">
+                      <div className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
                         {r.name}
                       </div>
                       {r.description && (
@@ -415,7 +414,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     {r.permissions.map((p) => (
                       <span
                         key={p}
-                        className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 border border-slate-200 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                        className="rounded bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 border border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
                       >
                         {p}
                       </span>
@@ -425,7 +424,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               ))}
             </div>
           ) : (
-            <div className="rounded-xl border border-dashed border-slate-200 px-4 py-4 text-center text-xs text-slate-400 dark:border-slate-800">
+            <div className="rounded-xl border border-dashed border-transparent px-4 py-4 text-center text-xs text-slate-400 dark:border-transparent">
               {t('noCustomRolesYet')}
             </div>
           )}
@@ -433,7 +432,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
           {/* Create / Edit Role Template Form */}
           <form
             onSubmit={handleSaveRoleTemplate}
-            className="rounded-xl border border-indigo-100 bg-indigo-50/30 p-4 space-y-3 dark:border-indigo-900/50 dark:bg-indigo-950/20"
+            className="rounded-xl border border-transparent bg-indigo-50/30 p-4 space-y-3 dark:border-transparent dark:bg-indigo-950/20"
           >
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
               <div>
@@ -445,7 +444,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   value={tplName}
                   onChange={(e) => setTplName(e.target.value)}
                   placeholder={t('roleNamePlaceholder')}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="w-full rounded-lg border border-transparent bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
               <div>
@@ -456,7 +455,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   value={tplDesc}
                   onChange={(e) => setTplDesc(e.target.value)}
                   placeholder={t('roleDescPlaceholder')}
-                  className="w-full rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="w-full rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
             </div>
@@ -471,8 +470,8 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     onClick={() => togglePerm(tplPerms, setTplPerms, p.key)}
                     className={`rounded-lg border px-2.5 py-1 text-xs transition ${
                       active
-                        ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-600 dark:bg-indigo-950/70 dark:text-indigo-300'
-                        : 'border-slate-200 bg-white text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400'
+                        ? 'border-transparent bg-indigo-50 font-medium text-indigo-700 dark:border-transparent dark:bg-indigo-950/70 dark:text-indigo-300'
+                        : 'border-transparent bg-white text-slate-500 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-400'
                     }`}
                   >
                     {permLabel(p.key)}
@@ -511,7 +510,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
       {showCreate && (
         <form
           onSubmit={handleCreate}
-          className="rounded-2xl border border-indigo-200 bg-white p-5 shadow-xs space-y-4 dark:border-indigo-900/70 dark:bg-slate-900"
+          className="rounded-2xl border border-transparent bg-white p-5 space-y-4 dark:border-transparent dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -535,7 +534,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder={t('agentNamePlaceholder')}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
             <div>
@@ -545,7 +544,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               <select
                 value={roleChoice}
                 onChange={(e) => handleRoleChoiceChange(e.target.value)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               >
                 <optgroup label={t('builtinGroup')}>
                   {Object.keys(ROLE_PRESETS).map((k) => (
@@ -572,7 +571,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   value={customRoleName}
                   onChange={(e) => setCustomRoleName(e.target.value)}
                   placeholder={t('customRoleInputPlaceholder')}
-                  className="mt-2 w-full rounded-lg border border-indigo-300 bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-indigo-500 dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="mt-2 w-full rounded-lg border border-transparent bg-white px-3 py-1.5 font-mono text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                 />
               )}
             </div>
@@ -583,7 +582,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               <select
                 value={approvalMode}
                 onChange={(e) => setApprovalMode(e.target.value as ApprovalMode)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               >
                 <option value="auto">{t('modeAutoOption')}</option>
                 <option value="require_approval">{t('modeRequireOption')}</option>
@@ -600,7 +599,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t('agentDescPlaceholder')}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
             <div>
@@ -610,7 +609,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               <select
                 value={approverScope}
                 onChange={(e) => setApproverScope(e.target.value as ApproverScope)}
-                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               >
                 {APPROVER_SCOPE_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -635,8 +634,8 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     onClick={() => togglePerm(perms, setPerms, p.key)}
                     className={`rounded-lg border px-2.5 py-1 text-xs transition ${
                       active
-                        ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
-                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                        ? 'border-transparent bg-indigo-50 font-medium text-indigo-700 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : 'border-transparent bg-slate-50 text-slate-500 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
                     }`}
                   >
                     {permLabel(p.key)}
@@ -666,20 +665,17 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
           return (
             <div
               key={agent.id}
-              className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-slate-700"
+              className="flex flex-col justify-between rounded-2xl border border-transparent bg-white p-5 transition hover:border-transparent dark:border-transparent dark:bg-slate-900 dark:hover:border-transparent"
             >
               <div>
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200">
-                      <Bot className="h-5 w-5" />
-                      <span
-                        title={agent.online ? t('online') : t('offlineTip')}
-                        className={`absolute -right-0.5 -top-0.5 h-3 w-3 rounded-full ring-2 ring-white dark:ring-slate-900 ${
-                          agent.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
-                        }`}
-                      />
-                    </div>
+                    <EntityAvatar
+                      id={agent.id}
+                      name={agent.name}
+                      online={agent.online}
+                      size="md"
+                    />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -700,7 +696,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                             <select
                               value={editAgentRoleVal}
                               onChange={(e) => setEditAgentRoleVal(e.target.value)}
-                              className="rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 text-[11px] outline-none dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                              className="rounded-md border border-transparent bg-white px-1.5 py-0.5 text-[11px] outline-none dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                             >
                               <optgroup label={t('builtinGroup')}>
                                 {Object.keys(ROLE_PRESETS).map((k) => (
@@ -725,7 +721,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                                 value={editAgentRoleCustom}
                                 onChange={(e) => setEditAgentRoleCustom(e.target.value)}
                                 placeholder="qa / devops"
-                                className="w-24 rounded-md border border-indigo-300 bg-white px-1.5 py-0.5 font-mono text-[11px] outline-none dark:border-indigo-700 dark:bg-slate-800 dark:text-slate-100"
+                                className="w-24 rounded-md border border-transparent bg-white px-1.5 py-0.5 font-mono text-[11px] outline-none dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                               />
                             )}
                             <button
@@ -763,7 +759,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   <button
                     onClick={() => setConnectAgent(agent)}
                     title={t('connectMcpCliTip')}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
                   >
                     <Plug className="h-3.5 w-3.5" />
                     {t('connectMcpCli')}
@@ -772,16 +768,16 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
 
                 {/* Live Durable Queue Metrics */}
                 <div className="mt-4 grid grid-cols-2 gap-2.5">
-                  <div className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3 py-2 dark:border-transparent dark:bg-slate-800/50">
                     <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                      <Inbox className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+                      <Inbox className="h-3.5 w-3.5 text-slate-400" />
                       {t('pendingInboxLabel')}
                     </span>
                     <span className="font-mono text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {agent.pending_count}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-800/50">
+                  <div className="flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3 py-2 dark:border-transparent dark:bg-slate-800/50">
                     <span className="inline-flex items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
                       <Clock className="h-3.5 w-3.5 text-amber-500 dark:text-amber-400" />
                       {t('awaitingApprovalLabel')}
@@ -793,12 +789,12 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 </div>
 
                 {/* Local Runtime Binding Bar */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
                   <div className="flex items-center gap-2 min-w-0">
-                    <Cpu className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
+                    <Cpu className="h-4 w-4 shrink-0 text-slate-400" />
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
-                        <span>{isZh ? '运行方式' : 'Runtime'}:</span>
+                        <span>{isZh ? '运行方式' : 'Runtime'}</span>
                         <span className="rounded bg-indigo-100/80 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
                           {agent.runtime_type === 'claude_code'
                             ? 'Claude Code'
@@ -842,7 +838,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     )}
                     <button
                       onClick={() => setRuntimeAgent(agent)}
-                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      className="rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
                       {isZh ? '配置' : 'Configure'}
                     </button>
@@ -850,7 +846,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 </div>
 
                 {/* Agent-level Collaboration Policy Switch */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2.5 dark:border-transparent dark:bg-slate-800/40">
                   <div className="flex items-center gap-2">
                     {isAuto ? (
                       <Zap className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
@@ -872,7 +868,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                         disabled={busyId === agent.id}
                         value={agent.approver_scope}
                         onChange={(e) => handleChangeScope(agent, e.target.value as ApproverScope)}
-                        className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        className="rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
                       >
                         {APPROVER_SCOPE_OPTIONS.map((opt) => (
                           <option key={opt.value} value={opt.value}>
@@ -896,10 +892,10 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 </div>
 
                 {/* Per-Project Strict FIFO Toggle & Risk Notice */}
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-800/40">
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
-                      <span>{isZh ? '按项目严格顺序处理（FIFO）' : 'Per-Project Strict Order (FIFO)'}</span>
+                      <span>{isZh ? '项目顺序处理' : 'Project ordering'}</span>
                       <span
                         className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
                           agent.strict_fifo !== false
@@ -919,11 +915,11 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
                       {agent.strict_fifo !== false
                         ? isZh
-                          ? '同项目严格按序逐条处理。风险提示：队头消息处于待审批、退回修改或处理中时，会阻塞同项目后续消息（不同项目互不影响）。'
-                          : 'Strictly processes one message at a time per project. Risk: a pending approval, revision, or stuck item blocks later messages in the same project.'
+                          ? '同一项目的消息逐条处理'
+                          : 'Process messages one at a time within each project'
                         : isZh
-                          ? '允许跳过前序或并发消费，避免队头阻塞。风险提示：存在上下游依赖的消息可能被乱序处理。'
-                          : 'Allows out-of-order or concurrent consumption to avoid head-of-line blocking. Risk: dependent messages may execute out of sequence.'}
+                          ? '允许同项目消息并发处理'
+                          : 'Allow concurrent processing within each project'}
                     </div>
                   </div>
                   <button
@@ -951,7 +947,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                   <div className="flex items-center justify-between">
                     <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       <Shield className="h-3 w-3" />
-                      {t('permsCountLabel')} ({agent.permissions.length})
+                      {t('permsCountLabel')}
                     </span>
                     <button
                       onClick={() => setEditingPermsId(isExpanded ? null : agent.id)}
@@ -972,8 +968,8 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                               onClick={() => handleToggleAgentPerm(agent, p.key)}
                               className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
                                 has
-                                  ? 'border-indigo-300 bg-indigo-50 font-medium text-indigo-700 dark:border-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300'
-                                  : 'border-slate-200 bg-white text-slate-400 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                                  ? 'border-transparent bg-indigo-50 font-medium text-indigo-700 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300'
+                                  : 'border-transparent bg-white text-slate-400 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
                               }`}
                             >
                               {has ? '✓ ' : '+ '}
@@ -993,7 +989,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 </div>
               </div>
 
-              <div className="mt-4 flex items-center justify-end gap-3 border-t border-slate-100 pt-3 text-[11px] text-slate-400 dark:border-slate-800">
+              <div className="mt-4 flex items-center justify-end gap-3 border-t border-transparent pt-3 text-[11px] text-slate-400 dark:border-transparent">
                 <button
                   onClick={() => handleRotateToken(agent)}
                   className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200"
@@ -1014,7 +1010,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
         })}
 
         {agents.length === 0 && (
-          <div className="col-span-full rounded-2xl border border-dashed border-slate-300 bg-white p-10 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+          <div className="col-span-full rounded-2xl border border-dashed border-transparent bg-white p-10 text-center text-sm text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
             {t('noAgentsYet')}
           </div>
         )}

@@ -7,8 +7,6 @@ import {
   RefreshCw,
   ShieldCheck,
   Users,
-  Wifi,
-  WifiOff,
   KeyRound,
   Sun,
   Moon,
@@ -256,13 +254,13 @@ export default function App() {
   }, [loadTeams, loadTeamData, selectedTeamId]);
 
   return (
-    <div className="flex h-screen overflow-hidden bg-slate-50 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
+    <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Left Sidebar */}
-      <aside className="flex h-full w-68 shrink-0 flex-col overflow-hidden border-r border-slate-200 bg-white transition-colors dark:border-slate-800 dark:bg-slate-900">
+      <aside className="flex h-full w-68 shrink-0 flex-col overflow-hidden bg-slate-50 transition-colors dark:bg-slate-900">
         {/* Brand */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between px-5 py-5">
           <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl shadow-xs" />
+            <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl" />
             <div>
               <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
                 ATeam Hub
@@ -274,19 +272,15 @@ export default function App() {
           </div>
           <span
             title={wsConnected ? t('wsConnectedTip') : t('wsReconnectingTip')}
-            className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-medium ${
-              wsConnected
-                ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400'
-                : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
-            }`}
+            className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400"
           >
-            {wsConnected ? <Wifi className="h-3 w-3" /> : <WifiOff className="h-3 w-3" />}
+            <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
             {wsConnected ? t('live') : t('offline')}
           </span>
         </div>
 
         {/* Team Isolation Switcher */}
-        <div className="border-b border-slate-100 p-4 dark:border-slate-800">
+        <div className="px-4 pb-4">
           <div className="mb-2 flex items-center justify-between">
             <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
               {t('isolatedTeams')} ({teams.length})
@@ -308,7 +302,7 @@ export default function App() {
                   onClick={() => setSelectedTeamId(tm.id)}
                   className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
                     active
-                      ? 'bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500 dark:text-white'
                       : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
                   }`}
                 >
@@ -336,7 +330,7 @@ export default function App() {
             onClick={() => setActiveTab('feed')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'feed'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -351,7 +345,7 @@ export default function App() {
             onClick={() => setActiveTab('approvals')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'approvals'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -370,7 +364,7 @@ export default function App() {
             onClick={() => setActiveTab('agents')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'agents'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -387,7 +381,7 @@ export default function App() {
             onClick={() => setActiveTab('runs')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'runs'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -408,7 +402,7 @@ export default function App() {
             onClick={() => setActiveTab('files')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'files'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -423,7 +417,7 @@ export default function App() {
             onClick={() => setActiveTab('settings')}
             className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
               activeTab === 'settings'
-                ? 'bg-slate-900 text-white dark:bg-indigo-600 dark:text-white'
+                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
                 : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
             }`}
           >
@@ -440,18 +434,18 @@ export default function App() {
         </nav>
 
         {/* Runtime Info & Backend Switcher */}
-        <div className="border-t border-slate-100 p-4 space-y-2 text-[11px] text-slate-500 dark:border-slate-800 dark:text-slate-400">
+        <div className="space-y-2 p-4 text-[11px] text-slate-500 dark:text-slate-400">
           <button
             type="button"
             onClick={() => setActiveTab('settings')}
             title={activeProfile.baseUrl || window.location.origin}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50/70 px-2.5 py-1.5 text-left transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-800/50 dark:hover:bg-slate-800"
+            className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-slate-50/70 px-2.5 py-1.5 text-left transition hover:bg-slate-100 dark:border-transparent dark:bg-slate-800/50 dark:hover:bg-slate-800"
           >
             <span className="flex items-center gap-1.5 min-w-0">
               {activeProfile.isLocal ? (
                 <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
               ) : (
-                <Globe className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+                <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
               )}
               <span className="truncate font-medium text-slate-700 dark:text-slate-200">
                 {activeProfile.isLocal
@@ -470,7 +464,7 @@ export default function App() {
               setTokenDraft(getStoredToken());
               setShowTokenModal(true);
             }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-slate-50 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
           >
             <KeyRound className="h-3.5 w-3.5" />
             {t('commanderAuth')}
@@ -480,7 +474,7 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
-        <header className="z-10 flex shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white/90 px-8 py-4 backdrop-blur-sm transition-colors dark:border-slate-800 dark:bg-slate-900/85">
+        <header className="z-10 flex shrink-0 items-center justify-between gap-4 bg-white px-8 py-3.5 transition-colors dark:bg-slate-900">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <h1 className="truncate text-base font-bold text-slate-900 dark:text-slate-50">
@@ -500,9 +494,9 @@ export default function App() {
               type="button"
               onClick={toggleLang}
               title={t('switchLangTip')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
-              <Languages className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+              <Languages className="h-3.5 w-3.5 text-slate-400" />
               <span className="font-mono">{lang === 'zh' ? '中 / EN' : 'EN / 中'}</span>
             </button>
 
@@ -511,7 +505,7 @@ export default function App() {
               type="button"
               onClick={toggleTheme}
               title={theme === 'dark' ? t('switchToLight') : t('switchToDark')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
               {theme === 'dark' ? (
                 <>
@@ -520,7 +514,7 @@ export default function App() {
                 </>
               ) : (
                 <>
-                  <Moon className="h-3.5 w-3.5 text-indigo-500" />
+                  <Moon className="h-3.5 w-3.5 text-slate-400" />
                   <span>{t('themeDark')}</span>
                 </>
               )}
@@ -528,7 +522,7 @@ export default function App() {
 
             <button
               onClick={refreshAll}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
               {t('refresh')}
@@ -551,7 +545,7 @@ export default function App() {
             }
           >
             {error && (
-              <div className="mb-4 shrink-0 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+              <div className="mb-4 shrink-0 rounded-xl border border-transparent bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300">
                 {t('apiErrorPrefix')}
                 {error}
               </div>
@@ -609,7 +603,7 @@ export default function App() {
                 )}
               </>
             ) : (
-              <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-14 text-center dark:border-slate-700 dark:bg-slate-900">
+              <div className="rounded-2xl border border-dashed border-transparent bg-white p-14 text-center dark:border-transparent dark:bg-slate-900">
                 <p className="text-sm text-slate-600 dark:text-slate-400">{t('noTeamsYet')}</p>
                 <button
                   onClick={() => setShowCreateTeam(true)}
@@ -629,12 +623,11 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleCreateTeam}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-md rounded-2xl border border-transparent bg-white p-6 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] space-y-4 dark:border-transparent dark:bg-slate-900"
           >
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
               {t('createTeamTitle')}
             </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">{t('createTeamDesc')}</p>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('teamNameLabel')}
@@ -644,7 +637,7 @@ export default function App() {
                 value={newTeamName}
                 onChange={(e) => setNewTeamName(e.target.value)}
                 placeholder={t('teamNamePlaceholder')}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
             <div>
@@ -656,7 +649,7 @@ export default function App() {
                 value={newTeamDesc}
                 onChange={(e) => setNewTeamDesc(e.target.value)}
                 placeholder={t('teamDescPlaceholder')}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -683,7 +676,7 @@ export default function App() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
           <form
             onSubmit={handleSaveToken}
-            className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-xl space-y-4 dark:border-slate-800 dark:bg-slate-900"
+            className="w-full max-w-md rounded-2xl border border-transparent bg-white p-6 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] space-y-4 dark:border-transparent dark:bg-slate-900"
           >
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
               {t('tokenModalTitle')}
@@ -699,7 +692,7 @@ export default function App() {
             <input
               value={tokenDraft}
               onChange={(e) => setTokenDraft(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+              className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 font-mono text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
             />
             <div className="flex justify-end gap-2">
               <button

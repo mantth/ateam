@@ -4,7 +4,6 @@ import {
   Paperclip,
   MessageSquarePlus,
   Bot,
-  User,
   Cpu,
   CheckCheck,
   Clock,
@@ -42,6 +41,7 @@ import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
+import { EntityAvatar } from './EntityAvatar';
 
 interface Props {
   team: Team;
@@ -60,27 +60,27 @@ interface Props {
 const DELIVERY_CLS: Record<string, { key: TranslationKey; cls: string }> = {
   awaiting_approval: {
     key: 'del_awaiting_approval',
-    cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
+    cls: 'bg-amber-50 text-amber-700 border-transparent dark:bg-amber-950/50 dark:text-amber-300 dark:border-transparent',
   },
   pending: {
     key: 'del_pending',
-    cls: 'bg-sky-50 text-sky-700 border-sky-200 dark:bg-sky-950/50 dark:text-sky-300 dark:border-sky-800/70',
+    cls: 'bg-sky-50 text-sky-700 border-transparent dark:bg-sky-950/50 dark:text-sky-300 dark:border-transparent',
   },
   delivered: {
     key: 'del_delivered',
-    cls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/70',
+    cls: 'bg-indigo-50 text-indigo-700 border-transparent dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-transparent',
   },
   acked: {
     key: 'del_acked',
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
+    cls: 'bg-emerald-50 text-emerald-700 border-transparent dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-transparent',
   },
   rejected: {
     key: 'del_rejected',
-    cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70',
+    cls: 'bg-rose-50 text-rose-700 border-transparent dark:bg-rose-950/50 dark:text-rose-300 dark:border-transparent',
   },
   changes_requested: {
     key: 'del_changes_requested',
-    cls: 'bg-purple-50 text-purple-700 border-purple-200 dark:bg-purple-950/50 dark:text-purple-300 dark:border-purple-800/70',
+    cls: 'bg-purple-50 text-purple-700 border-transparent dark:bg-purple-950/50 dark:text-purple-300 dark:border-transparent',
   },
 };
 
@@ -505,7 +505,7 @@ export function CollaborationFeed({
   const renderDeliveryChip = (d: Delivery) => {
     const info = DELIVERY_CLS[d.status] || {
       key: 'del_pending' as TranslationKey,
-      cls: 'bg-slate-100 text-slate-600 border-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700',
+      cls: 'bg-slate-100 text-slate-600 border-transparent dark:bg-slate-800 dark:text-slate-300 dark:border-transparent',
     };
     const statusText = t(info.key);
     return (
@@ -528,14 +528,14 @@ export function CollaborationFeed({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+    <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
       {/* Top Chatroom Channel Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-slate-50/80 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-900/90">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-white px-5 py-3 dark:bg-slate-900">
         {/* Online / Click-to-mention Agent Strip */}
         <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
             <Users className="h-3.5 w-3.5" />
-            {isZh ? '成员' : 'Members'}:
+            {isZh ? '成员' : 'Members'}
           </span>
           {agents.map((a) => {
             const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
@@ -549,10 +549,10 @@ export function CollaborationFeed({
                     ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
                     : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
                 }
-                className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] transition ${
+                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition ${
                   isSelected
-                    ? 'border-indigo-500 bg-indigo-50 font-semibold text-indigo-700 dark:border-indigo-500 dark:bg-indigo-950/60 dark:text-indigo-300'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                    ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                 }`}
               >
                 <span
@@ -575,7 +575,7 @@ export function CollaborationFeed({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={isZh ? '搜索消息...' : 'Search chat...'}
-              className="w-40 rounded-lg border border-slate-200 bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-indigo-500 sm:w-48 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-40 rounded-lg border border-transparent bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-transparent sm:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
             {searchQuery && (
               <button
@@ -590,7 +590,7 @@ export function CollaborationFeed({
           <select
             value={searchKind}
             onChange={(e) => setSearchKind(e.target.value)}
-            className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+            className="rounded-lg border border-transparent bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
           >
             <option value="all">{isZh ? '全部类型' : 'All kinds'}</option>
             <option value="task">{t('kind_task')}</option>
@@ -610,12 +610,12 @@ export function CollaborationFeed({
             triggerLoadOlder();
           }
         }}
-        className="flex-1 space-y-4 overflow-y-auto bg-slate-50/40 px-5 py-4 dark:bg-slate-950/40"
+        className="flex-1 space-y-5 overflow-y-auto bg-slate-50 px-5 py-5 dark:bg-slate-950"
       >
         {filteredMessages === null && chronologicalMessages.length > 0 && (
           <div className="flex justify-center pb-1">
             {loadingOlderMessages ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-transparent bg-white px-3 py-1 text-[11px] text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
                 <Loader2 className="h-3 w-3 animate-spin" />
                 {isZh ? '正在加载更早消息...' : 'Loading older messages...'}
               </span>
@@ -623,7 +623,7 @@ export function CollaborationFeed({
               <button
                 type="button"
                 onClick={triggerLoadOlder}
-                className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-white px-3 py-1 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-slate-700 dark:bg-slate-900 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+                className="inline-flex items-center gap-1 rounded-full border border-transparent bg-white px-3 py-1 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 dark:border-transparent dark:bg-slate-900 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
               >
                 <ChevronUp className="h-3 w-3" />
                 {isZh ? '加载更早消息' : 'Load older messages'}
@@ -661,9 +661,9 @@ export function CollaborationFeed({
           if (isSystem) {
             return (
               <div key={msg.id} className="flex justify-center">
-                <div className="max-w-xl rounded-xl border border-slate-200/80 bg-white/80 px-3.5 py-2 text-center text-[11px] text-slate-600 shadow-2xs dark:border-slate-800 dark:bg-slate-900/80 dark:text-slate-400">
+                <div className="max-w-xl rounded-xl border border-transparent bg-white/80 px-3.5 py-2 text-center text-[11px] text-slate-600 dark:border-transparent dark:bg-slate-900/80 dark:text-slate-400">
                   <div className="flex items-center justify-center gap-1.5 font-medium text-slate-700 dark:text-slate-300">
-                    <Cpu className="h-3 w-3 text-indigo-500" />
+                    <Cpu className="h-3 w-3 text-slate-400" />
                     <span>{msg.title || formatKindLabel(msg.kind)}</span>
                   </div>
                   {msg.body && (
@@ -682,15 +682,12 @@ export function CollaborationFeed({
               className={`group flex items-start gap-2.5 ${isHuman ? 'flex-row-reverse' : 'flex-row'}`}
             >
               {/* Avatar */}
-              <div
-                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-xs font-bold shadow-2xs ${
-                  isHuman
-                    ? 'bg-indigo-600 text-white'
-                    : 'border border-slate-200 bg-white text-indigo-600 dark:border-slate-700 dark:bg-slate-800 dark:text-indigo-400'
-                }`}
-              >
-                {isHuman ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-              </div>
+              <EntityAvatar
+                id={msg.sender_id}
+                name={msg.sender_name}
+                human={isHuman}
+                online={senderAgent?.online}
+              />
 
               {/* Bubble Column */}
               <div className={`flex max-w-[80%] flex-col ${isHuman ? 'items-end' : 'items-start'}`}>
@@ -728,20 +725,16 @@ export function CollaborationFeed({
 
                 {/* Message Bubble */}
                 <div
-                  className={`w-full rounded-2xl px-4 py-2.5 text-[13.5px] shadow-2xs ${
+                  className={`w-full rounded-2xl px-4 py-2.5 text-[13.5px] ${
                     isHuman
-                      ? 'rounded-tr-sm bg-indigo-600 text-white dark:border dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100'
-                      : 'rounded-tl-sm border border-slate-200 bg-white text-slate-800 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-100'
+                      ? 'rounded-tr-sm bg-slate-200 text-slate-900 dark:bg-slate-700 dark:text-slate-50'
+                      : 'rounded-tl-sm bg-white text-slate-800 dark:bg-slate-900 dark:text-slate-100'
                   }`}
                 >
                   {/* Quoted Parent Message */}
                   {parentMsg && (
                     <div
-                      className={`mb-2 rounded-lg border-l-2 px-2.5 py-1 text-[11px] ${
-                        isHuman
-                          ? 'border-indigo-300 bg-indigo-700/50 text-indigo-100'
-                          : 'border-indigo-400 bg-slate-50 text-slate-500 dark:bg-slate-800/70 dark:text-slate-400'
-                      }`}
+                      className="mb-2 rounded-lg border-l-2 border-indigo-500 bg-slate-100/70 px-2.5 py-1 text-[11px] text-slate-500 dark:bg-slate-800/70 dark:text-slate-400"
                     >
                       <span className="font-semibold">{parentMsg.sender_name}</span>:{' '}
                       <span className="line-clamp-1">{parentMsg.title || parentMsg.body}</span>
@@ -754,7 +747,7 @@ export function CollaborationFeed({
                       <span
                         className={`rounded px-1.5 py-0.2 text-[10px] font-semibold uppercase ${
                           isHuman
-                            ? 'bg-white/20 text-white'
+                            ? 'bg-slate-900/[0.06] text-slate-600 dark:bg-white/10 dark:text-slate-300'
                             : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
                         }`}
                       >
@@ -773,14 +766,14 @@ export function CollaborationFeed({
                         type="text"
                         value={editTitle}
                         onChange={(e) => setEditTitle(e.target.value)}
-                        placeholder={isZh ? '标题（可选）' : 'Title (optional)'}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs dark:border-slate-700 dark:bg-slate-800"
+                        placeholder={isZh ? '标题' : 'Title'}
+                        className="w-full rounded-lg border border-transparent bg-white px-2.5 py-1 text-xs dark:border-transparent dark:bg-slate-800"
                       />
                       <textarea
                         rows={3}
                         value={editBody}
                         onChange={(e) => setEditBody(e.target.value)}
-                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-800"
+                        className="w-full rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-xs dark:border-transparent dark:bg-slate-800"
                       />
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 text-[11px]">
@@ -796,10 +789,10 @@ export function CollaborationFeed({
                                 type="checkbox"
                                 checked={editRequeue}
                                 onChange={(e) => setEditRequeue(e.target.checked)}
-                                className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                                className="rounded border-transparent text-indigo-600 focus:ring-indigo-500"
                               />
                               <span>
-                                {isZh ? '修订后重新投递（重跑）' : 'Requeue for re-processing'}
+                                {isZh ? '保存后重新投递' : 'Requeue after saving'}
                               </span>
                             </label>
                           )}
@@ -837,7 +830,7 @@ export function CollaborationFeed({
                       </div>
                     </div>
                   ) : (
-                    <MarkdownBody content={msg.body} className={isHuman ? 'md-prose-on-accent' : ''} />
+                    <MarkdownBody content={msg.body} />
                   )}
 
                   {/* Attached Files */}
@@ -848,8 +841,8 @@ export function CollaborationFeed({
                           key={f.id}
                           className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] ${
                             isHuman
-                              ? 'border-white/25 bg-white/10 text-white'
-                              : 'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200'
+                              ? 'border-white/25 bg-white/40 text-slate-700 dark:bg-white/10 dark:text-slate-200'
+                              : 'border-transparent bg-slate-50 text-slate-700 dark:border-transparent dark:bg-slate-800 dark:text-slate-200'
                           }`}
                         >
                           <Paperclip className="h-3 w-3 shrink-0" />
@@ -949,7 +942,7 @@ export function CollaborationFeed({
                       return (
                         <div
                           key={fb.id}
-                          className="rounded-xl border border-slate-200/70 bg-white/90 px-3 py-1.5 text-[11px] text-slate-700 dark:border-slate-800 dark:bg-slate-900/90 dark:text-slate-300"
+                          className="rounded-xl border border-transparent bg-white/90 px-3 py-1.5 text-[11px] text-slate-700 dark:border-transparent dark:bg-slate-900/90 dark:text-slate-300"
                         >
                           <span className={`mr-1.5 rounded px-1.5 py-0.2 text-[10px] font-medium ${fStyle.cls}`}>
                             {t(fStyle.key)}
@@ -963,11 +956,11 @@ export function CollaborationFeed({
 
                 {/* Quick Feedback Input */}
                 {openFeedbackMsgId === msg.id && (
-                  <div className="mt-1.5 flex w-full items-center gap-1.5 rounded-xl border border-indigo-200 bg-white p-2 shadow-xs dark:border-indigo-900/60 dark:bg-slate-900">
+                  <div className="mt-1.5 flex w-full items-center gap-1.5 rounded-xl border border-transparent bg-white p-2 dark:border-transparent dark:bg-slate-900">
                     <select
                       value={fbKind}
                       onChange={(e) => setFbKind(e.target.value)}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px] dark:border-slate-700 dark:bg-slate-800"
+                      className="rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-[11px] dark:border-transparent dark:bg-slate-800"
                     >
                       <option value="suggestion">{t('fb_suggestion')}</option>
                       <option value="question">{t('fb_question')}</option>
@@ -987,7 +980,7 @@ export function CollaborationFeed({
                         }
                       }}
                       placeholder={isZh ? '输入反馈建议，按 Enter 提交...' : 'Write feedback, press Enter...'}
-                      className="flex-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+                      className="flex-1 rounded-lg border border-transparent bg-slate-50 px-2.5 py-1 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
                     />
                     <button
                       type="button"
@@ -1010,10 +1003,8 @@ export function CollaborationFeed({
           const latestChunk = chunks[chunks.length - 1];
           return (
             <div key={run.id} className="flex items-start gap-2.5">
-              <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-400">
-                <Loader2 className="h-4 w-4 animate-spin" />
-              </div>
-              <div className="max-w-[80%] rounded-2xl rounded-tl-sm border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs dark:border-indigo-900/60 dark:bg-indigo-950/30">
+              <EntityAvatar id={run.agent_id} name={run.agent_name || run.agent_id} online />
+              <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-white px-3.5 py-2.5 text-xs dark:bg-slate-900">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-300">
                     <span>{run.agent_name || run.agent_id}</span>
@@ -1069,7 +1060,7 @@ export function CollaborationFeed({
 
       {/* Error Toast */}
       {error && (
-        <div className="flex items-center justify-between border-t border-rose-200 bg-rose-50 px-4 py-1.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+        <div className="flex items-center justify-between border-t border-transparent bg-rose-50 px-4 py-1.5 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300">
           <span>{error}</span>
           <button onClick={() => setError('')} className="ml-2 hover:opacity-70">
             <X className="h-3.5 w-3.5" />
@@ -1078,10 +1069,10 @@ export function CollaborationFeed({
       )}
 
       {/* Sticky Bottom Chat Composer */}
-      <div className="relative border-t border-slate-200 bg-white px-4 py-3 dark:border-slate-800 dark:bg-slate-900">
+      <div className="relative bg-white px-4 py-3 dark:bg-slate-900">
         {/* @mention Autocomplete Popup */}
         {mentionQuery !== null && mentionCandidates.length > 0 && (
-          <div className="absolute bottom-full left-4 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg dark:border-slate-700 dark:bg-slate-900">
+          <div className="absolute bottom-full left-4 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
             {mentionCandidates.map((cand) => (
               <button
                 key={cand.id}
@@ -1119,7 +1110,7 @@ export function CollaborationFeed({
 
         {/* Compact Target & Options Bar */}
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-0.5 dark:border-slate-700 dark:bg-slate-800">
+          <div className="inline-flex rounded-lg border border-transparent bg-slate-50 p-0.5 dark:border-transparent dark:bg-slate-800">
             <button
               type="button"
               onClick={() => {
@@ -1169,8 +1160,8 @@ export function CollaborationFeed({
                     onClick={() => toggleAgentSelection(a.id)}
                     className={`rounded-md border px-2 py-0.5 font-medium transition ${
                       active
-                        ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                        : 'border-slate-200 text-slate-500 hover:border-slate-300 dark:border-slate-700 dark:text-slate-400'
+                        ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : 'border-transparent text-slate-500 hover:border-transparent dark:border-transparent dark:text-slate-400'
                     }`}
                   >
                     @{a.name}
@@ -1184,7 +1175,7 @@ export function CollaborationFeed({
             <select
               value={targetRole}
               onChange={(e) => setTargetRole(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-800"
+              className="rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] dark:border-transparent dark:bg-slate-800"
             >
               {availableRoles.map((r) => (
                 <option key={r} value={r}>
@@ -1200,9 +1191,9 @@ export function CollaborationFeed({
               list="ateam-project-list"
               value={project}
               onChange={(e) => setProject(e.target.value)}
-              placeholder={isZh ? '项目标识（可选）' : 'Project (optional)'}
+              placeholder={isZh ? '项目' : 'Project'}
               title={isZh ? '指定所属项目，防止跨项目误消费并按项目串行排队' : 'Tag message with a project for scoped FIFO delivery'}
-              className="w-28 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              className="w-28 rounded-lg border border-transparent bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
             {knownProjects.length > 0 && (
               <datalist id="ateam-project-list">
@@ -1215,7 +1206,7 @@ export function CollaborationFeed({
             <select
               value={kind}
               onChange={(e) => setKind(e.target.value)}
-              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              className="rounded-lg border border-transparent bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 dark:border-transparent dark:bg-slate-800 dark:text-slate-300"
             >
               <option value="task">{t('kind_task')}</option>
               <option value="handoff">{t('kind_handoff')}</option>
@@ -1229,8 +1220,8 @@ export function CollaborationFeed({
               onClick={() => setShowTitleInput((v) => !v)}
               className={`rounded-lg border px-2 py-0.5 transition ${
                 showTitleInput || title
-                  ? 'border-indigo-400 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
-                  : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400'
+                  ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
               }`}
             >
               {isZh ? '标题' : 'Title'}
@@ -1247,8 +1238,8 @@ export function CollaborationFeed({
               title={isZh ? '发送前需要审批通过' : 'Require approval before delivery'}
               className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
                 forceApproval
-                  ? 'border-amber-400 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400'
+                  ? 'border-transparent bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
               }`}
             >
               <ShieldAlert className="h-3 w-3" />
@@ -1260,9 +1251,9 @@ export function CollaborationFeed({
                 value={approverScope}
                 onChange={(e) => setApproverScope(e.target.value)}
                 title={isZh ? '指定审批人范围' : 'Choose who can approve'}
-                className="rounded-lg border border-amber-300 bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300"
+                className="rounded-lg border border-transparent bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-transparent dark:bg-amber-950/50 dark:text-amber-300"
               >
-                <option value="">{isZh ? '默认（自动避开接收方自审）' : 'Default (no self-approval)'}</option>
+                <option value="">{isZh ? '默认审批范围' : 'Default scope'}</option>
                 <option value="human_only">{t('scope_human_only_label')}</option>
                 <option value="human_or_agent">{t('scope_human_or_agent_label')}</option>
                 <option value="any_member">{t('scope_any_member_label')}</option>
@@ -1278,8 +1269,8 @@ export function CollaborationFeed({
             type="text"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
-            placeholder={isZh ? '消息主题 / 任务标题（可选）' : 'Message subject / task title (optional)'}
-            className="mb-2 w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-800"
+            placeholder={isZh ? '消息标题' : 'Message title'}
+            className="mb-2 w-full rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
           />
         )}
 
@@ -1291,7 +1282,7 @@ export function CollaborationFeed({
               return (
                 <span
                   key={fid}
-                  className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:border-indigo-800 dark:bg-indigo-950/50 dark:text-indigo-300"
+                  className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:border-transparent dark:bg-indigo-950/50 dark:text-indigo-300"
                 >
                   <Paperclip className="h-3 w-3" />
                   <span className="max-w-[140px] truncate font-mono">{f?.name || fid}</span>
@@ -1309,7 +1300,7 @@ export function CollaborationFeed({
 
         {/* File Vault Quick Picker */}
         {showVaultPicker && files.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-700 dark:bg-slate-800/70">
+          <div className="mb-2 flex flex-wrap gap-1.5 rounded-xl border border-transparent bg-slate-50 p-2 dark:border-transparent dark:bg-slate-800/70">
             {files.slice(0, 12).map((f) => {
               const picked = attachedFileIds.includes(f.id);
               return (
@@ -1323,8 +1314,8 @@ export function CollaborationFeed({
                   }
                   className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
                     picked
-                      ? 'border-indigo-500 bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-                      : 'border-slate-200 bg-white text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      ? 'border-transparent bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                      : 'border-transparent bg-white text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300'
                   }`}
                 >
                   {picked ? '✓ ' : '+ '}
@@ -1344,7 +1335,7 @@ export function CollaborationFeed({
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
               title={isZh ? '上传本地文件附件' : 'Upload attachment'}
-              className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
             >
               {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
             </button>
@@ -1355,8 +1346,8 @@ export function CollaborationFeed({
                 title={isZh ? '从文件库引用' : 'Attach from File Vault'}
                 className={`rounded-xl border p-2 transition ${
                   showVaultPicker
-                    ? 'border-indigo-400 bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300'
-                    : 'border-slate-200 text-slate-500 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800'
+                    ? 'border-transparent bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300'
+                    : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800'
                 }`}
               >
                 <Paperclip className="h-4 w-4" />
@@ -1369,7 +1360,7 @@ export function CollaborationFeed({
                 textareaRef.current?.focus();
               }}
               title={isZh ? '提及 Agent (@)' : 'Mention Agent (@)'}
-              className="rounded-xl border border-slate-200 p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800"
+              className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
             >
               <AtSign className="h-4 w-4" />
             </button>
@@ -1384,20 +1375,20 @@ export function CollaborationFeed({
             placeholder={
               isZh
                 ? sendShortcut === 'ctrl_enter'
-                  ? '输入协作消息（支持 Markdown 与 @提及，Ctrl/Cmd+Enter 发送，Enter 换行）...'
-                  : '输入协作消息（支持 Markdown 与 @提及，Enter 发送，Shift+Enter 换行）...'
+                  ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
+                  : '输入消息，使用 @ 提及成员…'
                 : sendShortcut === 'ctrl_enter'
-                  ? 'Message your agents (Markdown & @mentions, Ctrl/Cmd+Enter to send)...'
-                  : 'Message your agents (Markdown & @mentions, Enter to send, Shift+Enter for newline)...'
+                  ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
+                  : 'Write a message, @mention members…'
             }
-            className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-indigo-500 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
+            className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
           />
 
           <button
             type="button"
             disabled={sending || !body.trim()}
             onClick={handleSend}
-            className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
           >
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
             {isZh ? '发送' : 'Send'}

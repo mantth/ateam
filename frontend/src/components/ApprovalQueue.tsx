@@ -25,19 +25,19 @@ interface Props {
 const STATUS_STYLE: Record<string, { key: TranslationKey; cls: string }> = {
   pending: {
     key: 'app_pending',
-    cls: 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/50 dark:text-amber-300 dark:border-amber-800/70',
+    cls: 'bg-amber-50 text-amber-700 border-transparent dark:bg-amber-950/50 dark:text-amber-300 dark:border-transparent',
   },
   approved: {
     key: 'app_approved',
-    cls: 'bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-emerald-800/70',
+    cls: 'bg-emerald-50 text-emerald-700 border-transparent dark:bg-emerald-950/50 dark:text-emerald-300 dark:border-transparent',
   },
   rejected: {
     key: 'app_rejected',
-    cls: 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-950/50 dark:text-rose-300 dark:border-rose-800/70',
+    cls: 'bg-rose-50 text-rose-700 border-transparent dark:bg-rose-950/50 dark:text-rose-300 dark:border-transparent',
   },
   changes_requested: {
     key: 'app_changes_requested',
-    cls: 'bg-indigo-50 text-indigo-700 border-indigo-200 dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-indigo-800/70',
+    cls: 'bg-indigo-50 text-indigo-700 border-transparent dark:bg-indigo-950/50 dark:text-indigo-300 dark:border-transparent',
   },
 };
 
@@ -86,9 +86,8 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
           <h2 className="text-lg font-semibold text-slate-900 dark:text-slate-50">
             {t('approvalsTitle')}
           </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{t('approvalsSubtitle')}</p>
         </div>
-        <div className="flex rounded-xl border border-slate-200 bg-white p-1 text-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex rounded-xl border border-transparent bg-white p-1 text-xs dark:border-transparent dark:bg-slate-900">
           <button
             onClick={() => setFilter('pending')}
             className={`rounded-lg px-3 py-1 font-medium transition ${
@@ -113,7 +112,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
       </div>
 
       {error && (
-        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+        <div className="rounded-xl border border-transparent bg-rose-50 px-4 py-2.5 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300">
           {error}
         </div>
       )}
@@ -125,7 +124,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
           return (
             <div
               key={ap.id}
-              className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4 dark:border-slate-800 dark:bg-slate-900"
+              className="rounded-2xl border border-transparent bg-white p-5 space-y-4 dark:border-transparent dark:bg-slate-900"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -140,7 +139,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                     {ap.sender_name}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-slate-400" />
-                  <span className="font-mono font-semibold text-indigo-700 dark:text-indigo-400">
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-100">
                     {ap.target_agent_name}
                   </span>
                   <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -155,7 +154,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
               </div>
 
               {ap.message && (
-                <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 dark:border-slate-800 dark:bg-slate-800/50">
+                <div className="rounded-xl border border-transparent bg-slate-50 p-4 space-y-2 dark:border-transparent dark:bg-slate-800/50">
                   <div className="flex items-center justify-between gap-2">
                     <div className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                       {ap.message.title || t('untitledMessage')}
@@ -170,7 +169,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                       {ap.message.files.map((f) => (
                         <div
                           key={f.id}
-                          className="inline-flex items-center overflow-hidden rounded-lg border border-slate-200 bg-white text-xs text-slate-700 transition hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-indigo-500"
+                          className="inline-flex items-center overflow-hidden rounded-lg border border-transparent bg-white text-xs text-slate-700 transition hover:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:border-transparent"
                         >
                           <button
                             type="button"
@@ -178,7 +177,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                             title={t('clickPreviewTip')}
                             className="inline-flex items-center gap-1.5 px-2.5 py-1 transition hover:bg-indigo-50 hover:text-indigo-700 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
                           >
-                            <Eye className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
+                            <Eye className="h-3.5 w-3.5 text-slate-400" />
                             <span className="font-mono font-medium">{f.name}</span>
                             <span className="text-[10px] text-slate-400">v{f.version}</span>
                           </button>
@@ -187,7 +186,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                             target="_blank"
                             rel="noreferrer"
                             title={t('downloadOriginal')}
-                            className="border-l border-slate-200 px-2 py-1 text-slate-400 hover:bg-slate-50 hover:text-slate-700 dark:border-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                            className="border-l border-transparent px-2 py-1 text-slate-400 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:hover:bg-slate-800 dark:hover:text-slate-200"
                           >
                             <Download className="h-3 w-3" />
                           </a>
@@ -199,18 +198,18 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
               )}
 
               {canReview ? (
-                <div className="space-y-3 border-t border-slate-100 pt-3 dark:border-slate-800">
+                <div className="space-y-3 border-t border-transparent pt-3 dark:border-transparent">
                   <input
                     value={notes[ap.id] || ''}
                     onChange={(e) => setNotes((prev) => ({ ...prev, [ap.id]: e.target.value }))}
                     placeholder={t('reviewNotePlaceholder')}
-                    className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-950"
+                    className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 text-xs outline-none focus:border-transparent focus:ring-2 focus:ring-indigo-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:ring-indigo-950"
                   />
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <button
                       disabled={busyId === ap.id}
                       onClick={() => handleReview(ap, 'rejected')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-rose-50 px-3.5 py-1.5 text-xs font-medium text-rose-700 transition hover:bg-rose-100 disabled:opacity-50 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300 dark:hover:bg-rose-900/60"
                     >
                       <XCircle className="h-3.5 w-3.5" />
                       {t('rejectBtn')}
@@ -218,7 +217,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                     <button
                       disabled={busyId === ap.id}
                       onClick={() => handleReview(ap, 'changes_requested')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 bg-indigo-50 px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-indigo-800/70 dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-indigo-50 px-3.5 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-100 disabled:opacity-50 dark:border-transparent dark:bg-indigo-950/50 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
                     >
                       <MessageSquareWarning className="h-3.5 w-3.5" />
                       {t('requestChangesBtn')}
@@ -226,7 +225,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                     <button
                       disabled={busyId === ap.id}
                       onClick={() => handleReview(ap, 'approved')}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-1.5 text-xs font-medium text-white transition hover:bg-emerald-700 disabled:opacity-50"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
                       {t('approveDeliverBtn')}
@@ -234,7 +233,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                   </div>
                 </div>
               ) : (
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-transparent pt-3 text-xs text-slate-500 dark:border-transparent dark:text-slate-400">
                   <div>
                     {t('reviewerLabel')}
                     <span className="font-medium text-slate-700 dark:text-slate-200">
@@ -259,7 +258,7 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
         })}
 
         {filtered.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-slate-300 bg-white p-12 text-center text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+          <div className="rounded-2xl border border-dashed border-transparent bg-white p-12 text-center text-sm text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
             {filter === 'pending' ? t('noPendingApprovals') : t('noApprovalHistory')}
           </div>
         )}

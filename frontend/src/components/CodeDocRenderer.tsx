@@ -175,7 +175,7 @@ export function CodeDocRenderer({
 
   if (loading) {
     return (
-      <div className="flex h-44 items-center justify-center rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-400 dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex h-44 items-center justify-center rounded-xl border border-transparent bg-slate-50 text-xs text-slate-400 dark:border-transparent dark:bg-slate-900">
         {t('loadingFile')}
       </div>
     );
@@ -183,7 +183,7 @@ export function CodeDocRenderer({
 
   if (!isText) {
     return (
-      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-slate-300 bg-slate-50 p-10 text-center dark:border-slate-700 dark:bg-slate-900">
+      <div className="flex flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-transparent bg-slate-50 p-10 text-center dark:border-transparent dark:bg-slate-900">
         <FileWarning className="h-8 w-8 text-slate-400" />
         <div className="text-xs text-slate-600 dark:text-slate-400">
           {t('binaryNotSupported', { mime: file.content_type })}
@@ -202,9 +202,9 @@ export function CodeDocRenderer({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+    <div className="overflow-hidden rounded-xl border border-transparent bg-white dark:border-transparent dark:bg-slate-900">
       {/* Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-slate-50 px-3.5 py-2 dark:border-slate-800 dark:bg-slate-800/70">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-transparent bg-slate-50 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/70">
         <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
           <span className="rounded bg-slate-200/80 px-1.5 py-0.5 font-mono font-medium uppercase text-slate-700 dark:bg-slate-700 dark:text-slate-200">
             {language}
@@ -218,7 +218,7 @@ export function CodeDocRenderer({
 
         <div className="flex items-center gap-1.5">
           {isMarkdown && (
-            <div className="flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex rounded-lg border border-transparent bg-white p-0.5 text-[11px] dark:border-transparent dark:bg-slate-900">
               <button
                 type="button"
                 onClick={() => setViewMode('rendered')}
@@ -236,7 +236,7 @@ export function CodeDocRenderer({
                 onClick={() => setViewMode('source')}
                 className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                   effectiveMode === 'source'
-                    ? 'bg-slate-900 text-white dark:bg-slate-700'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
                 }`}
               >
@@ -249,7 +249,7 @@ export function CodeDocRenderer({
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
             {copied ? t('copied') : t('copyAll')}

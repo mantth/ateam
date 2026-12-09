@@ -83,10 +83,10 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
       >
         {/* Header */}
-        <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
+        <div className="flex items-center justify-between gap-3 border-b border-transparent px-5 py-3.5 dark:border-transparent">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-400">
               <FileCode2 className="h-4 w-4" />
@@ -113,7 +113,7 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
               href={downloadUrl}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <Download className="h-3.5 w-3.5" />
               {t('downloadBtn')}
@@ -130,7 +130,7 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
         {/* Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {error ? (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-300">
+            <div className="rounded-xl border border-transparent bg-rose-50 px-4 py-3 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/50 dark:text-rose-300">
               {t('loadFileError')}
               {error}
             </div>
@@ -145,16 +145,16 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
           )}
 
           {/* Inline File Feedback */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5 dark:border-slate-800 dark:bg-slate-800/40">
+          <div className="rounded-xl border border-transparent bg-slate-50/70 p-3.5 space-y-2.5 dark:border-transparent dark:bg-slate-800/40">
             <div className="text-xs font-medium text-slate-700 dark:text-slate-300">
-              {t('previewFeedbackTitle')} ({feedbacks.length})
+              {t('previewFeedbackTitle')}
             </div>
             {feedbacks.length > 0 && (
               <div className="space-y-1.5 max-h-32 overflow-y-auto">
                 {feedbacks.map((fb) => (
                   <div
                     key={fb.id}
-                    className="rounded-lg border border-slate-100 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    className="rounded-lg border border-transparent bg-white px-3 py-2 text-xs dark:border-transparent dark:bg-slate-900"
                   >
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
@@ -178,7 +178,7 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
               <select
                 value={fbKind}
                 onChange={(e) => setFbKind(e.target.value)}
-                className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                className="rounded-lg border border-transparent bg-white px-2 py-1.5 text-xs outline-none dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
               >
                 <option value="suggestion">{t('fb_suggestion')}</option>
                 <option value="change_request">{t('fb_change_request')}</option>
@@ -195,7 +195,7 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
                   }
                 }}
                 placeholder={t('previewFeedbackPlaceholder')}
-                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs outline-none focus:border-indigo-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+                className="flex-1 rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-100"
               />
               <button
                 type="button"

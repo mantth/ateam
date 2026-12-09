@@ -4,43 +4,109 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  :root {
+    --color-slate-50: #f7f7f7;
+    --color-slate-100: #efefef;
+    --color-slate-200: #e4e4e4;
+    --color-slate-300: #d1d1d1;
+    --color-slate-400: #a3a3a3;
+    --color-slate-500: #737373;
+    --color-slate-600: #525252;
+    --color-slate-700: #404040;
+    --color-slate-800: #262626;
+    --color-slate-900: #171717;
+    --color-slate-950: #111111;
+    --control-bg: #f3f3f3;
+  }
+
   html {
     text-rendering: optimizeLegibility;
-    -webkit-font-smoothing: auto;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+
   body {
-    font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+    font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
     font-synthesis-weight: none;
   }
-  code, pre, .font-mono {
-    font-family: "Cascadia Code", "Cascadia Mono", "JetBrains Mono", "Fira Code", Consolas, ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: ui-monospace, "Cascadia Code", "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   }
 }
 
-/* True neutral obsidian dark theme (replaces blue/purple-tinted slate in dark mode) */
+/* Neutral, low-chroma surfaces remain consistent across both themes. */
 .dark {
-  --color-slate-950: #09090b;
-  --color-slate-900: #111113;
-  --color-slate-800: #1c1c1f;
-  --color-slate-700: #2b2b30;
-  --color-slate-600: #3f3f46;
-  --color-slate-500: #71717a;
-  --color-slate-400: #a1a1aa;
-  --color-slate-300: #d4d4d8;
-  --color-slate-200: #e4e4e7;
-  --color-slate-100: #f4f4f5;
+  --color-slate-950: #111111;
+  --color-slate-900: #181818;
+  --color-slate-800: #242424;
+  --color-slate-700: #343434;
+  --color-slate-600: #4a4a4a;
+  --color-slate-500: #737373;
+  --color-slate-400: #a3a3a3;
+  --color-slate-300: #d4d4d4;
+  --color-slate-200: #e5e5e5;
+  --color-slate-100: #f5f5f5;
   --color-slate-50: #fafafa;
-  --color-indigo-950: #17171f;
+  --color-indigo-950: #202027;
+  --control-bg: #242424;
+}
+
+/* Controls use tonal fills instead of outlines; color appears only on focus. */
+input:not([type="checkbox"]):not([type="radio"]),
+textarea,
+select {
+  border-color: transparent;
+  background-color: var(--control-bg);
+  box-shadow: none;
+}
+
+input:not([type="checkbox"]):not([type="radio"]):focus,
+textarea:focus,
+select:focus {
+  border-color: transparent;
+  outline: 2px solid #6366f1;
+  outline-offset: 1px;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: #4f46e5;
+}
+
+::selection {
+  background: #c7d2fe;
+  color: #171717;
+}
+
+.dark ::selection {
+  background: #4338ca;
+  color: #fafafa;
 }
 
 /* Crisp Markdown Prose Styling (Light + Dark) */
 .md-prose {
   font-size: 0.875rem;
   line-height: 1.65;
-  color: #334155;
+  color: var(--color-slate-700);
 }
 .dark .md-prose {
-  color: #e4e4e7;
+  color: var(--color-slate-200);
 }
 .md-prose > *:first-child {
   margin-top: 0;
@@ -51,32 +117,32 @@
 .md-prose h1 {
   font-size: 1.25rem;
   font-weight: 700;
-  color: #0f172a;
+  color: var(--color-slate-900);
   margin: 1rem 0 0.5rem;
   padding-bottom: 0.25rem;
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--color-slate-200);
 }
 .dark .md-prose h1 {
   color: #fafafa;
-  border-bottom-color: #27272a;
+  border-bottom-color: var(--color-slate-800);
 }
 .md-prose h2 {
   font-size: 1.05rem;
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-slate-900);
   margin: 0.9rem 0 0.45rem;
 }
 .dark .md-prose h2 {
-  color: #f4f4f5;
+  color: var(--color-slate-100);
 }
 .md-prose h3 {
   font-size: 0.925rem;
   font-weight: 600;
-  color: #1e293b;
+  color: var(--color-slate-800);
   margin: 0.75rem 0 0.35rem;
 }
 .dark .md-prose h3 {
-  color: #e4e4e7;
+  color: var(--color-slate-200);
 }
 .md-prose p {
   margin: 0.45rem 0;
@@ -96,15 +162,15 @@
 }
 .md-prose blockquote {
   border-left: 3px solid #6366f1;
-  background: #f8fafc;
+  background: var(--color-slate-50);
   padding: 0.4rem 0.75rem;
   margin: 0.6rem 0;
-  color: #475569;
+  color: var(--color-slate-600);
   border-radius: 0 0.5rem 0.5rem 0;
 }
 .dark .md-prose blockquote {
-  background: #18181b;
-  color: #a1a1aa;
+  background: var(--color-slate-900);
+  color: var(--color-slate-400);
 }
 .md-prose a {
   color: #4f46e5;
@@ -115,19 +181,19 @@
   color: #818cf8;
 }
 .md-prose :not(pre) > code {
-  background: #f1f5f9;
+  background: var(--color-slate-100);
   color: #3730a3;
   padding: 0.1rem 0.35rem;
   border-radius: 0.35rem;
   font-size: 0.8125rem;
 }
 .dark .md-prose :not(pre) > code {
-  background: #27272a;
+  background: var(--color-slate-800);
   color: #c7d2fe;
 }
 .md-prose pre {
-  background: #0a0a0c;
-  color: #e4e4e7;
+  background: var(--color-slate-950);
+  color: var(--color-slate-200);
   padding: 0.85rem 1rem;
   border-radius: 0.75rem;
   overflow-x: auto;
@@ -148,55 +214,22 @@
 }
 .md-prose th,
 .md-prose td {
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--color-slate-200);
   padding: 0.4rem 0.65rem;
   text-align: left;
 }
 .dark .md-prose th,
 .dark .md-prose td {
-  border-color: #27272a;
+  border-color: var(--color-slate-800);
 }
 .md-prose th {
-  background: #f8fafc;
+  background: var(--color-slate-50);
   font-weight: 600;
-  color: #0f172a;
+  color: var(--color-slate-900);
 }
 .dark .md-prose th {
-  background: #18181b;
-  color: #f4f4f5;
-}
-
-/* Markdown rendered inside a solid colored bubble (e.g. own human messages).
-   The bubble's text color must win over the default prose palette. */
-.md-prose.md-prose-on-accent {
-  color: inherit;
-}
-.md-prose-on-accent h1,
-.md-prose-on-accent h2,
-.md-prose-on-accent h3 {
-  color: inherit;
-  border-bottom-color: currentColor;
-}
-.md-prose-on-accent blockquote {
-  background: rgba(255, 255, 255, 0.12);
-  border-left-color: rgba(255, 255, 255, 0.85);
-  color: inherit;
-}
-.md-prose-on-accent a {
-  color: inherit;
-  text-decoration-color: currentColor;
-}
-.md-prose-on-accent :not(pre) > code {
-  background: rgba(255, 255, 255, 0.18);
-  color: inherit;
-}
-.md-prose-on-accent th {
-  background: rgba(255, 255, 255, 0.12);
-  color: inherit;
-}
-.md-prose-on-accent th,
-.md-prose-on-accent td {
-  border-color: rgba(255, 255, 255, 0.35);
+  background: var(--color-slate-900);
+  color: var(--color-slate-100);
 }
 
 ::-webkit-scrollbar {
@@ -207,15 +240,15 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #cbd5e1;
+  background: var(--color-slate-300);
   border-radius: 9999px;
 }
 .dark ::-webkit-scrollbar-thumb {
-  background: #27272a;
+  background: var(--color-slate-800);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #94a3b8;
+  background: var(--color-slate-400);
 }
 .dark ::-webkit-scrollbar-thumb:hover {
-  background: #3f3f46;
+  background: var(--color-slate-600);
 }

@@ -139,17 +139,17 @@ export ATEAM_TOKEN="${token}"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
       >
-        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+        <div className="flex items-center justify-between border-b border-transparent px-6 py-4 dark:border-transparent">
           <div>
             <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
               {t('connectGuideTitle')} ·{' '}
-              <span className="font-mono text-indigo-600 dark:text-indigo-400">{agent.name}</span>
+              <span className="font-mono text-slate-700 dark:text-slate-300">{agent.name}</span>
             </h3>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {t('teamInfoPrefix')}
-              {team.name} (<span className="font-mono">{team.id}</span>) · {t('rolePrefix')}
+              {team.name} · <span className="font-mono">{team.id}</span> · {t('rolePrefix')}
               {agent.role}
             </p>
           </div>
@@ -162,7 +162,7 @@ export ATEAM_TOKEN="${token}"
         </div>
 
         <div className="p-6">
-          <div className="mb-4 flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-700 dark:bg-slate-800/70">
+          <div className="mb-4 flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3.5 py-2.5 dark:border-transparent dark:bg-slate-800/70">
             <div className="min-w-0">
               <div className="text-[11px] font-medium uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 {t('agentTokenTitle')}
@@ -177,13 +177,13 @@ export ATEAM_TOKEN="${token}"
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1500);
               }}
-              className="ml-3 shrink-0 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+              className="ml-3 shrink-0 rounded-lg border border-transparent bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
             >
               {t('copyToken')}
             </button>
           </div>
 
-          <div className="mb-3 flex flex-wrap gap-2 border-b border-slate-200 pb-3 dark:border-slate-800">
+          <div className="mb-3 flex flex-wrap gap-2 border-b border-transparent pb-3 dark:border-transparent">
             <button
               onClick={() => setTab('mcp-stdio')}
               className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
@@ -220,7 +220,7 @@ export ATEAM_TOKEN="${token}"
           </div>
 
           <div className="relative">
-            <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 border border-slate-800">
+            <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 border border-transparent">
               {activeText}
             </pre>
             <button
@@ -239,10 +239,10 @@ export ATEAM_TOKEN="${token}"
           <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{t('connectTip')}</p>
 
           {ideClients.length > 0 && (
-            <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/40 p-3.5 dark:border-indigo-900/40 dark:bg-indigo-950/20">
+            <div className="mt-4 rounded-xl border border-transparent bg-indigo-50/40 p-3.5 dark:border-transparent dark:bg-indigo-950/20">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
                 <Wand2 className="h-3.5 w-3.5" />
-                {isZh ? '一键写入本机 IDE MCP 配置（自动备份原文件）' : 'One-Click Sync to Local IDE (auto-backup)'}
+                {isZh ? '同步到本机 IDE' : 'Sync to Local IDE'}
               </div>
               <div className="flex flex-wrap gap-2">
                 {ideClients.map((client) => (
@@ -252,7 +252,7 @@ export ATEAM_TOKEN="${token}"
                     disabled={syncingClient === client.type}
                     onClick={() => handleSyncIDE(client.type)}
                     title={client.config_path}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
                   >
                     <span>
                       {syncingClient === client.type

@@ -94,10 +94,10 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-xl rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-transparent px-5 py-4 dark:border-transparent">
           <div className="flex items-center gap-2">
-            <Cpu className="h-4 w-4 text-indigo-500" />
+            <Cpu className="h-4 w-4 text-slate-400" />
             <h3 className="text-sm font-bold text-slate-900 dark:text-slate-100">
               {isZh ? `本地运行时配置 · ${agent.name}` : `Local Runtime · ${agent.name}`}
             </h3>
@@ -112,7 +112,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
 
         <form onSubmit={handleSave} className="space-y-4 p-5">
           {/* Detected Local Runtimes Overview */}
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+          <div className="rounded-xl border border-transparent bg-slate-50 p-3 dark:border-transparent dark:bg-slate-950/60">
             <div className="mb-2 flex items-center justify-between">
               <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                 {isZh ? '本机已探测运行时' : 'Detected Local Runtimes'}
@@ -139,8 +139,8 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                   }}
                   className={`rounded-lg border p-2 text-left text-[11px] transition ${
                     runtimeType === rt.type
-                      ? 'border-indigo-500 bg-indigo-50/70 dark:border-indigo-500 dark:bg-indigo-950/40'
-                      : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-900'
+                      ? 'border-transparent bg-indigo-50/70 dark:border-transparent dark:bg-indigo-950/40'
+                      : 'border-transparent bg-white hover:border-transparent dark:border-transparent dark:bg-slate-900'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1">
@@ -169,25 +169,23 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
               <select
                 value={runtimeType}
                 onChange={(e) => setRuntimeType(e.target.value as RuntimeType)}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-xl border border-transparent bg-white px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               >
                 <option value="external">
-                  {isZh ? '外部接入（MCP / CLI 手动连接）' : 'External (MCP / CLI)'}
+                  {isZh ? '外部接入' : 'External'}
                 </option>
-                <option value="claude_code">Claude Code CLI (claude)</option>
-                <option value="codex">OpenAI Codex CLI (codex)</option>
-                <option value="acp">
-                  {isZh ? 'ACP 协议 Agent (Agent Client Protocol)' : 'ACP Agent (Agent Client Protocol)'}
-                </option>
+                <option value="claude_code">Claude Code</option>
+                <option value="codex">OpenAI Codex</option>
+                <option value="acp">ACP</option>
                 <option value="custom_cmd">
-                  {isZh ? '自定义本地命令 (custom_cmd)' : 'Custom Local Command'}
+                  {isZh ? '自定义命令' : 'Custom Command'}
                 </option>
               </select>
             </div>
 
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                {isZh ? '防循环最大跳数 (Max Hops)' : 'Loop Guard (Max Hops)'}
+                {isZh ? '最大跳数' : 'Max Hops'}
               </label>
               <input
                 type="number"
@@ -195,15 +193,15 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                 max={50}
                 value={maxHops}
                 onChange={(e) => setMaxHops(Number(e.target.value))}
-                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                className="w-full rounded-xl border border-transparent bg-white px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
           </div>
 
           {runtimeType === 'acp' && (
-            <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/40 p-3 dark:border-indigo-900/50 dark:bg-indigo-950/20">
+            <div className="rounded-xl border border-transparent bg-indigo-50/40 p-3 dark:border-transparent dark:bg-indigo-950/20">
               <div className="mb-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                {isZh ? 'ACP 快捷预设（点击自动填入命令与参数）' : 'ACP Quick Presets'}
+                {isZh ? 'ACP 快捷预设' : 'ACP Presets'}
               </div>
               <div className="flex flex-wrap gap-1.5">
                 {[
@@ -219,7 +217,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                       setBinaryPath(preset.bin);
                       setExtraArgsText(preset.args);
                     }}
-                    className="rounded-lg border border-indigo-200 bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
+                    className="rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 dark:border-transparent dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/60"
                   >
                     {preset.label}
                   </button>
@@ -232,7 +230,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
             <>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {isZh ? '可执行文件路径（留空使用 PATH 默认）' : 'Binary Path (optional)'}
+                  {isZh ? '可执行文件路径' : 'Binary Path'}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -248,13 +246,13 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                             ? 'gemini / opencode / claude-code-acp'
                             : '/usr/local/bin/my-agent'
                     }
-                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="flex-1 rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                   />
                   <button
                     type="button"
                     disabled={testing}
                     onClick={handleTest}
-                    className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    className="inline-flex items-center gap-1 rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
                   >
                     <Play className="h-3.5 w-3.5" />
                     {testing ? (isZh ? '检测中...' : 'Testing...') : isZh ? '测试' : 'Test'}
@@ -275,7 +273,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {isZh ? '本地工作目录 (Working Directory)' : 'Working Directory'}
+                  {isZh ? '工作目录' : 'Working Directory'}
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -283,7 +281,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                     value={workingDir}
                     onChange={(e) => setWorkingDir(e.target.value)}
                     placeholder="/path/to/your/project"
-                    className="flex-1 rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                    className="flex-1 rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                   />
                   {getDesktopInfo()?.is_desktop && (
                     <button
@@ -294,7 +292,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                         );
                         if (chosen) setWorkingDir(chosen);
                       }}
-                      className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                      className="inline-flex items-center gap-1 rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
                     >
                       <FolderOpen className="h-3.5 w-3.5" />
                       {isZh ? '浏览' : 'Browse'}
@@ -305,9 +303,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
 
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                  {isZh
-                    ? '附加参数（空格分隔，自定义命令支持 {{prompt}} {{mcp_url}} {{mcp_config}}）'
-                    : 'Extra Args (space-separated; custom_cmd supports {{prompt}} {{mcp_url}} {{mcp_config}})'}
+                  {isZh ? '附加参数' : 'Extra Args'}
                 </label>
                 <input
                   type="text"
@@ -318,7 +314,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                       ? '-c "echo {{prompt}}"'
                       : '--model sonnet'
                   }
-                  className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+                  className="w-full rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                 />
               </div>
 
@@ -328,9 +324,9 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                     type="checkbox"
                     checked={autoDispatch}
                     onChange={(e) => setAutoDispatch(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
+                    className="rounded border-transparent text-indigo-600"
                   />
-                  {isZh ? '收到协作消息时自动唤醒执行 (Auto Dispatch)' : 'Auto Dispatch on new delivery'}
+                  {isZh ? '新消息自动唤醒' : 'Auto Dispatch'}
                 </label>
 
                 <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
@@ -338,14 +334,14 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                     type="checkbox"
                     checked={worktreeEnabled}
                     onChange={(e) => setWorktreeEnabled(e.target.checked)}
-                    className="rounded border-slate-300 text-indigo-600"
+                    className="rounded border-transparent text-indigo-600"
                   />
-                  {isZh ? '启用 Git Worktree 隔离（独立分支防冲突）' : 'Git Worktree isolation (dedicated branch)'}
+                  {isZh ? 'Git Worktree 隔离' : 'Git Worktree Isolation'}
                 </label>
               </div>
 
               {agent.session_id && (
-                <div className="flex items-center justify-between rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-[11px] dark:border-transparent dark:bg-slate-800/60">
                   <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
                     {isZh ? '当前复用会话 ID：' : 'Active Session ID: '}
                     <span className="font-mono text-indigo-600 dark:text-indigo-400">
@@ -358,7 +354,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                       await api.updateAgent(team.id, agent.id, { session_id: '' });
                       onSaved();
                     }}
-                    className="ml-2 shrink-0 rounded-lg border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-300"
+                    className="ml-2 shrink-0 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
                   >
                     {isZh ? '重置会话' : 'Reset Session'}
                   </button>
@@ -368,16 +364,16 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
           )}
 
           {error && (
-            <div className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-300">
+            <div className="rounded-xl border border-transparent bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-transparent dark:bg-rose-950/40 dark:text-rose-300">
               {error}
             </div>
           )}
 
-          <div className="flex justify-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+          <div className="flex justify-end gap-2 border-t border-transparent pt-3 dark:border-transparent">
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+              className="rounded-xl border border-transparent px-4 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-transparent dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {isZh ? '取消' : 'Cancel'}
             </button>
