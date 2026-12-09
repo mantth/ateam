@@ -96,6 +96,8 @@ export default function App() {
   });
   const [quickTeamSwitcherOpen, setQuickTeamSwitcherOpen] = useState(false);
   const quickTeamSwitcherRef = useRef<HTMLDivElement | null>(null);
+  const [quickChannelSwitcherOpen, setQuickChannelSwitcherOpen] = useState(false);
+  const quickChannelSwitcherRef = useRef<HTMLDivElement | null>(null);
   const [connectionVersion, setConnectionVersion] = useState(0);
 
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -131,6 +133,13 @@ export default function App() {
     : null;
   const pendingApprovalCount = approvals.filter((a) => a.status === 'pending').length;
   const runningCount = runs.filter((r) => r.status === 'running').length;
+  const activeGroup = chatGroups.find((g) => g.id === activeGroupId) ?? null;
+  const activeDmAgent = agents.find((a) => a.id === dmAgentId) ?? null;
+  const activeChannelName = activeGroup
+    ? activeGroup.name
+    : activeDmAgent
+      ? activeDmAgent.name
+      : t('navChatroom');
   const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
   const activeChannelRef = useRef<string | null>(null);
@@ -162,8 +171,33 @@ export default function App() {
   }, [navCollapsed]);
 
   useEffect(() => {
-    if (!navCollapsed) setQuickTeamSwitcherOpen(false);
+    if (!navCollapsed) {
+      setQuickTeamSwitcherOpen(false);
+      setQuickChannelSwitcherOpen(false);
+    }
   }, [navCollapsed]);
+
+  useEffect(() => {
+    setQuickChannelSwitcherOpen(false);
+  }, [selectedTeamId]);
+
+  useEffect(() => {
+    if (!quickChannelSwitcherOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!quickChannelSwitcherRef.current?.contains(event.target as Node)) {
+        setQuickChannelSwitcherOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQuickChannelSwitcherOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [quickChannelSwitcherOpen]);
 
   useEffect(() => {
     if (!quickTeamSwitcherOpen) return;
@@ -221,6 +255,13 @@ export default function App() {
       active
         ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+    }`;
+
+  const quickChannelItemClass = (active: boolean) =>
+    `flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+      active
+        ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+        : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
     }`;
 
   const openChatChannel = (agentId: string | null) => {
@@ -534,8 +575,8 @@ export default function App() {
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Left Sidebar */}
       <aside
-        className={`flex h-full shrink-0 flex-col overflow-hidden bg-slate-50 transition-colors dark:bg-slate-900 ${
-          navCollapsed ? 'w-14' : 'w-68'
+        className={`relative flex h-full shrink-0 flex-col bg-slate-50 transition-colors dark:bg-slate-900 ${
+          navCollapsed ? 'z-30 w-14 overflow-visible' : 'w-68 overflow-hidden'
         }`}
       >
         {navCollapsed ? (
@@ -564,6 +605,7 @@ export default function App() {
               { tab: 'files' as Tab, icon: FolderGit2, label: t('navFiles') },
             ].map((item) => {
               const active = activeTab === item.tab;
+              const isFeed = item.tab === 'feed';
               const badge =
                 item.tab === 'approvals'
                   ? pendingApprovalCount
@@ -571,28 +613,156 @@ export default function App() {
                     ? runningCount
                     : 0;
               return (
-                <button
+                <div
                   key={item.tab}
-                  type="button"
-                  onClick={() => setActiveTab(item.tab)}
-                  title={item.label}
-                  className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                    active
-                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
-                  }`}
+                  ref={isFeed ? quickChannelSwitcherRef : undefined}
+                  className="relative"
                 >
-                  <item.icon className="h-4 w-4" />
-                  {badge > 0 && (
-                    <span
-                      className={`absolute right-1 top-1 min-w-[14px] rounded-full px-1 text-center text-[9px] font-bold leading-[14px] text-white ${
-                        item.tab === 'approvals' ? 'bg-amber-500' : 'bg-indigo-500'
-                      }`}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (isFeed) {
+                        setActiveTab('feed');
+                        setFeedExpanded(true);
+                        setQuickChannelSwitcherOpen((open) => !open);
+                      } else {
+                        setActiveTab(item.tab);
+                      }
+                    }}
+                    title={
+                      isFeed
+                        ? `${activeChannelName} · ${t('quickSwitchChannelTip')}`
+                        : item.label
+                    }
+                    aria-expanded={isFeed ? quickChannelSwitcherOpen : undefined}
+                    aria-haspopup={isFeed ? 'menu' : undefined}
+                    className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                      active
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <item.icon className="h-4 w-4" />
+                    {badge > 0 && (
+                      <span
+                        className={`absolute right-1 top-1 min-w-[14px] rounded-full px-1 text-center text-[9px] font-bold leading-[14px] text-white ${
+                          item.tab === 'approvals' ? 'bg-amber-500' : 'bg-indigo-500'
+                        }`}
+                      >
+                        {badge > 99 ? '99+' : badge}
+                      </span>
+                    )}
+                    {isFeed && (
+                      <ChevronDown
+                        className={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 transition-transform ${
+                          quickChannelSwitcherOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    )}
+                  </button>
+
+                  {isFeed && quickChannelSwitcherOpen && (
+                    <div
+                      role="menu"
+                      className="absolute left-full top-0 z-50 ml-2 w-64 overflow-hidden rounded-2xl bg-white p-1.5 shadow-[0_18px_50px_-20px_rgba(0,0,0,0.3)] dark:bg-slate-900"
                     >
-                      {badge > 99 ? '99+' : badge}
-                    </span>
+                      <div className="flex items-center justify-between gap-2 px-2 py-1">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          {t('quickSwitchChannel')}
+                        </span>
+                        <span className="max-w-[8rem] truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                          {activeChannelName}
+                        </span>
+                      </div>
+                      <div className="max-h-[min(70vh,28rem)] space-y-0.5 overflow-y-auto pr-0.5">
+                        <button
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            openChatChannel(null);
+                            setQuickChannelSwitcherOpen(false);
+                          }}
+                          className={quickChannelItemClass(
+                            activeTab === 'feed' && !activeGroupId && !dmAgentId,
+                          )}
+                        >
+                          <Hash className="h-3.5 w-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{t('navChatroom')}</span>
+                          <span className="font-mono text-[10px] opacity-60">
+                            {chatRoomMessageCount}
+                          </span>
+                          {activeTab === 'feed' && !activeGroupId && !dmAgentId && (
+                            <Check className="h-3 w-3 shrink-0" />
+                          )}
+                        </button>
+
+                        {chatGroups.length > 0 && (
+                          <>
+                            <div className="px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                              {t('navGroups')}
+                            </div>
+                            {chatGroups.map((group) => {
+                              const groupActive =
+                                activeTab === 'feed' && activeGroupId === group.id;
+                              return (
+                                <button
+                                  key={group.id}
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    openGroupChannel(group.id);
+                                    setQuickChannelSwitcherOpen(false);
+                                  }}
+                                  className={quickChannelItemClass(groupActive)}
+                                >
+                                  <Users className="h-3.5 w-3.5 shrink-0" />
+                                  <span className="min-w-0 flex-1 truncate">{group.name}</span>
+                                  <span className="font-mono text-[10px] opacity-60">
+                                    {group.member_agent_ids.length}
+                                  </span>
+                                  {groupActive && <Check className="h-3 w-3 shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </>
+                        )}
+
+                        {agents.length > 0 && (
+                          <>
+                            <div className="px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                              {t('navDirectMessages')}
+                            </div>
+                            {agents.map((agent) => {
+                              const dmActive = activeTab === 'feed' && dmAgentId === agent.id;
+                              return (
+                                <button
+                                  key={agent.id}
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    openChatChannel(agent.id);
+                                    setQuickChannelSwitcherOpen(false);
+                                  }}
+                                  className={quickChannelItemClass(dmActive)}
+                                >
+                                  <EntityAvatar
+                                    id={agent.id}
+                                    name={agent.name}
+                                    role={agent.role}
+                                    online={agent.online}
+                                    size="xs"
+                                  />
+                                  <span className="min-w-0 flex-1 truncate">{agent.name}</span>
+                                  {dmActive && <Check className="h-3 w-3 shrink-0" />}
+                                </button>
+                              );
+                            })}
+                          </>
+                        )}
+                      </div>
+                    </div>
                   )}
-                </button>
+                </div>
               );
             })}
             <div className="flex-1" />
