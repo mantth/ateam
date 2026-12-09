@@ -133,6 +133,10 @@ func (r *PushRouter) handleEvent(ev domain.Event) {
 		} else {
 			r.notifyTeam(ev.TeamID, ResourceApprovalsPending)
 		}
+
+	case "approval.deleted":
+		// Let approval subscribers refetch their (privacy-filtered) pending list.
+		r.notifyTeam(ev.TeamID, ResourceApprovalsPending)
 	}
 }
 

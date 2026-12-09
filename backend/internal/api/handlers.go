@@ -544,6 +544,14 @@ func (s *Server) handleReviewApproval(c *gin.Context) {
 	c.JSON(http.StatusOK, ap)
 }
 
+func (s *Server) handleDeleteApproval(c *gin.Context) {
+	if err := s.hub.DeleteApproval(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("approvalID")); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // ---------- Bidirectional Feedback ----------
 
 func (s *Server) handleListFeedbacks(c *gin.Context) {

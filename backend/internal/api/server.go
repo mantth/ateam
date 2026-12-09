@@ -157,6 +157,7 @@ func (s *Server) registerRoutes() {
 		// Approvals
 		v1.GET("/teams/:teamID/approvals", s.handleListApprovals)
 		v1.POST("/teams/:teamID/approvals/:approvalID/review", s.handleReviewApproval)
+		v1.DELETE("/teams/:teamID/approvals/:approvalID", s.handleDeleteApproval)
 
 		// Bidirectional Feedback & Suggestions
 		v1.GET("/teams/:teamID/feedbacks", s.handleListFeedbacks)

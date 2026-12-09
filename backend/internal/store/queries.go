@@ -1309,6 +1309,61 @@ func (s *Store) GetApproval(ctx context.Context, teamID, approvalID string) (*do
 	return &ap, nil
 }
 
+// DeleteApproval removes an approval record. If it was still awaiting a decision,
+// the related delivery is canceled (marked rejected) so it cannot be released later.
+func (s *Store) DeleteApproval(ctx context.Context, teamID, approvalID string) (*domain.Approval, error) {
+	var snapshot domain.Approval
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var am ApprovalModel
+		if err := tx.Where("team_id = ? AND id = ?", teamID, approvalID).First(&am).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrNotFound
+			}
+			return err
+		}
+		snapshot = am.toDomain()
+		t := time.Now().UTC()
+
+		if am.Status == domain.ApprovalPending || am.Status == domain.ApprovalChangesRequested {
+			if err := tx.Model(&DeliveryModel{}).
+				Where("team_id = ? AND id = ? AND status IN ?", teamID, am.DeliveryID,
+					[]string{domain.DeliveryAwaitingApproval, domain.DeliveryChangesRequested}).
+				Updates(map[string]any{
+					"status":      domain.DeliveryRejected,
+					"approval_id": "",
+					"updated_at":  t,
+				}).Error; err != nil {
+				return err
+			}
+		}
+
+		// Break dangling references once the approval record is gone.
+		if err := tx.Model(&DeliveryModel{}).
+			Where("team_id = ? AND id = ?", teamID, am.DeliveryID).
+			Update("approval_id", "").Error; err != nil {
+			return err
+		}
+		if err := tx.Model(&FeedbackModel{}).
+			Where("team_id = ? AND approval_id = ?", teamID, approvalID).
+			Update("approval_id", "").Error; err != nil {
+			return err
+		}
+
+		res := tx.Where("team_id = ? AND id = ?", teamID, approvalID).Delete(&ApprovalModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &snapshot, nil
+}
+
 func (s *Store) DecideApproval(
 	ctx context.Context,
 	teamID, approvalID, decision, reviewerType, reviewerID, reviewerName, note string,

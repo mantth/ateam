@@ -1052,6 +1052,13 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		resolvedIDs = append(resolvedIDs, r.ID)
 	}
 
+	// A single-recipient agent-targeted message is a private conversation. Private
+	// conversations must never allow the recipient to approve its own delivery.
+	isDirectMessage := group == nil && targetType == domain.TargetAgent && len(recipients) == 1
+	if isDirectMessage && strings.TrimSpace(in.ApproverScope) == domain.ApproverScopeTargetSelf {
+		return nil, fmt.Errorf("%w: target_self approval is not allowed for private messages; choose a human or another agent reviewer", ErrBadRequest)
+	}
+
 	meta := make(map[string]any, len(in.Metadata)+2)
 	for k, v := range in.Metadata {
 		meta[k] = v
@@ -1132,7 +1139,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		if needsApproval {
 			status = domain.DeliveryAwaitingApproval
 			appID = "app_" + shortUUID()
-			effectiveScope := resolveApprovalScope(approvalAgents, actor, rec, in.ForceApproval, in.ApproverScope)
+			effectiveScope := resolveApprovalScope(approvalAgents, actor, rec, in.ForceApproval, in.ApproverScope, isDirectMessage)
 			approvals = append(approvals, domain.Approval{
 				ID:              appID,
 				TeamID:          teamID,
@@ -1560,6 +1567,48 @@ func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, ap
 	return updated, nil
 }
 
+// DeleteApproval removes a queue item. This is deliberately restricted to the
+// Human Commander; agents can review but not erase the audit trail.
+func (h *Hub) DeleteApproval(ctx context.Context, actor domain.Actor, teamID, approvalID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.IsHuman() {
+		return fmt.Errorf("%w: only the Human Commander can delete approval records", ErrForbidden)
+	}
+	ap, err := h.store.DeleteApproval(ctx, teamID, approvalID)
+	if err != nil {
+		return err
+	}
+
+	h.broker.Publish(domain.Event{
+		Type:   "approval.deleted",
+		TeamID: teamID,
+		Payload: map[string]string{
+			"id":          ap.ID,
+			"message_id":  ap.MessageID,
+			"delivery_id": ap.DeliveryID,
+		},
+	})
+
+	// If a pending request is removed, the sender agent would otherwise wait
+	// forever. Cancel it explicitly through its durable inbox.
+	if (ap.Status == domain.ApprovalPending || ap.Status == domain.ApprovalChangesRequested) &&
+		ap.SenderType == domain.ActorAgent && ap.SenderID != "" {
+		h.sendSystemNotice(ctx, teamID, ap.SenderID, ap.MessageID, domain.MessageKindApprovalNotice,
+			fmt.Sprintf("Approval request for %s was deleted", ap.TargetAgentName),
+			fmt.Sprintf("Human Commander **%s** deleted the pending approval request for your message to **%s**. The delivery was canceled and will not be released.",
+				actor.Name, ap.TargetAgentName),
+			map[string]any{
+				"approval_id": ap.ID,
+				"decision":    "deleted",
+				"reviewer":    actor.Name,
+			},
+		)
+	}
+	return nil
+}
+
 // ---------- Bidirectional Feedback & Suggestions ----------
 
 type CreateFeedbackInput struct {
@@ -1925,6 +1974,9 @@ func (h *Hub) CanActorSeeEvent(ctx context.Context, actor domain.Actor, ev domai
 		if ap, ok := extractEventApproval(ev.Payload); ok {
 			return h.CanViewApproval(ctx, actor, ap)
 		}
+	case "approval.deleted":
+		// Queue deletions are a human-console concern and may reference private messages.
+		return false
 	case "feedback.created":
 		if fb, ok := extractEventFeedback(ev.Payload); ok && fb.MessageID != "" {
 			if m, err := h.store.GetMessage(ctx, ev.TeamID, fb.MessageID); err == nil {
@@ -1971,7 +2023,8 @@ func extractEventFeedback(p any) (*domain.Feedback, bool) {
 // resolveApprovalScope determines the effective approver_scope for a message approval.
 // When forceApproval is set without an explicit target_self override, target self-approval is
 // disallowed; if no other eligible agent reviewer exists in the team, scope escalates to human_only.
-func resolveApprovalScope(teamAgents []domain.Agent, sender domain.Actor, target domain.Agent, forceApproval bool, requestedScope string) string {
+// Private (single-recipient) conversations never allow target self-approval.
+func resolveApprovalScope(teamAgents []domain.Agent, sender domain.Actor, target domain.Agent, forceApproval bool, requestedScope string, direct bool) string {
 	scope := strings.TrimSpace(requestedScope)
 	explicit := scope != ""
 	if !explicit {
@@ -1982,6 +2035,10 @@ func resolveApprovalScope(teamAgents []domain.Agent, sender domain.Actor, target
 	}
 	// Forced approval should not silently allow the target agent to self-approve unless explicitly set to target_self.
 	if forceApproval && !explicit && scope == domain.ApproverScopeTargetSelf {
+		scope = domain.ApproverScopeHumanOrAgent
+	}
+	// Private conversations must not let the recipient approve its own incoming delivery.
+	if direct && scope == domain.ApproverScopeTargetSelf {
 		scope = domain.ApproverScopeHumanOrAgent
 	}
 	// If the scope relies on another agent reviewer (human_or_agent / any_member) but no other
@@ -2023,6 +2080,10 @@ func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {
 	if ap.SenderType == domain.ActorAgent && actor.ID == ap.SenderID {
 		return false
 	}
+	// Private conversations must never allow the recipient to self-approve.
+	if actor.ID == ap.TargetAgentID && isPrivateApproval(ap) {
+		return false
+	}
 	switch ap.ApproverScope {
 	case domain.ApproverScopeHumanOnly:
 		return false
@@ -2039,6 +2100,16 @@ func canReviewApproval(actor domain.Actor, ap *domain.Approval) bool {
 	default:
 		return actor.ID != ap.TargetAgentID && actor.HasPermission(domain.PermApprovalReview)
 	}
+}
+
+// isPrivateApproval reports whether an approval belongs to a single-recipient
+// direct message rather than a chatroom, role broadcast, or chat group.
+func isPrivateApproval(ap *domain.Approval) bool {
+	if ap == nil || ap.Message == nil {
+		return false
+	}
+	msg := ap.Message
+	return msg.GroupID == "" && msg.TargetType == domain.TargetAgent && len(msg.TargetAgentIDs) == 1
 }
 
 // ---------- Helpers ----------

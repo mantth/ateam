@@ -526,8 +526,8 @@ export function CollaborationFeed({
         body: body.trim(),
         file_ids: attachedFileIds.length > 0 ? attachedFileIds : undefined,
         parent_id: replyTo?.id || undefined,
-        force_approval: isDm ? undefined : forceApproval || undefined,
-        approver_scope: !isDm && forceApproval && approverScope ? approverScope : undefined,
+        force_approval: forceApproval || undefined,
+        approver_scope: forceApproval && approverScope ? approverScope : undefined,
       });
       setTitle('');
       setBody('');
@@ -1433,6 +1433,48 @@ export function CollaborationFeed({
             >
               <X className="h-3.5 w-3.5" />
             </button>
+          </div>
+        )}
+
+        {/* DM approval override: force a human or another agent to review the private message. */}
+        {isDm && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => {
+                setForceApproval((v) => {
+                  if (v) setApproverScope('');
+                  return !v;
+                });
+              }}
+              title={t('dmApprovalTip')}
+              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
+                forceApproval
+                  ? 'border-transparent bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
+              }`}
+            >
+              <ShieldAlert className="h-3 w-3" />
+              {t('forceApproval')}
+            </button>
+            {forceApproval && (
+              <select
+                value={approverScope}
+                onChange={(e) => setApproverScope(e.target.value)}
+                title={t('dmApproverScopeTip')}
+                className="rounded-lg border border-transparent bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-transparent dark:bg-amber-950/50 dark:text-amber-300"
+              >
+                <option value="">{isZh ? '默认审批范围' : 'Default scope'}</option>
+                <option value="human_only">{t('scope_human_only_label')}</option>
+                <option value="human_or_agent">{t('scope_human_or_agent_label')}</option>
+                <option value="any_member">{t('scope_any_member_label')}</option>
+              </select>
+            )}
+            {forceApproval && (
+              <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                {isZh ? '接收方不可自审' : 'Recipient cannot self-approve'}
+              </span>
+            )}
           </div>
         )}
 

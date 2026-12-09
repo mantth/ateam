@@ -452,6 +452,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  deleteApproval: (teamId: string, approvalId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/approvals/${approvalId}`, { method: 'DELETE' }),
 
   listFiles: (
     teamId: string,

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   XCircle,
@@ -8,9 +8,14 @@ import {
   ShieldAlert,
   Eye,
   Download,
+  Trash2,
+  Filter,
+  Hash,
+  MessageSquare,
+  Users,
 } from 'lucide-react';
 import { api } from '../api/client';
-import type { Approval, ArtifactFile, Team } from '../types';
+import type { Approval, ArtifactFile, ChatGroup, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
@@ -19,7 +24,16 @@ import { FilePreviewModal } from './FilePreviewModal';
 interface Props {
   team: Team;
   approvals: Approval[];
+  groups: ChatGroup[];
   onRefresh: () => void;
+}
+
+type ApprovalSourceKind = 'chatroom' | 'dm' | 'group' | 'unknown';
+
+interface ApprovalSource {
+  kind: ApprovalSourceKind;
+  key: string;
+  label: string;
 }
 
 const STATUS_STYLE: Record<string, { key: TranslationKey; cls: string }> = {
@@ -41,18 +55,86 @@ const STATUS_STYLE: Record<string, { key: TranslationKey; cls: string }> = {
   },
 };
 
-export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
+const SOURCE_ICON = {
+  chatroom: Hash,
+  dm: MessageSquare,
+  group: Users,
+  unknown: ShieldAlert,
+} as const;
+
+export function ApprovalQueue({ team, approvals, groups, onRefresh }: Props) {
   const { t } = usePreferences();
   const [filter, setFilter] = useState<'pending' | 'all'>('pending');
+  const [sourceFilter, setSourceFilter] = useState('all');
   const [notes, setNotes] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [previewFile, setPreviewFile] = useState<ArtifactFile | null>(null);
   const [error, setError] = useState('');
 
-  const filtered =
-    filter === 'pending'
-      ? approvals.filter((a) => a.status === 'pending' || a.status === 'changes_requested')
-      : approvals;
+  const groupNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const group of groups) map.set(group.id, group.name);
+    return map;
+  }, [groups]);
+
+  const sourceOf = (ap: Approval): ApprovalSource => {
+    const msg = ap.message;
+    if (!msg) {
+      return {
+        kind: 'unknown',
+        key: 'unknown',
+        label: t('approvalSourceUnknown'),
+      };
+    }
+    if (msg.group_id) {
+      const name = groupNameById.get(msg.group_id) || msg.group_id;
+      return {
+        kind: 'group',
+        key: `group:${msg.group_id}`,
+        label: `${t('approvalSourceGroup')} · ${name}`,
+      };
+    }
+    if (msg.target_type === 'agent' && (msg.target_agent_ids?.length ?? 0) === 1) {
+      return {
+        kind: 'dm',
+        key: 'dm',
+        label: `${t('approvalSourceDm')} · ${ap.target_agent_name}`,
+      };
+    }
+    return {
+      kind: 'chatroom',
+      key: 'chatroom',
+      label: t('approvalSourceChatroom'),
+    };
+  };
+
+  const sourceOptions = useMemo(() => {
+    const groupSources = new Map<string, string>();
+    let hasChatroom = false;
+    let hasDm = false;
+    let hasUnknown = false;
+    for (const ap of approvals) {
+      const src = sourceOf(ap);
+      if (src.kind === 'group') groupSources.set(src.key, src.label);
+      else if (src.kind === 'chatroom') hasChatroom = true;
+      else if (src.kind === 'dm') hasDm = true;
+      else hasUnknown = true;
+    }
+    const options = [{ value: 'all', label: t('approvalSourceAll') }];
+    if (hasChatroom) options.push({ value: 'chatroom', label: t('approvalSourceChatroom') });
+    if (hasDm) options.push({ value: 'dm', label: t('approvalSourceDm') });
+    for (const [value, label] of groupSources) options.push({ value, label });
+    if (hasUnknown) options.push({ value: 'unknown', label: t('approvalSourceUnknown') });
+    return options;
+  }, [approvals, groupNameById, t]);
+
+  const activeSourceFilter = sourceOptions.some((option) => option.value === sourceFilter)
+    ? sourceFilter
+    : 'all';
+
+  const filtered = approvals
+    .filter((a) => (filter === 'pending' ? a.status === 'pending' || a.status === 'changes_requested' : true))
+    .filter((a) => activeSourceFilter === 'all' || sourceOf(a).key === activeSourceFilter);
 
   const handleReview = async (
     ap: Approval,
@@ -65,6 +147,21 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
         decision,
         note: notes[ap.id] || '',
       });
+      setNotes((prev) => ({ ...prev, [ap.id]: '' }));
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (ap: Approval) => {
+    if (!confirm(t('confirmDeleteApproval'))) return;
+    setBusyId(ap.id);
+    setError('');
+    try {
+      await api.deleteApproval(team.id, ap.id);
       setNotes((prev) => ({ ...prev, [ap.id]: '' }));
       onRefresh();
     } catch (err) {
@@ -87,27 +184,44 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
             {t('approvalsTitle')}
           </h2>
         </div>
-        <div className="flex rounded-xl border border-transparent bg-white p-1 text-xs dark:border-transparent dark:bg-slate-900">
-          <button
-            onClick={() => setFilter('pending')}
-            className={`rounded-lg px-3 py-1 font-medium transition ${
-              filter === 'pending'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-            }`}
-          >
-            {t('pendingTab')} ({approvals.filter((a) => a.status === 'pending').length})
-          </button>
-          <button
-            onClick={() => setFilter('all')}
-            className={`rounded-lg px-3 py-1 font-medium transition ${
-              filter === 'all'
-                ? 'bg-indigo-600 text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
-            }`}
-          >
-            {t('allRecordsTab')} ({approvals.length})
-          </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-white px-2.5 py-1.5 text-xs text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300">
+            <Filter className="h-3.5 w-3.5 text-slate-400" />
+            <select
+              value={activeSourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              aria-label={t('approvalSourceFilter')}
+              className="max-w-[13rem] bg-transparent text-xs outline-none"
+            >
+              {sourceOptions.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="flex rounded-xl border border-transparent bg-white p-1 text-xs dark:border-transparent dark:bg-slate-900">
+            <button
+              onClick={() => setFilter('pending')}
+              className={`rounded-lg px-3 py-1 font-medium transition ${
+                filter === 'pending'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t('pendingTab')} ({approvals.filter((a) => a.status === 'pending').length})
+            </button>
+            <button
+              onClick={() => setFilter('all')}
+              className={`rounded-lg px-3 py-1 font-medium transition ${
+                filter === 'all'
+                  ? 'bg-indigo-600 text-white'
+                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+              }`}
+            >
+              {t('allRecordsTab')} ({approvals.length})
+            </button>
+          </div>
         </div>
       </div>
 
@@ -121,6 +235,8 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
         {filtered.map((ap) => {
           const st = STATUS_STYLE[ap.status];
           const canReview = ap.status === 'pending' || ap.status === 'changes_requested';
+          const source = sourceOf(ap);
+          const SourceIcon = SOURCE_ICON[source.kind];
           return (
             <div
               key={ap.id}
@@ -146,11 +262,30 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
                     <ShieldAlert className="h-3 w-3" />
                     {scopeLabel(ap.approver_scope)}
                   </span>
+                  <span
+                    className="inline-flex max-w-full items-center gap-1 rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300"
+                    title={source.label}
+                  >
+                    <SourceIcon className="h-3 w-3 shrink-0" />
+                    <span className="truncate">{source.label}</span>
+                  </span>
                 </div>
-                <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                  <Clock className="h-3 w-3" />
-                  {new Date(ap.created_at).toLocaleString()}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                    <Clock className="h-3 w-3" />
+                    {new Date(ap.created_at).toLocaleString()}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={busyId === ap.id}
+                    onClick={() => handleDelete(ap)}
+                    title={t('deleteApprovalTip')}
+                    aria-label={t('deleteApproval')}
+                    className="rounded-lg p-1.5 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:opacity-50 dark:hover:bg-rose-950/50 dark:hover:text-rose-300"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
 
               {ap.message && (
@@ -259,7 +394,11 @@ export function ApprovalQueue({ team, approvals, onRefresh }: Props) {
 
         {filtered.length === 0 && (
           <div className="rounded-2xl border border-dashed border-transparent bg-white p-12 text-center text-sm text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
-            {filter === 'pending' ? t('noPendingApprovals') : t('noApprovalHistory')}
+            {activeSourceFilter !== 'all'
+              ? t('noApprovalsForSource')
+              : filter === 'pending'
+                ? t('noPendingApprovals')
+                : t('noApprovalHistory')}
           </div>
         )}
       </div>

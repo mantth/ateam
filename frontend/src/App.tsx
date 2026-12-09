@@ -1176,6 +1176,7 @@ export default function App() {
                   <ApprovalQueue
                     team={selectedTeam}
                     approvals={approvals}
+                    groups={chatGroups}
                     onRefresh={refreshAll}
                   />
                 )}

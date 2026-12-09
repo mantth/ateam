@@ -11,8 +11,8 @@ export const APPROVER_SCOPE_OPTIONS: { value: ApproverScope; label: string; desc
   },
   {
     value: 'target_self',
-    label: '接收方自审 / 人工或 Reviewer 审批',
-    desc: '目标接收 Agent 本人、Reviewer/Lead 或人工均可审批确认',
+    label: '接收方自审（仅群聊/多人）',
+    desc: '群聊或多接收方消息中，目标接收 Agent、Reviewer/Lead 或人工均可审批；私聊始终不可自审',
   },
   {
     value: 'human_or_agent',

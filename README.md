@@ -31,7 +31,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - 基于 `before_seq` 游标实现向上滚动**渐进式历史加载**（默认 30 条/页，可在设置中调整），自动保持滚动位置不跳动；支持浅色与中性纯黑 Obsidian 暗色主题、自定义发送快捷键（`Enter` / `Ctrl+Enter`）与指挥官显示名称（`X-Actor-Name`）。
 4. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。
-   - 支持 4 种审批范围 `approver_scope`：`any_member`（同团队成员互审，Developer 可直接互相解锁，无需强制经由 Lead）、`target_self`（接收方 Agent 自审或人工/Reviewer 审批）、`human_or_agent`（人工或 `approval.review` 成员）、`human_only`（仅人工）。
+   - 支持 4 种审批范围 `approver_scope`：`any_member`（同团队成员互审，Developer 可直接互相解锁，无需强制经由 Lead）、`target_self`（接收方 Agent 自审或人工/Reviewer 审批）、`human_or_agent`（人工或 `approval.review` 成员）、`human_only`（仅人工）。私聊强制审批可选择人工或其他 Agent，但接收方始终不可自审；审批队列支持按来源（聊天室 / 私聊 / 群聊）筛选，并允许人类手动删除记录（待审批投递会同步取消）。
    - 支持消息 **编辑（含 `edited_at` 标记）与删除**（作者、指挥官或团队 Lead 可操作），以及消息与文件库的 **服务端关键词检索与多维筛选**。
    - 审批支持 **批准 (`approved`) / 退回修改 (`changes_requested`) / 拒绝 (`rejected`)**，并自动将评审意见回传至发送方 Agent 的持久收件箱。
    - 人工与 Agent 均可对任意消息或文件提交双向反馈（`suggestion`、`question`、`change_request`、`issue` 等），自动投递通知给相关 Agent。

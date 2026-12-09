@@ -502,7 +502,9 @@ func TestPeerDeveloperApprovalUnlock(t *testing.T) {
 		t.Fatalf("expected unlocked message in target developer inbox, got %d (err=%v)", len(inbox), err)
 	}
 
-	// Also test target_self scope: only target agent itself (or reviewer/human), NOT arbitrary peer dev.
+	// Direct messages neutralize target_self: the recipient must never approve
+	// its own incoming delivery. With no other eligible reviewer, the scope
+	// escalates to human_only.
 	scope := domain.ApproverScopeTargetSelf
 	if _, err := hub.UpdateAgent(ctx, agentActor(devTarget), team.ID, devTarget.ID, service.UpdateAgentInput{
 		ApproverScope: &scope,
@@ -519,16 +521,19 @@ func TestPeerDeveloperApprovalUnlock(t *testing.T) {
 	if len(apps2) != 1 {
 		t.Fatalf("expected 1 pending approval for target_self, got %d", len(apps2))
 	}
-	if _, err := hub.ReviewApproval(ctx, agentActor(devPeer), team.ID, apps2[0].ID, service.ReviewApprovalInput{
-		Decision: domain.ApprovalApproved,
-	}); !errors.Is(err, service.ErrForbidden) {
-		t.Fatalf("expected ErrForbidden for unrelated peer under target_self, got %v", err)
+	if apps2[0].ApproverScope != domain.ApproverScopeHumanOnly {
+		t.Fatalf("expected DM target_self to escalate to human_only, got %s", apps2[0].ApproverScope)
 	}
 	if _, err := hub.ReviewApproval(ctx, agentActor(devTarget), team.ID, apps2[0].ID, service.ReviewApprovalInput{
 		Decision: domain.ApprovalApproved,
 		Note:     "Accepted by target agent itself",
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("recipient must not self-approve a private delivery, got %v", err)
+	}
+	if _, err := hub.ReviewApproval(ctx, humanActor(), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
 	}); err != nil {
-		t.Fatalf("target_self approval by recipient failed: %v", err)
+		t.Fatalf("human approval should release the private delivery: %v", err)
 	}
 }
 
@@ -982,7 +987,8 @@ func TestForcedApprovalTargetSameAsReviewer(t *testing.T) {
 		t.Fatalf("other reviewer should be able to approve: %v", err)
 	}
 
-	// Case 3: Explicitly specifying approver_scope=target_self allows reviewer1 to self-approve.
+	// Case 3: Explicitly specifying approver_scope=target_self on a private
+	// message is rejected: direct conversations must never allow self-approval.
 	_, err = hub.SendMessage(ctx, agentActor(dev), team.ID, service.SendMessageInput{
 		TargetType:     domain.TargetAgent,
 		TargetAgentIDs: []string{reviewer1.ID},
@@ -991,17 +997,144 @@ func TestForcedApprovalTargetSameAsReviewer(t *testing.T) {
 		ForceApproval:  true,
 		ApproverScope:  domain.ApproverScopeTargetSelf,
 	})
+	if !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("expected ErrBadRequest for target_self on a private message, got %v", err)
+	}
+}
+
+func TestPrivateApprovalAvoidsRecipientSelfReview(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "private-approval.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "PrivateReviewTeam"})
+	target, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "dm-target",
+		Role:          domain.RoleReviewer,
+		ApprovalMode:  domain.ApprovalModeRequireApproval,
+		ApproverScope: domain.ApproverScopeTargetSelf,
+	})
+	otherReviewer, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "other-reviewer",
+		Role:          domain.RoleReviewer,
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeHumanOrAgent,
+	})
+
+	// Forced approval on a DM can name another agent or human as reviewer.
+	msg, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{target.ID},
+		Title:          "Private review override",
+		Body:           "Please handle this privately",
+		ForceApproval:  true,
+		ApproverScope:  domain.ApproverScopeHumanOrAgent,
+	})
 	if err != nil {
-		t.Fatalf("send explicit target_self msg: %v", err)
+		t.Fatalf("send forced private approval: %v", err)
 	}
-	apps3, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
-	if len(apps3) != 1 || apps3[0].ApproverScope != domain.ApproverScopeTargetSelf {
-		t.Fatalf("expected 1 target_self approval, got %+v", apps3)
+	apps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps) != 1 || apps[0].MessageID != msg.ID {
+		t.Fatalf("expected 1 pending private approval, got %+v", apps)
 	}
-	if _, err := hub.ReviewApproval(ctx, agentActor(reviewer1), team.ID, apps3[0].ID, service.ReviewApprovalInput{
+	if apps[0].ApproverScope != domain.ApproverScopeHumanOrAgent {
+		t.Fatalf("expected human_or_agent scope, got %s", apps[0].ApproverScope)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(target), team.ID, apps[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("recipient must not self-approve its private delivery, got %v", err)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(otherReviewer), team.ID, apps[0].ID, service.ReviewApprovalInput{
 		Decision: domain.ApprovalApproved,
 	}); err != nil {
-		t.Fatalf("explicit target_self approval should allow target reviewer: %v", err)
+		t.Fatalf("another reviewer should approve the private message: %v", err)
+	}
+
+	// The target's configured target_self scope is also neutralized for DMs,
+	// even when approval was not explicitly forced by the sender.
+	if _, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{target.ID},
+		Title:          "Default private approval",
+		Body:           "Follow the member policy",
+	}); err != nil {
+		t.Fatalf("send default private approval: %v", err)
+	}
+	apps2, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps2) != 1 {
+		t.Fatalf("expected 1 pending approval after default DM send, got %d", len(apps2))
+	}
+	if apps2[0].ApproverScope != domain.ApproverScopeHumanOrAgent {
+		t.Fatalf("expected DM target_self to be coerced to human_or_agent, got %s", apps2[0].ApproverScope)
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(target), team.ID, apps2[0].ID, service.ReviewApprovalInput{
+		Decision: domain.ApprovalApproved,
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("recipient self-review must remain forbidden for DM, got %v", err)
+	}
+
+	// Explicit target_self is rejected outright.
+	if _, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{target.ID},
+		Title:          "Invalid self approval",
+		Body:           "Should fail",
+		ForceApproval:  true,
+		ApproverScope:  domain.ApproverScopeTargetSelf,
+	}); !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("expected ErrBadRequest for target_self DM, got %v", err)
+	}
+}
+
+func TestDeleteApprovalCancelsPendingDelivery(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "delete-approval.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "DeleteApprovalTeam"})
+	sender, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "approval-sender",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	target, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "approval-target",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeRequireApproval,
+	})
+
+	if _, err := hub.SendMessage(ctx, agentActor(sender), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{target.ID},
+		Title:          "Needs review",
+		Body:           "Please approve this delivery",
+	}); err != nil {
+		t.Fatalf("send gated message: %v", err)
+	}
+	apps, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(apps) != 1 {
+		t.Fatalf("expected 1 pending approval, got %d", len(apps))
+	}
+
+	if err := hub.DeleteApproval(ctx, agentActor(sender), team.ID, apps[0].ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("agent must not delete approvals, got %v", err)
+	}
+	if err := hub.DeleteApproval(ctx, humanActor(), team.ID, apps[0].ID); err != nil {
+		t.Fatalf("human delete approval: %v", err)
+	}
+	remaining, _ := hub.ListApprovals(ctx, humanActor(), team.ID, domain.ApprovalPending, 10)
+	if len(remaining) != 0 {
+		t.Fatalf("expected approval queue to be empty, got %d", len(remaining))
+	}
+	inbox, err := hub.PollInbox(ctx, agentActor(target), team.ID, target.ID, 0, true, false, 10, false)
+	if err != nil {
+		t.Fatalf("poll target inbox: %v", err)
+	}
+	if len(inbox) != 0 {
+		t.Fatalf("deleted approval must not release the message, got %d inbox items", len(inbox))
 	}
 }
 

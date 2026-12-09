@@ -274,7 +274,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		FileIDs        []string `json:"file_ids,omitempty" jsonschema:"Attached collaboration file IDs returned by upload_file"`
 		ParentID       string   `json:"parent_id,omitempty" jsonschema:"Optional parent message ID for threaded replies"`
 		ForceApproval  bool     `json:"force_approval,omitempty" jsonschema:"Require approval even if recipient approval_mode is auto"`
-		ApproverScope  string   `json:"approver_scope,omitempty" jsonschema:"Optional approval scope override: human_only, human_or_agent, target_self, or any_member"`
+		ApproverScope  string   `json:"approver_scope,omitempty" jsonschema:"Optional approval scope override: human_only, human_or_agent, target_self, or any_member. target_self is not allowed for single-recipient private messages."`
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "send_message",
