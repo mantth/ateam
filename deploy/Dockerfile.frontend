@@ -3,7 +3,12 @@ WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json* ./
 RUN npm ci || npm install
 COPY frontend/ ./
-RUN npm run build
+
+RUN rm -rf dist ./*.tsbuildinfo \
+ && if [ -f node_modules/.bin/tsc ] && grep -q 'node\.exe' node_modules/.bin/tsc; then \
+      rm -rf node_modules && (npm ci || npm install); \
+    fi \
+ && npm run build
 
 FROM nginx:1.27-alpine
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf

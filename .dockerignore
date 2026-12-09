@@ -1,0 +1,36 @@
+# deps
+**/node_modules
+**/bower_components
+
+# frontend
+frontend/dist
+**/*.tsbuildinfo
+
+# go local
+bin/
+backend/bin/
+backend/ateam-server
+backend/ateam
+desktop/bin/
+desktop/frontend_dist/*
+!desktop/frontend_dist/.gitkeep
+
+# VCS、agents
+.git
+.gitignore
+.agents/
+.ateam-worktrees/
+.toolchain/
+.gomodcache/
+.gopath/
+.idea/
+.vscode/
+.DS_Store
+
+# env
+data/
+*.db
+*.db-wal
+*.db-shm
+.env
+.env.local
