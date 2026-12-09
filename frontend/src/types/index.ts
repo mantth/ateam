@@ -176,6 +176,45 @@ export interface WorktreeStatus {
   dirty_files: number;
 }
 
+export interface FileDiffFile {
+  path: string;
+  old_path?: string;
+  status: 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'untracked' | 'conflicted' | 'type_changed' | string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+}
+
+export interface AgentDiffSummary {
+  agent_id: string;
+  agent_name: string;
+  working_dir: string;
+  workspace_path?: string;
+  repo_root?: string;
+  branch?: string;
+  base_ref?: string;
+  worktree_enabled: boolean;
+  worktree_exists: boolean;
+  is_git_repo: boolean;
+  files: FileDiffFile[];
+  additions: number;
+  deletions: number;
+  commits_ahead: number;
+  truncated: boolean;
+  generated_at: string;
+}
+
+export interface AgentFileDiff {
+  path: string;
+  old_path?: string;
+  status: string;
+  patch: string;
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  truncated: boolean;
+}
+
 export interface ArtifactFile {
   id: string;
   team_id: string;

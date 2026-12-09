@@ -2,7 +2,7 @@ import { Suspense } from 'react';
 import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { Agent, Team } from '../types';
-import { findSidebarPanel, sidebarPanels } from './registry';
+import { sidebarPanels } from './registry';
 import type { SidebarPanelParams } from './types';
 
 interface Props {
@@ -26,8 +26,12 @@ export function RightSidebar({
   onClose,
   onExpand,
 }: Props) {
-  const { t } = usePreferences();
-  const activePanel = findSidebarPanel(activePanelId);
+  const { t, disabledSidebarPanels } = usePreferences();
+  const visiblePanels = sidebarPanels.filter(
+    (panel) => !disabledSidebarPanels.includes(panel.id),
+  );
+  const activePanel =
+    visiblePanels.find((panel) => panel.id === activePanelId) ?? visiblePanels[0] ?? null;
 
   if (!activePanel) return null;
 
@@ -43,7 +47,7 @@ export function RightSidebar({
           <PanelRightOpen className="h-4 w-4" />
         </button>
         <div className="my-1 h-px w-6 bg-slate-200 dark:bg-slate-800" />
-        {sidebarPanels.map((panel) => (
+        {visiblePanels.map((panel) => (
           <button
             key={panel.id}
             type="button"
@@ -72,7 +76,7 @@ export function RightSidebar({
       >
         <div className="flex shrink-0 items-center gap-2 rounded-2xl bg-white p-1.5 dark:bg-slate-900">
           <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
-            {sidebarPanels.map((panel) => {
+            {visiblePanels.map((panel) => {
               const isActive = panel.id === activePanel.id;
               return (
                 <button

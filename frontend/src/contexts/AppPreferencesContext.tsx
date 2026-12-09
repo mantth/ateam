@@ -18,6 +18,9 @@ interface PreferencesContextValue {
   setMessagePageSize: (size: number) => void;
   actorName: string;
   setActorName: (name: string) => void;
+  disabledSidebarPanels: string[];
+  setSidebarPanelEnabled: (panelId: string, enabled: boolean) => void;
+  showAllSidebarPanels: () => void;
   t: (key: TranslationKey, vars?: Record<string, string | number>) => string;
 }
 
@@ -47,12 +50,29 @@ function detectInitialPageSize(): number {
   return 30;
 }
 
+const SIDEBAR_PANELS_STORAGE_KEY = 'ateam.sidebarDisabledPanels';
+
+function detectInitialDisabledSidebarPanels(): string[] {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_PANELS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((id): id is string => typeof id === 'string');
+  } catch {
+    return [];
+  }
+}
+
 export function AppPreferencesProvider({ children }: { children: ReactNode }) {
   const [lang, setLangState] = useState<Lang>(detectInitialLang);
   const [theme, setThemeState] = useState<Theme>(detectInitialTheme);
   const [sendShortcut, setSendShortcutState] = useState<SendShortcut>(detectInitialSendShortcut);
   const [messagePageSize, setMessagePageSizeState] = useState<number>(detectInitialPageSize);
   const [actorName, setActorNameState] = useState<string>(() => getActorName());
+  const [disabledSidebarPanels, setDisabledSidebarPanels] = useState<string[]>(
+    detectInitialDisabledSidebarPanels,
+  );
 
   useEffect(() => {
     localStorage.setItem('ateam_lang', lang);
@@ -84,6 +104,10 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
     setActorNameStorage(actorName);
   }, [actorName]);
 
+  useEffect(() => {
+    localStorage.setItem(SIDEBAR_PANELS_STORAGE_KEY, JSON.stringify(disabledSidebarPanels));
+  }, [disabledSidebarPanels]);
+
   const setLang = (next: Lang) => setLangState(next);
   const toggleLang = () => setLangState((prev) => (prev === 'zh' ? 'en' : 'zh'));
   const setTheme = (next: Theme) => setThemeState(next);
@@ -91,6 +115,13 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
   const setSendShortcut = (next: SendShortcut) => setSendShortcutState(next);
   const setMessagePageSize = (next: number) => setMessagePageSizeState(next);
   const setActorName = (next: string) => setActorNameState(next);
+  const setSidebarPanelEnabled = (panelId: string, enabled: boolean) => {
+    setDisabledSidebarPanels((prev) => {
+      if (enabled) return prev.filter((id) => id !== panelId);
+      return prev.includes(panelId) ? prev : [...prev, panelId];
+    });
+  };
+  const showAllSidebarPanels = () => setDisabledSidebarPanels([]);
 
   const t = (key: TranslationKey, vars?: Record<string, string | number>): string => {
     let str: string = translations[lang][key] ?? translations.zh[key] ?? key;
@@ -117,6 +148,9 @@ export function AppPreferencesProvider({ children }: { children: ReactNode }) {
         setMessagePageSize,
         actorName,
         setActorName,
+        disabledSidebarPanels,
+        setSidebarPanelEnabled,
+        showAllSidebarPanels,
         t,
       }}
     >

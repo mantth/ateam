@@ -1,5 +1,7 @@
 import type {
   Agent,
+  AgentDiffSummary,
+  AgentFileDiff,
   AgentRun,
   AgentTerminalStatus,
   Approval,
@@ -247,6 +249,16 @@ export const api = {
     request<{ worktree: WorktreeStatus; error?: string }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`),
   removeAgentWorktree: (teamId: string, agentId: string) =>
     request<{ ok: boolean }>(`/api/v1/teams/${teamId}/agents/${agentId}/worktree`, { method: 'DELETE' }),
+  getAgentDiff: (teamId: string, agentId: string) =>
+    request<{ diff: AgentDiffSummary }>(`/api/v1/teams/${teamId}/agents/${agentId}/diff`).then(
+      (r) => r.diff,
+    ),
+  getAgentFileDiff: (teamId: string, agentId: string, path: string) => {
+    const sp = new URLSearchParams({ path });
+    return request<{ file: AgentFileDiff }>(
+      `/api/v1/teams/${teamId}/agents/${agentId}/diff/file?${sp.toString()}`,
+    ).then((r) => r.file);
+  },
 
   listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
   createTeam: (payload: { name: string; slug?: string; description?: string }) =>

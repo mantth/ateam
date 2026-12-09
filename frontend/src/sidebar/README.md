@@ -4,6 +4,22 @@ The right sidebar is a small compile-time plugin host. A panel is a React
 component plus one entry in `registry.ts`; `App.tsx` and the host layout do not
 need to change.
 
+## Bundled panels
+
+- `terminal`: persistent per-agent CLI terminals (`panels/TerminalSidebarPanel.tsx`).
+- `file-diff`: agent workspace file changes and unified diffs
+  (`panels/FileDiffSidebarPanel.tsx`). Backed by
+  `GET /api/v1/teams/:teamID/agents/:agentID/diff` and
+  `GET /api/v1/teams/:teamID/agents/:agentID/diff/file?path=...`.
+
+## Plugin settings
+
+The Settings page lists every registered panel and can enable or disable it.
+The selection is stored in this browser under
+`ateam.sidebarDisabledPanels`; at least one panel must stay enabled. Feature
+entry points such as "Open Terminal" or "Diff" automatically re-enable their
+panel if it was previously disabled.
+
 ## Panel contract
 
 `src/sidebar/types.ts` defines:

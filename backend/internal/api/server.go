@@ -119,6 +119,10 @@ func (s *Server) registerRoutes() {
 		v1.POST("/teams/:teamID/agents/:agentID/dispatch", s.handleDispatchAgent)
 		v1.GET("/teams/:teamID/agents/:agentID/worktree", s.handleGetAgentWorktree)
 		v1.DELETE("/teams/:teamID/agents/:agentID/worktree", s.handleRemoveAgentWorktree)
+
+		// Agent workspace file diff (working tree + isolated worktree branch)
+		v1.GET("/teams/:teamID/agents/:agentID/diff", s.handleGetAgentDiff)
+		v1.GET("/teams/:teamID/agents/:agentID/diff/file", s.handleGetAgentFileDiff)
 		v1.DELETE("/teams/:teamID/agents/:agentID", s.handleDeleteAgent)
 
 		// Local Agent Execution Runs

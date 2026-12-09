@@ -1,5 +1,5 @@
 import { lazy } from 'react';
-import { SquareTerminal } from 'lucide-react';
+import { FileDiff, SquareTerminal } from 'lucide-react';
 import type { SidebarPanelDefinition } from './types';
 
 /**
@@ -9,15 +9,26 @@ import type { SidebarPanelDefinition } from './types';
  * default panel when the sidebar is opened without an explicit id.
  */
 const TerminalSidebarPanel = lazy(() => import('./panels/TerminalSidebarPanel'));
+const FileDiffSidebarPanel = lazy(() => import('./panels/FileDiffSidebarPanel'));
 
 const registeredPanels: SidebarPanelDefinition[] = [
   {
     id: 'terminal',
     titleKey: 'navTerminal',
+    descriptionKey: 'pluginDescriptionTerminal',
     icon: SquareTerminal,
     component: TerminalSidebarPanel,
     order: 10,
     widthClass: 'xl:w-[440px] 2xl:w-[500px]',
+  },
+  {
+    id: 'file-diff',
+    titleKey: 'navFileDiff',
+    descriptionKey: 'pluginDescriptionFileDiff',
+    icon: FileDiff,
+    component: FileDiffSidebarPanel,
+    order: 20,
+    widthClass: 'xl:w-[560px] 2xl:w-[680px]',
   },
 ];
 

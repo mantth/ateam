@@ -30,6 +30,7 @@ export interface SidebarPanelProps {
 export interface SidebarPanelDefinition {
   id: string;
   titleKey: TranslationKey;
+  descriptionKey?: TranslationKey;
   icon: LucideIcon;
   component: ComponentType<SidebarPanelProps>;
   /** Lower numbers render first. */

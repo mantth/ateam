@@ -294,6 +294,50 @@ type WorktreeStatus struct {
 	DirtyFiles   int    `json:"dirty_files"`
 }
 
+// FileDiffFile describes one changed file in an agent workspace.
+type FileDiffFile struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Status    string `json:"status"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary"`
+}
+
+// AgentDiffSummary is the changed-file overview for an agent's workspace.
+// When worktree isolation is enabled the diff compares the isolated branch
+// against its merge base, then includes uncommitted worktree changes.
+type AgentDiffSummary struct {
+	AgentID         string         `json:"agent_id"`
+	AgentName       string         `json:"agent_name"`
+	WorkingDir      string         `json:"working_dir"`
+	WorkspacePath   string         `json:"workspace_path,omitempty"`
+	RepoRoot        string         `json:"repo_root,omitempty"`
+	Branch          string         `json:"branch,omitempty"`
+	BaseRef         string         `json:"base_ref,omitempty"`
+	WorktreeEnabled bool           `json:"worktree_enabled"`
+	WorktreeExists  bool           `json:"worktree_exists"`
+	IsGitRepo       bool           `json:"is_git_repo"`
+	Files           []FileDiffFile `json:"files"`
+	Additions       int            `json:"additions"`
+	Deletions       int            `json:"deletions"`
+	CommitsAhead    int            `json:"commits_ahead"`
+	Truncated       bool           `json:"truncated"`
+	GeneratedAt     time.Time      `json:"generated_at"`
+}
+
+// AgentFileDiff is the unified patch for a single changed file.
+type AgentFileDiff struct {
+	Path      string `json:"path"`
+	OldPath   string `json:"old_path,omitempty"`
+	Status    string `json:"status"`
+	Patch     string `json:"patch"`
+	Additions int    `json:"additions"`
+	Deletions int    `json:"deletions"`
+	Binary    bool   `json:"binary"`
+	Truncated bool   `json:"truncated"`
+}
+
 func (a *Agent) HasPermission(perm string) bool {
 	for _, p := range a.Permissions {
 		if p == perm || p == "*" {

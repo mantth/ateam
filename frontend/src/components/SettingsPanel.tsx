@@ -12,6 +12,7 @@ import {
   Moon,
   Pencil,
   Plus,
+  Puzzle,
   RefreshCw,
   Server,
   Sun,
@@ -35,6 +36,7 @@ import {
   type ServerProfile,
 } from '../api/client';
 import type { DetectedRuntime, HealthInfo, IDEClientInfo } from '../types';
+import { sidebarPanels } from '../sidebar/registry';
 import { usePreferences, type SendShortcut } from '../contexts/AppPreferencesContext';
 
 interface Props {
@@ -55,9 +57,16 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
     setMessagePageSize,
     actorName,
     setActorName,
+    disabledSidebarPanels,
+    setSidebarPanelEnabled,
+    showAllSidebarPanels,
+    t,
   } = usePreferences();
   const isZh = lang === 'zh';
   const desktop = getDesktopInfo();
+  const enabledPanelCount = sidebarPanels.filter(
+    (panel) => !disabledSidebarPanels.includes(panel.id),
+  ).length;
 
   const [profiles, setProfiles] = useState<ServerProfile[]>(() => getServerProfiles());
   const [activeId, setActiveId] = useState<string>(() => getActiveProfileId());
@@ -552,7 +561,101 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
         </div>
       </section>
 
-      {/* 3. Chatroom & Collaboration Preferences */}
+      {/* 3. Right Sidebar Plugins */}
+      <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
+        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
+            <Puzzle className="h-4 w-4 text-slate-400" />
+            {t('pluginsTitle')}
+          </h2>
+          <button
+            type="button"
+            onClick={showAllSidebarPanels}
+            disabled={disabledSidebarPanels.length === 0}
+            className="inline-flex items-center gap-1 rounded-lg border border-transparent px-2.5 py-1 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-40 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+          >
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            {t('pluginsEnableAll')}
+          </button>
+        </div>
+        <p className="mb-4 text-[11px] text-slate-500 dark:text-slate-400">
+          {t('pluginsSubtitle')}
+        </p>
+
+        <div className="space-y-2.5">
+          {sidebarPanels.map((panel) => {
+            const enabled = !disabledSidebarPanels.includes(panel.id);
+            const isLastEnabled = enabled && enabledPanelCount === 1;
+            return (
+              <div
+                key={panel.id}
+                className={`flex items-center justify-between gap-3 rounded-xl border p-3.5 transition ${
+                  enabled
+                    ? 'border-transparent bg-slate-50/70 dark:border-transparent dark:bg-slate-800/40'
+                    : 'border-transparent bg-slate-50/35 opacity-70 dark:border-transparent dark:bg-slate-800/20'
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                      enabled
+                        ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                        : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
+                    }`}
+                  >
+                    <panel.icon className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
+                      <span>{t(panel.titleKey)}</span>
+                      <span className="rounded bg-white px-1 py-0.2 font-mono text-[9px] font-normal text-slate-400 dark:bg-slate-900 dark:text-slate-500">
+                        {panel.id}
+                      </span>
+                      <span
+                        className={`rounded-full px-1.5 py-0.2 text-[9px] font-semibold ${
+                          enabled
+                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
+                            : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
+                        }`}
+                      >
+                        {enabled ? t('pluginsEnabled') : t('pluginsDisabled')}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {panel.descriptionKey ? t(panel.descriptionKey) : panel.id}
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={enabled}
+                  aria-label={t(panel.titleKey)}
+                  disabled={isLastEnabled}
+                  title={isLastEnabled ? t('pluginsKeepOne') : enabled ? t('pluginsDisable') : t('pluginsEnable')}
+                  onClick={() => setSidebarPanelEnabled(panel.id, !enabled)}
+                  className={`relative h-5 w-9 shrink-0 rounded-full transition ${
+                    enabled ? 'bg-indigo-600' : 'bg-slate-300 dark:bg-slate-600'
+                  } disabled:cursor-not-allowed disabled:opacity-60`}
+                >
+                  <span
+                    className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all ${
+                      enabled ? 'left-[18px]' : 'left-0.5'
+                    }`}
+                  />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+
+        <p className="mt-3 text-[10px] text-slate-400 dark:text-slate-500">
+          {t('pluginsKeepOneHint')}
+        </p>
+      </section>
+
+      {/* 4. Chatroom & Collaboration Preferences */}
       <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
         <h2 className="mb-4 flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
           <Keyboard className="h-4 w-4 text-slate-400" />
@@ -611,7 +714,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
         </div>
       </section>
 
-      {/* 4. System Status & Detected Local Runtimes */}
+      {/* 5. System Status & Detected Local Runtimes */}
       <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
         <div className="mb-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">

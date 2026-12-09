@@ -47,7 +47,16 @@ type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
 const RUN_PAGE_SIZE = 20;
 
 export default function App() {
-  const { lang, toggleLang, theme, toggleTheme, messagePageSize, t } = usePreferences();
+  const {
+    lang,
+    toggleLang,
+    theme,
+    toggleTheme,
+    messagePageSize,
+    disabledSidebarPanels,
+    setSidebarPanelEnabled,
+    t,
+  } = usePreferences();
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
@@ -209,6 +218,9 @@ export default function App() {
   };
 
   const openSidebarPanel = (panelId: string, params?: SidebarPanelParams) => {
+    if (disabledSidebarPanels.includes(panelId)) {
+      setSidebarPanelEnabled(panelId, true);
+    }
     setSidebarPanelId(panelId);
     setSidebarParams(params ?? null);
     setSidebarOpen(true);
@@ -1089,6 +1101,10 @@ export default function App() {
                     agents={agents}
                     roles={roles}
                     onRefresh={refreshAll}
+                    onOpenDiff={(agentId) => {
+                      setActiveTab('feed');
+                      openSidebarPanel('file-diff', { agentId });
+                    }}
                   />
                 )}
                 {activeTab === 'runs' && (

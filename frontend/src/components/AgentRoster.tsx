@@ -16,6 +16,7 @@ import {
   X,
   Cpu,
   Play,
+  FileDiff,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -42,9 +43,10 @@ interface Props {
   agents: Agent[];
   roles: TeamRole[];
   onRefresh: () => void;
+  onOpenDiff?: (agentId: string) => void;
 }
 
-export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
+export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Props) {
   const { lang, t } = usePreferences();
   const isZh = lang === 'zh';
 
@@ -851,6 +853,16 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                       >
                         <Play className="h-3 w-3" />
                         {isZh ? '唤醒' : 'Wake'}
+                      </button>
+                    )}
+                    {agent.working_dir && onOpenDiff && (
+                      <button
+                        onClick={() => onOpenDiff(agent.id)}
+                        title={t('rosterOpenDiffTip')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <FileDiff className="h-3 w-3" />
+                        {t('rosterOpenDiff')}
                       </button>
                     )}
                     <button
