@@ -1,4 +1,5 @@
-import { Bot, User } from 'lucide-react';
+import { User } from 'lucide-react';
+import { RoleIcon } from './RoleIcon';
 
 const AVATAR_TONES = [
   'bg-indigo-600',
@@ -13,6 +14,7 @@ interface EntityAvatarProps {
   id: string;
   name: string;
   human?: boolean;
+  role?: string | null;
   online?: boolean;
   size?: 'xs' | 'sm' | 'md';
   className?: string;
@@ -22,6 +24,7 @@ export function EntityAvatar({
   id,
   name,
   human = false,
+  role,
   online,
   size = 'sm',
   className = '',
@@ -38,7 +41,11 @@ export function EntityAvatar({
       aria-label={name}
       className={`relative flex shrink-0 items-center justify-center rounded-full text-white ${dimensions} ${tone} ${className}`}
     >
-      {human ? <User className={iconSize} /> : <Bot className={iconSize} />}
+      {human ? (
+        <User className={iconSize} />
+      ) : (
+        <RoleIcon role={role} className={iconSize} strokeWidth={2} />
+      )}
       {online !== undefined && (
         <span
           className={`absolute -right-0.5 -top-0.5 rounded-full ring-2 ring-white dark:ring-slate-900 ${dotSize} ${

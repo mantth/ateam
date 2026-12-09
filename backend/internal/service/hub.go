@@ -440,11 +440,42 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	return sanitizeAgentPtr(existing, actor.IsHuman()), nil
 }
 
-func (h *Hub) ListAgentRuns(ctx context.Context, actor domain.Actor, teamID, agentID, status string, limit int) ([]domain.AgentRun, error) {
+func (h *Hub) ListAgentRuns(ctx context.Context, actor domain.Actor, teamID, agentID, status string, limit, offset int) ([]domain.AgentRun, error) {
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
-	return h.store.ListAgentRuns(ctx, teamID, agentID, status, limit)
+	return h.store.ListAgentRuns(ctx, teamID, agentID, status, limit, offset)
+}
+
+func (h *Hub) DeleteAgentRun(ctx context.Context, actor domain.Actor, teamID, runID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.IsHuman() {
+		return fmt.Errorf("%w: only human commander can delete runs", ErrForbidden)
+	}
+	run, err := h.store.GetAgentRun(ctx, teamID, runID)
+	if err != nil {
+		return err
+	}
+	if run.Status == domain.RunStatusRunning {
+		return fmt.Errorf("%w: cancel the running run before deleting it", ErrConflict)
+	}
+	if err := h.store.DeleteAgentRun(ctx, teamID, runID); err != nil {
+		return err
+	}
+	if run.LogPath != "" {
+		_ = os.Remove(run.LogPath)
+	}
+	h.broker.Publish(domain.Event{
+		Type:   "agent.run.deleted",
+		TeamID: teamID,
+		Payload: map[string]string{
+			"run_id":   runID,
+			"agent_id": run.AgentID,
+		},
+	})
+	return nil
 }
 
 func (h *Hub) GetAgentRun(ctx context.Context, actor domain.Actor, teamID, runID string) (*domain.AgentRun, error) {

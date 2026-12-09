@@ -322,12 +322,13 @@ export const api = {
 
   listAgentRuns: (
     teamId: string,
-    params: { agent_id?: string; status?: string; limit?: number } = {},
+    params: { agent_id?: string; status?: string; limit?: number; offset?: number } = {},
   ) => {
     const sp = new URLSearchParams();
     if (params.agent_id) sp.set('agent_id', params.agent_id);
     if (params.status) sp.set('status', params.status);
     if (params.limit) sp.set('limit', String(params.limit));
+    if (params.offset) sp.set('offset', String(params.offset));
     const qs = sp.toString();
     return request<{ runs: AgentRun[] }>(`/api/v1/teams/${teamId}/runs${qs ? `?${qs}` : ''}`).then(
       (r) => r.runs || [],
@@ -338,6 +339,10 @@ export const api = {
   cancelAgentRun: (teamId: string, runId: string) =>
     request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}/cancel`, {
       method: 'POST',
+    }),
+  deleteAgentRun: (teamId: string, runId: string) =>
+    request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}`, {
+      method: 'DELETE',
     }),
 
   listAgentTerminals: (teamId: string) =>

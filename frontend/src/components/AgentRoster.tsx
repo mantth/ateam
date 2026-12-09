@@ -33,6 +33,7 @@ import type { TranslationKey } from '../i18n/translations';
 import { ConnectModal } from './ConnectModal';
 import { LocalRuntimeModal } from './LocalRuntimeModal';
 import { EntityAvatar } from './EntityAvatar';
+import { RoleIcon } from './RoleIcon';
 
 const CUSTOM_ROLE_SENTINEL = '__custom__';
 
@@ -384,7 +385,8 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      <div className="flex items-center gap-1.5 font-mono text-xs font-semibold text-slate-700 dark:text-slate-300">
+                        <RoleIcon role={r.name} className="h-3.5 w-3.5 text-slate-400" />
                         {r.name}
                       </div>
                       {r.description && (
@@ -538,7 +540,11 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              <label className="mb-1 flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
+                <RoleIcon
+                  role={roleChoice === CUSTOM_ROLE_SENTINEL ? customRoleName : roleChoice}
+                  className="h-3.5 w-3.5 text-slate-400"
+                />
                 {t('rolePresetLabel')}
               </label>
               <select
@@ -673,6 +679,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                     <EntityAvatar
                       id={agent.id}
                       name={agent.name}
+                      role={agent.role}
                       online={agent.online}
                       size="md"
                       className="mt-0.5"
@@ -689,11 +696,20 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                             title={t('changeRoleTip')}
                             className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 transition hover:bg-indigo-50 hover:text-indigo-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-indigo-950/60 dark:hover:text-indigo-300"
                           >
+                            <RoleIcon role={agent.role} className="h-3 w-3" />
                             {roleLabel(agent.role)}
                             <Pencil className="h-2.5 w-2.5 opacity-60" />
                           </button>
                         ) : (
                           <div className="flex flex-wrap items-center gap-1">
+                            <RoleIcon
+                              role={
+                                editAgentRoleVal === CUSTOM_ROLE_SENTINEL
+                                  ? editAgentRoleCustom
+                                  : editAgentRoleVal
+                              }
+                              className="h-3 w-3 text-slate-400"
+                            />
                             <select
                               value={editAgentRoleVal}
                               onChange={(e) => setEditAgentRoleVal(e.target.value)}

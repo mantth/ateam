@@ -1278,9 +1278,12 @@ func (s *Store) GetAgentRun(ctx context.Context, teamID, runID string) (*domain.
 	return &out, nil
 }
 
-func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status string, limit int) ([]domain.AgentRun, error) {
+func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status string, limit, offset int) ([]domain.AgentRun, error) {
 	if limit <= 0 || limit > 200 {
 		limit = 50
+	}
+	if offset < 0 {
+		offset = 0
 	}
 	q := s.db.WithContext(ctx).Where("team_id = ?", teamID)
 	if agentID != "" {
@@ -1290,7 +1293,7 @@ func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status strin
 		q = q.Where("status = ?", status)
 	}
 	var models []AgentRunModel
-	if err := q.Order("created_at DESC").Limit(limit).Find(&models).Error; err != nil {
+	if err := q.Order("created_at DESC").Offset(offset).Limit(limit).Find(&models).Error; err != nil {
 		return nil, err
 	}
 	out := make([]domain.AgentRun, 0, len(models))
@@ -1300,3 +1303,15 @@ func (s *Store) ListAgentRuns(ctx context.Context, teamID, agentID, status strin
 	return out, nil
 }
 
+func (s *Store) DeleteAgentRun(ctx context.Context, teamID, runID string) error {
+	res := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, runID).
+		Delete(&AgentRunModel{})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}

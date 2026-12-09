@@ -81,7 +81,7 @@ func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	var finished *domain.AgentRun
 	for time.Now().Before(deadline) {
-		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10)
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10, 0)
 		if err == nil && len(runs) > 0 && runs[0].Status == domain.RunStatusSucceeded {
 			r := runs[0]
 			finished = &r
@@ -90,7 +90,7 @@ func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	if finished == nil {
-		runs, _ := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10)
+		runs, _ := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10, 0)
 		t.Fatalf("expected auto-dispatched run to succeed within timeout; got runs=%+v", runs)
 	}
 	if !strings.Contains(finished.Summary, "handled:local-worker:") {
@@ -145,7 +145,7 @@ func TestSupervisorLoopGuard(t *testing.T) {
 	deadline := time.Now().Add(3 * time.Second)
 	var failedRun *domain.AgentRun
 	for time.Now().Before(deadline) {
-		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10)
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, agent.ID, "", 10, 0)
 		if err == nil && len(runs) > 0 && runs[0].Status == domain.RunStatusFailed {
 			r := runs[0]
 			failedRun = &r

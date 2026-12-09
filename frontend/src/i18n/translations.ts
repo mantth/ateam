@@ -9,6 +9,8 @@ export const translations = {
     wsConnectedTip: '实时同步已连接',
     wsReconnectingTip: '正在重新连接...',
     isolatedTeams: '团队',
+    teamMenuExpand: '展开团队菜单',
+    teamMenuCollapse: '收起团队菜单',
     newBtn: '新建',
     navFeed: '协作消息',
     navChatroom: '聊天室',
@@ -267,6 +269,11 @@ export const translations = {
     terminalExitedCode: '进程已退出（代码 {code}），可重启终端。',
     terminalOpenFromRuns: '打开终端',
     terminalNoTerminalManager: '当前后端未启用本地终端。',
+    runDelete: '删除记录',
+    runDeleteConfirm: '确定删除该执行记录及其日志吗？该操作不可恢复。',
+    runDeleteRunning: '请先停止运行中的记录',
+    runLoadMore: '加载更多记录',
+    runLoadingMore: '加载中...',
 
     // CodeDocRenderer & FilePreviewModal
     loadingFile: '正在加载文件内容...',
@@ -289,6 +296,8 @@ export const translations = {
     wsConnectedTip: 'Live sync connected',
     wsReconnectingTip: 'Reconnecting...',
     isolatedTeams: 'Teams',
+    teamMenuExpand: 'Expand team menu',
+    teamMenuCollapse: 'Collapse team menu',
     newBtn: 'New',
     navFeed: 'Collaboration',
     navChatroom: 'Chatroom',
@@ -547,6 +556,11 @@ export const translations = {
     terminalExitedCode: 'Process exited (code {code}). You can restart the terminal.',
     terminalOpenFromRuns: 'Open Terminal',
     terminalNoTerminalManager: 'Local terminals are disabled on this backend.',
+    runDelete: 'Delete run',
+    runDeleteConfirm: 'Delete this run and its logs? This cannot be undone.',
+    runDeleteRunning: 'Stop the running run before deleting',
+    runLoadMore: 'Load more runs',
+    runLoadingMore: 'Loading...',
 
     // CodeDocRenderer & FilePreviewModal
     loadingFile: 'Loading file content...',

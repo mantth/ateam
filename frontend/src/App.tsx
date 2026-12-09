@@ -43,6 +43,8 @@ import type { SidebarPanelParams } from './sidebar/types';
 
 type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
 
+const RUN_PAGE_SIZE = 20;
+
 export default function App() {
   const { lang, toggleLang, theme, toggleTheme, messagePageSize, t } = usePreferences();
 
@@ -51,6 +53,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('feed');
   const [dmAgentId, setDmAgentId] = useState<string | null>(null);
   const [feedExpanded, setFeedExpanded] = useState(true);
+  const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
     try {
       return localStorage.getItem('ateam.rightSidebarOpen') !== '0';
@@ -85,6 +88,8 @@ export default function App() {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [files, setFiles] = useState<ArtifactFile[]>([]);
   const [runs, setRuns] = useState<AgentRun[]>([]);
+  const [runsHasMore, setRunsHasMore] = useState(false);
+  const [loadingMoreRuns, setLoadingMoreRuns] = useState(false);
   const [liveLogs, setLiveLogs] = useState<Record<string, RunLogChunk[]>>({});
   const [health, setHealth] = useState<HealthInfo | null>(null);
 
@@ -138,6 +143,45 @@ export default function App() {
     }
   }, [navCollapsed]);
 
+  useEffect(() => {
+    if (selectedTeamId) {
+      setExpandedTeamId(selectedTeamId);
+    }
+  }, [selectedTeamId]);
+
+  const selectTeam = (teamId: string) => {
+    if (selectedTeamId === teamId) {
+      setExpandedTeamId(teamId);
+      setFeedExpanded(true);
+      return;
+    }
+    setSelectedTeamId(teamId);
+    setDmAgentId(null);
+    setSidebarParams(null);
+    setExpandedTeamId(teamId);
+    setFeedExpanded(true);
+  };
+
+  const toggleTeamMenu = (teamId: string) => {
+    if (expandedTeamId === teamId) {
+      setExpandedTeamId(null);
+      return;
+    }
+    if (selectedTeamId === teamId) {
+      setExpandedTeamId(teamId);
+      setFeedExpanded(true);
+      return;
+    }
+    selectTeam(teamId);
+  };
+
+  const teamNavItemClass = (active: boolean) =>
+    `flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+      active
+        ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+    }`;
+
   const openChatChannel = (agentId: string | null) => {
     setActiveTab('feed');
     setDmAgentId(agentId);
@@ -182,7 +226,7 @@ export default function App() {
           api.listMessages(teamId, { limit: messagePageSize }),
           api.listApprovals(teamId, 'all'),
           api.listFiles(teamId),
-          api.listAgentRuns(teamId, { limit: 60 }).catch(() => []),
+          api.listAgentRuns(teamId, { limit: RUN_PAGE_SIZE }).catch(() => []),
         ]);
         setAgents(ag);
         setRoles(rl);
@@ -202,6 +246,7 @@ export default function App() {
         setApprovals(ap);
         setFiles(fl);
         setRuns(rn);
+        setRunsHasMore(rn.length >= RUN_PAGE_SIZE);
         setError('');
       } catch (err) {
         setError((err as Error).message);
@@ -241,6 +286,26 @@ export default function App() {
     }
   }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize]);
 
+  const loadMoreRuns = useCallback(async () => {
+    if (!selectedTeamId || loadingMoreRuns || !runsHasMore) return;
+    setLoadingMoreRuns(true);
+    try {
+      const more = await api.listAgentRuns(selectedTeamId, {
+        limit: RUN_PAGE_SIZE,
+        offset: runs.length,
+      });
+      setRuns((prev) => {
+        const seen = new Set(prev.map((r) => r.id));
+        return [...prev, ...more.filter((r) => !seen.has(r.id))];
+      });
+      setRunsHasMore(more.length >= RUN_PAGE_SIZE);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoadingMoreRuns(false);
+    }
+  }, [selectedTeamId, loadingMoreRuns, runsHasMore, runs.length]);
+
   const handleConnectionChanged = useCallback(() => {
     setTeams([]);
     setSelectedTeamId('');
@@ -250,6 +315,8 @@ export default function App() {
     setApprovals([]);
     setFiles([]);
     setRuns([]);
+    setRunsHasMore(false);
+    setLoadingMoreRuns(false);
     setLiveLogs({});
     setHealth(null);
     setError('');
@@ -319,7 +386,7 @@ export default function App() {
       setNewTeamDesc('');
       setShowCreateTeam(false);
       await loadTeams();
-      setSelectedTeamId(created.id);
+      selectTeam(created.id);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -459,9 +526,9 @@ export default function App() {
               </div>
             </div>
 
-            {/* Team Isolation Switcher */}
-            <div className="px-4 pb-4">
-              <div className="mb-2 flex items-center justify-between">
+            {/* Teams & per-team navigation */}
+            <nav className="flex-1 overflow-y-auto px-3 pb-3">
+              <div className="mb-2 mt-1 flex items-center justify-between px-1">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                   {t('isolatedTeams')} ({teams.length})
                 </span>
@@ -473,218 +540,220 @@ export default function App() {
                   {t('newBtn')}
                 </button>
               </div>
+
               <div className="space-y-1">
                 {teams.map((tm) => {
                   const active = tm.id === selectedTeamId;
+                  const expanded = expandedTeamId === tm.id;
                   return (
-                    <button
-                      key={tm.id}
-                      onClick={() => {
-                        setSelectedTeamId(tm.id);
-                        setDmAgentId(null);
-                        setSidebarParams(null);
-                      }}
-                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
-                        active
-                          ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500 dark:text-white'
-                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Users className="h-3.5 w-3.5 shrink-0" />
-                        <span className="truncate">{tm.name}</span>
-                      </div>
-                      <div className="flex items-center gap-1 shrink-0">
-                        {(tm.pending_approvals || 0) > 0 && (
-                          <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
-                            {tm.pending_approvals}
-                          </span>
-                        )}
-                        <span className="font-mono text-[10px] opacity-60">{tm.agent_count ?? 0}</span>
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Navigation */}
-            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-              <button
-                aria-expanded={feedExpanded}
-                onClick={() => {
-                  if (activeTab !== 'feed') {
-                    setActiveTab('feed');
-                    setFeedExpanded(true);
-                  } else if (!dmAgentId) {
-                    setFeedExpanded((v) => !v);
-                  } else {
-                    openChatChannel(null);
-                  }
-                }}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'feed'
-                    ? 'text-indigo-600 dark:text-indigo-400'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <MessageSquare className="h-4 w-4" />
-                  {t('navFeed')}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span className="font-mono text-[11px] opacity-70">{teamChatMessageCount}</span>
-                  <ChevronDown
-                    className={`h-3.5 w-3.5 transition-transform ${feedExpanded ? 'rotate-180' : ''}`}
-                  />
-                </span>
-              </button>
-
-              {feedExpanded && (
-                <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
-                  <button
-                    onClick={() => openChatChannel(null)}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                      activeTab === 'feed' && !dmAgentId
-                        ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
-                        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Hash className="h-3.5 w-3.5" />
-                      {t('navChatroom')}
-                    </span>
-                  </button>
-
-                  {agents.length > 0 && (
-                    <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                      {t('navDirectMessages')}
-                    </div>
-                  )}
-
-                  {agents.map((a) => {
-                    const active = activeTab === 'feed' && dmAgentId === a.id;
-                    return (
-                      <button
-                        key={a.id}
-                        onClick={() => openChatChannel(a.id)}
-                        title={
-                          lang === 'zh'
-                            ? `与 ${a.name} 私聊（${a.online ? '在线' : '离线'}）`
-                            : `Chat privately with ${a.name} (${a.online ? 'online' : 'offline'})`
-                        }
-                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                    <div key={tm.id}>
+                      <div
+                        className={`flex w-full items-center gap-1 rounded-xl px-2 py-1.5 text-xs transition ${
                           active
-                            ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                            ? 'bg-slate-100 text-slate-900 dark:bg-slate-800/70 dark:text-slate-100'
                             : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
                         }`}
                       >
-                        <span className="flex min-w-0 items-center gap-2">
-                          <EntityAvatar id={a.id} name={a.name} online={a.online} size="xs" />
-                          <span className="truncate">{a.name}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                        <button
+                          type="button"
+                          onClick={() => selectTeam(tm.id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 py-0.5 text-left"
+                        >
+                          <Users
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? 'text-indigo-500 dark:text-indigo-400' : ''
+                            }`}
+                          />
+                          <span className={`truncate ${active ? 'font-semibold' : ''}`}>
+                            {tm.name}
+                          </span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {(tm.pending_approvals || 0) > 0 && (
+                            <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                              {tm.pending_approvals}
+                            </span>
+                          )}
+                          <span className="font-mono text-[10px] opacity-60">
+                            {tm.agent_count ?? 0}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => toggleTeamMenu(tm.id)}
+                            title={expanded ? t('teamMenuCollapse') : t('teamMenuExpand')}
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300"
+                          >
+                            <ChevronDown
+                              className={`h-3.5 w-3.5 transition-transform ${
+                                expanded ? 'rotate-180' : ''
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      </div>
 
-                  {agents.length === 0 && (
-                    <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                      {t('noSelectableAgents')}
+                      {expanded && (
+                        <div className="ml-3 mt-1 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                          <button
+                            type="button"
+                            aria-expanded={feedExpanded}
+                            onClick={() => {
+                              if (activeTab !== 'feed') {
+                                setActiveTab('feed');
+                                setFeedExpanded(true);
+                              } else if (!dmAgentId) {
+                                setFeedExpanded((v) => !v);
+                              } else {
+                                openChatChannel(null);
+                              }
+                            }}
+                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+                              activeTab === 'feed'
+                                ? 'text-indigo-600 dark:text-indigo-400'
+                                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              {t('navFeed')}
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="font-mono text-[10px] opacity-70">
+                                {teamChatMessageCount}
+                              </span>
+                              <ChevronDown
+                                className={`h-3 w-3 transition-transform ${
+                                  feedExpanded ? 'rotate-180' : ''
+                                }`}
+                              />
+                            </span>
+                          </button>
+
+                          {feedExpanded && (
+                            <div className="ml-2 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                              <button
+                                type="button"
+                                onClick={() => openChatChannel(null)}
+                                className={teamNavItemClass(activeTab === 'feed' && !dmAgentId)}
+                              >
+                                <span className="flex items-center gap-2">
+                                  <Hash className="h-3 w-3" />
+                                  {t('navChatroom')}
+                                </span>
+                              </button>
+
+                              {agents.length > 0 && (
+                                <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                  {t('navDirectMessages')}
+                                </div>
+                              )}
+
+                              {agents.map((a) => (
+                                <button
+                                  key={a.id}
+                                  type="button"
+                                  onClick={() => openChatChannel(a.id)}
+                                  title={
+                                    lang === 'zh'
+                                      ? `与 ${a.name} 私聊（${a.online ? '在线' : '离线'}）`
+                                      : `Chat privately with ${a.name} (${
+                                          a.online ? 'online' : 'offline'
+                                        })`
+                                  }
+                                  className={teamNavItemClass(
+                                    activeTab === 'feed' && dmAgentId === a.id,
+                                  )}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <EntityAvatar
+                                      id={a.id}
+                                      name={a.name}
+                                      role={a.role}
+                                      online={a.online}
+                                      size="xs"
+                                    />
+                                    <span className="truncate">{a.name}</span>
+                                  </span>
+                                </button>
+                              ))}
+
+                              {agents.length === 0 && (
+                                <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                                  {t('noSelectableAgents')}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('approvals')}
+                            className={teamNavItemClass(activeTab === 'approvals')}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              {t('navApprovals')}
+                            </span>
+                            {pendingApprovalCount > 0 && (
+                              <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                                {pendingApprovalCount}
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('agents')}
+                            className={teamNavItemClass(activeTab === 'agents')}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Bot className="h-3.5 w-3.5" />
+                              {t('navAgents')}
+                            </span>
+                            <span className="font-mono text-[10px] opacity-70">
+                              {agents.filter((a) => a.online).length}/{agents.length}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('runs')}
+                            className={teamNavItemClass(activeTab === 'runs')}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Terminal className="h-3.5 w-3.5" />
+                              {lang === 'zh' ? '本地执行' : 'Local Runs'}
+                            </span>
+                            {runningCount > 0 ? (
+                              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                                {runningCount}
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[10px] opacity-70">
+                                {runs.length}
+                              </span>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('files')}
+                            className={teamNavItemClass(activeTab === 'files')}
+                          >
+                            <span className="flex items-center gap-2">
+                              <FolderGit2 className="h-3.5 w-3.5" />
+                              {t('navFiles')}
+                            </span>
+                            <span className="font-mono text-[10px] opacity-70">
+                              {files.length}
+                            </span>
+                          </button>
+                        </div>
+                      )}
                     </div>
-                  )}
-                </div>
-              )}
-
-              <button
-                onClick={() => setActiveTab('approvals')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'approvals'
-                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <ShieldCheck className="h-4 w-4" />
-                  {t('navApprovals')}
-                </span>
-                {pendingApprovalCount > 0 && (
-                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {pendingApprovalCount}
-                  </span>
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveTab('agents')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'agents'
-                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Bot className="h-4 w-4" />
-                  {t('navAgents')}
-                </span>
-                <span className="font-mono text-[11px] opacity-70">
-                  {agents.filter((a) => a.online).length}/{agents.length}
-                </span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('runs')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'runs'
-                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Terminal className="h-4 w-4" />
-                  {lang === 'zh' ? '本地执行' : 'Local Runs'}
-                </span>
-                {runningCount > 0 ? (
-                  <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                    {runningCount}
-                  </span>
-                ) : (
-                  <span className="font-mono text-[11px] opacity-70">{runs.length}</span>
-                )}
-              </button>
-
-              <button
-                onClick={() => setActiveTab('files')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'files'
-                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <FolderGit2 className="h-4 w-4" />
-                  {t('navFiles')}
-                </span>
-                <span className="font-mono text-[11px] opacity-70">{files.length}</span>
-              </button>
-
-              <button
-                onClick={() => setActiveTab('settings')}
-                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-                  activeTab === 'settings'
-                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                }`}
-              >
-                <span className="flex items-center gap-2.5">
-                  <Settings className="h-4 w-4" />
-                  {lang === 'zh' ? '系统设置' : 'Settings'}
-                </span>
-                {!activeProfile.isLocal && (
-                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-medium text-indigo-400">
-                    {lang === 'zh' ? '远程' : 'Remote'}
-                  </span>
-                )}
-              </button>
+                  );
+                })}
+              </div>
             </nav>
 
             {/* Runtime Info & Backend Switcher */}
@@ -713,16 +782,33 @@ export default function App() {
                   {lang === 'zh' ? '切换' : 'Switch'}
                 </span>
               </button>
-              <button
-                onClick={() => {
-                  setTokenDraft(getStoredToken());
-                  setShowTokenModal(true);
-                }}
-                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-slate-50 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-              >
-                <KeyRound className="h-3.5 w-3.5" />
-                {t('commanderAuth')}
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  onClick={() => {
+                    setTokenDraft(getStoredToken());
+                    setShowTokenModal(true);
+                  }}
+                  className="flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-transparent bg-slate-50 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                >
+                  <KeyRound className="h-3.5 w-3.5" />
+                  {t('commanderAuth')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('settings')}
+                  title={lang === 'zh' ? '系统设置' : 'Settings'}
+                  className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition ${
+                    activeTab === 'settings'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'bg-slate-50 text-slate-500 hover:bg-slate-100 hover:text-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Settings className="h-4 w-4" />
+                  {!activeProfile.isLocal && (
+                    <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-indigo-400" />
+                  )}
+                </button>
+              </div>
             </div>
           </>
         )}
@@ -832,8 +918,6 @@ export default function App() {
                         onLoadOlder={loadOlderMessages}
                         onOpenDm={openChatChannel}
                         onRefresh={refreshAll}
-                        sidebarOpen={sidebarOpen}
-                        onToggleSidebar={() => setSidebarOpen((v) => !v)}
                       />
                     </div>
 
@@ -845,6 +929,7 @@ export default function App() {
                       agents={agents}
                       onOpenPanel={openSidebarPanel}
                       onClose={() => setSidebarOpen(false)}
+                      onExpand={() => setSidebarOpen(true)}
                     />
                   </div>
                 )}
@@ -869,6 +954,9 @@ export default function App() {
                     agents={agents}
                     runs={runs}
                     liveLogs={liveLogs}
+                    runsHasMore={runsHasMore}
+                    loadingMoreRuns={loadingMoreRuns}
+                    onLoadMoreRuns={loadMoreRuns}
                     onRefresh={refreshAll}
                     onOpenTerminal={(agentId) => {
                       setActiveTab('feed');

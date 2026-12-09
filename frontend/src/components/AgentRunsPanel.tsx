@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  ChevronDown,
   Clock,
+  Loader2,
   Play,
   RefreshCw,
   Square,
   SquareTerminal,
   Terminal,
+  Trash2,
   XCircle,
   Ban,
   Cpu,
@@ -14,17 +17,31 @@ import {
 import { api } from '../api/client';
 import type { Agent, AgentRun, RunLogChunk, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { RoleIcon } from './RoleIcon';
 
 interface Props {
   team: Team;
   agents: Agent[];
   runs: AgentRun[];
   liveLogs: Record<string, RunLogChunk[]>;
+  runsHasMore?: boolean;
+  loadingMoreRuns?: boolean;
+  onLoadMoreRuns?: () => Promise<void> | void;
   onRefresh: () => void;
   onOpenTerminal?: (agentId: string) => void;
 }
 
-export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpenTerminal }: Props) {
+export function AgentRunsPanel({
+  team,
+  agents,
+  runs,
+  liveLogs,
+  runsHasMore = false,
+  loadingMoreRuns = false,
+  onLoadMoreRuns,
+  onRefresh,
+  onOpenTerminal,
+}: Props) {
   const { lang, t } = usePreferences();
   const isZh = lang === 'zh';
 
@@ -34,7 +51,8 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const logEndRef = useRef<HTMLDivElement | null>(null);
+  const logScrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
 
   const filteredRuns = runs.filter((r) => filterAgentId === 'all' || r.agent_id === filterAgentId);
   const selectedRun =
@@ -72,14 +90,36 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
   const currentLiveChunks = selectedRun ? liveLogs[selectedRun.id] || [] : [];
 
   useEffect(() => {
-    logEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [currentLiveChunks.length, persistedLogs]);
+    stickToBottomRef.current = true;
+  }, [selectedRun?.id]);
+
+  useEffect(() => {
+    const el = logScrollRef.current;
+    if (!el || !stickToBottomRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, [currentLiveChunks.length, persistedLogs, selectedRun?.id]);
 
   const handleCancel = async (runId: string) => {
     setBusyId(runId);
     setError('');
     try {
       await api.cancelAgentRun(team.id, runId);
+      onRefresh();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (run: AgentRun) => {
+    if (run.status === 'running') return;
+    if (!window.confirm(t('runDeleteConfirm'))) return;
+    setBusyId(run.id);
+    setError('');
+    try {
+      await api.deleteAgentRun(team.id, run.id);
+      if (selectedRunId === run.id) setSelectedRunId('');
       onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -166,6 +206,9 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Terminal className="h-4 w-4 text-slate-400" />
             {isZh ? '本地执行记录' : 'Local Runs'}
+            <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+              {runs.length}
+            </span>
           </h2>
         </div>
 
@@ -244,14 +287,15 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
       {/* Master-Detail: Run List + Live Log Terminal */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Run List */}
-        <div className="space-y-2 lg:col-span-5">
-          {filteredRuns.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-transparent bg-white p-8 text-center text-xs text-slate-400 dark:border-transparent dark:bg-slate-900 dark:text-slate-500">
-              {isZh
-                ? '暂无本地执行记录。在「团队成员」中配置本地运行方式并开启自动唤醒，或点击上方按钮手动触发。'
-                : 'No local runs yet. Configure a local runtime in Members and enable Auto Wake, or trigger one above.'}
-            </div>
-          ) : (
+        <div className="flex flex-col lg:col-span-5">
+          <div className="max-h-[560px] space-y-2 overflow-y-auto pr-1">
+            {filteredRuns.length === 0 ? (
+              <div className="rounded-2xl border border-dashed border-transparent bg-white p-8 text-center text-xs text-slate-400 dark:border-transparent dark:bg-slate-900 dark:text-slate-500">
+                {isZh
+                  ? '暂无本地执行记录。在「团队成员」中配置本地运行方式并开启自动唤醒，或点击上方按钮手动触发。'
+                  : 'No local runs yet. Configure a local runtime in Members and enable Auto Wake, or trigger one above.'}
+              </div>
+            ) : (
             filteredRuns.map((run) => {
               const active = selectedRun?.id === run.id;
               return (
@@ -266,6 +310,10 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
+                      <RoleIcon
+                        role={agents.find((a) => a.id === run.agent_id)?.role}
+                        className="h-3.5 w-3.5 shrink-0 text-slate-400"
+                      />
                       <span className="truncate text-xs font-bold text-slate-900 dark:text-slate-100">
                         {run.agent_name || run.agent_id}
                       </span>
@@ -273,7 +321,25 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
                         {formatRuntime(run.runtime_type)}
                       </span>
                     </div>
-                    {statusBadge(run.status)}
+                    <div className="flex items-center gap-1">
+                      {statusBadge(run.status)}
+                      <button
+                        type="button"
+                        disabled={run.status === 'running' || busyId === run.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          void handleDelete(run);
+                        }}
+                        title={run.status === 'running' ? t('runDeleteRunning') : t('runDelete')}
+                        className="rounded-md p-1 text-slate-400 transition hover:bg-rose-50 hover:text-rose-600 disabled:cursor-not-allowed disabled:opacity-40 dark:hover:bg-rose-950/60 dark:hover:text-rose-400"
+                      >
+                        {busyId === run.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                    </div>
                   </div>
 
                   <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
@@ -310,6 +376,23 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
                 </div>
               );
             })
+            )}
+          </div>
+
+          {runsHasMore && onLoadMoreRuns && (
+            <button
+              type="button"
+              onClick={() => void onLoadMoreRuns()}
+              disabled={loadingMoreRuns}
+              className="mt-2 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-white px-3 py-2 text-xs font-medium text-slate-600 transition hover:bg-slate-50 disabled:opacity-50 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              {loadingMoreRuns ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" />
+              )}
+              {loadingMoreRuns ? t('runLoadingMore') : t('runLoadMore')}
+            </button>
           )}
         </div>
 
@@ -319,8 +402,13 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
             <div className="flex items-center gap-2 text-slate-300">
               <Terminal className="h-3.5 w-3.5 text-emerald-400" />
               {selectedRun ? (
-                <span>
-                  {selectedRun.agent_name || selectedRun.agent_id} · {formatRuntime(selectedRun.runtime_type)}
+                <span className="inline-flex items-center gap-1.5">
+                  <RoleIcon
+                    role={agents.find((a) => a.id === selectedRun.agent_id)?.role}
+                    className="h-3.5 w-3.5 text-slate-400"
+                  />
+                  {selectedRun.agent_name || selectedRun.agent_id} ·{' '}
+                  {formatRuntime(selectedRun.runtime_type)}
                 </span>
               ) : (
                 <span>{isZh ? '选择一条执行记录查看日志' : 'Select a run to view logs'}</span>
@@ -333,7 +421,15 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
             )}
           </div>
 
-          <div className="h-[460px] overflow-y-auto p-4 font-mono text-[11px] leading-relaxed">
+          <div
+            ref={logScrollRef}
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              stickToBottomRef.current =
+                el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+            }}
+            className="h-[460px] overflow-y-auto p-4 font-mono text-[11px] leading-relaxed"
+          >
             {loadingLogs && !persistedLogs && currentLiveChunks.length === 0 ? (
               <div className="text-slate-500">{isZh ? '正在加载日志...' : 'Loading logs...'}</div>
             ) : !selectedRun ? (
@@ -367,7 +463,6 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpen
                     {isZh ? '暂无输出' : 'No output yet'}
                   </div>
                 )}
-                <div ref={logEndRef} />
               </>
             )}
           </div>

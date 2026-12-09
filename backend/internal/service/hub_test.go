@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1242,5 +1243,101 @@ func TestFIFOToggleChangesRequestedAndRequeue(t *testing.T) {
 	gotRequeued, _ := hub.PollInboxFiltered(ctx, agentActor(strictWorker), team.ID, "", "proj-y", 0, false, true, 10, true)
 	if len(gotRequeued) != 1 || gotRequeued[0].Message.ID != m1.ID || gotRequeued[0].Message.Body != v3Body {
 		t.Fatalf("expected requeued m1 (v3) at head of FIFO, got %+v", gotRequeued)
+	}
+}
+
+func TestAgentRunPaginationAndDelete(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "ateam.db"))
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "Runs Team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	agent, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "runner",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	logDir := t.TempDir()
+	base := time.Now().UTC().Add(-time.Hour)
+	for i := 0; i < 5; i++ {
+		logPath := filepath.Join(logDir, fmt.Sprintf("run_%d.log", i))
+		if err := os.WriteFile(logPath, []byte("log"), 0o644); err != nil {
+			t.Fatalf("write log: %v", err)
+		}
+		run := &domain.AgentRun{
+			ID:          fmt.Sprintf("run_%d", i),
+			TeamID:      team.ID,
+			AgentID:     agent.ID,
+			AgentName:   agent.Name,
+			RuntimeType: domain.RuntimeCustomCmd,
+			Status:      domain.RunStatusSucceeded,
+			LogPath:     logPath,
+			CreatedAt:   base.Add(time.Duration(i) * time.Minute),
+		}
+		if err := hub.Store().CreateAgentRun(ctx, run); err != nil {
+			t.Fatalf("create run %d: %v", i, err)
+		}
+	}
+
+	page1, err := hub.ListAgentRuns(ctx, humanActor(), team.ID, "", "", 2, 0)
+	if err != nil {
+		t.Fatalf("list page 1: %v", err)
+	}
+	page2, err := hub.ListAgentRuns(ctx, humanActor(), team.ID, "", "", 2, 2)
+	if err != nil {
+		t.Fatalf("list page 2: %v", err)
+	}
+	page3, err := hub.ListAgentRuns(ctx, humanActor(), team.ID, "", "", 2, 4)
+	if err != nil {
+		t.Fatalf("list page 3: %v", err)
+	}
+	if len(page1) != 2 || page1[0].ID != "run_4" || page1[1].ID != "run_3" {
+		t.Fatalf("unexpected page 1 order: %+v", page1)
+	}
+	if len(page2) != 2 || page2[0].ID != "run_2" || page2[1].ID != "run_1" {
+		t.Fatalf("unexpected page 2 order: %+v", page2)
+	}
+	if len(page3) != 1 || page3[0].ID != "run_0" {
+		t.Fatalf("unexpected page 3: %+v", page3)
+	}
+
+	// Agents cannot delete run history.
+	if err := hub.DeleteAgentRun(ctx, agentActor(agent), team.ID, "run_2"); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected forbidden for agent delete, got %v", err)
+	}
+
+	// Running runs must be stopped before deletion.
+	running := &domain.AgentRun{
+		ID:          "run_running",
+		TeamID:      team.ID,
+		AgentID:     agent.ID,
+		AgentName:   agent.Name,
+		RuntimeType: domain.RuntimeCustomCmd,
+		Status:      domain.RunStatusRunning,
+		CreatedAt:   time.Now().UTC(),
+	}
+	if err := hub.Store().CreateAgentRun(ctx, running); err != nil {
+		t.Fatalf("create running run: %v", err)
+	}
+	if err := hub.DeleteAgentRun(ctx, humanActor(), team.ID, running.ID); !errors.Is(err, service.ErrConflict) {
+		t.Fatalf("expected conflict deleting running run, got %v", err)
+	}
+
+	// Deleting a completed run removes its row and log file.
+	if err := hub.DeleteAgentRun(ctx, humanActor(), team.ID, "run_2"); err != nil {
+		t.Fatalf("delete run: %v", err)
+	}
+	if _, err := hub.GetAgentRun(ctx, humanActor(), team.ID, "run_2"); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("expected deleted run to be gone, got %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(logDir, "run_2.log")); !os.IsNotExist(err) {
+		t.Fatalf("expected run log to be removed, got %v", err)
 	}
 }

@@ -1,5 +1,5 @@
 import { Suspense } from 'react';
-import { PanelRightClose } from 'lucide-react';
+import { PanelRightClose, PanelRightOpen } from 'lucide-react';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { Agent, Team } from '../types';
 import { findSidebarPanel, sidebarPanels } from './registry';
@@ -13,6 +13,7 @@ interface Props {
   agents: Agent[];
   onOpenPanel: (panelId: string, params?: SidebarPanelParams) => void;
   onClose: () => void;
+  onExpand: () => void;
 }
 
 export function RightSidebar({
@@ -23,6 +24,7 @@ export function RightSidebar({
   agents,
   onOpenPanel,
   onClose,
+  onExpand,
 }: Props) {
   const { t } = usePreferences();
   const activePanel = findSidebarPanel(activePanelId);
@@ -31,7 +33,16 @@ export function RightSidebar({
 
   if (!open) {
     return (
-      <div className="hidden w-10 shrink-0 flex-col items-center gap-1 rounded-2xl bg-white py-2 xl:flex dark:bg-slate-900">
+      <div className="flex w-10 shrink-0 flex-col items-center gap-1 rounded-2xl bg-white py-2 dark:bg-slate-900">
+        <button
+          type="button"
+          onClick={onExpand}
+          title={t('sidebarExpand')}
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-50 text-indigo-600 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+        >
+          <PanelRightOpen className="h-4 w-4" />
+        </button>
+        <div className="my-1 h-px w-6 bg-slate-200 dark:bg-slate-800" />
         {sidebarPanels.map((panel) => (
           <button
             key={panel.id}

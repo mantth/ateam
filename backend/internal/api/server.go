@@ -119,6 +119,7 @@ func (s *Server) registerRoutes() {
 		v1.GET("/teams/:teamID/runs", s.handleListAgentRuns)
 		v1.GET("/teams/:teamID/runs/:runID/logs", s.handleGetAgentRunLogs)
 		v1.POST("/teams/:teamID/runs/:runID/cancel", s.handleCancelAgentRun)
+		v1.DELETE("/teams/:teamID/runs/:runID", s.handleDeleteAgentRun)
 
 		// Persistent interactive CLI terminals (Claude Code / Codex / custom commands)
 		v1.GET("/teams/:teamID/terminals", s.handleListAgentTerminals)

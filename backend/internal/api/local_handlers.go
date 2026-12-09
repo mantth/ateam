@@ -44,13 +44,26 @@ func (s *Server) handleListAgentRuns(c *gin.Context) {
 	agentID := c.Query("agent_id")
 	status := c.Query("status")
 	limit, _ := strconv.Atoi(c.Query("limit"))
+	offset, _ := strconv.Atoi(c.Query("offset"))
 
-	runs, err := s.hub.ListAgentRuns(c.Request.Context(), actor, teamID, agentID, status, limit)
+	runs, err := s.hub.ListAgentRuns(c.Request.Context(), actor, teamID, agentID, status, limit, offset)
 	if err != nil {
 		writeServiceError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"runs": runs})
+}
+
+func (s *Server) handleDeleteAgentRun(c *gin.Context) {
+	actor := actorFromGin(c)
+	teamID := c.Param("teamID")
+	runID := c.Param("runID")
+
+	if err := s.hub.DeleteAgentRun(c.Request.Context(), actor, teamID, runID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"ok": true, "run_id": runID})
 }
 
 func (s *Server) handleGetAgentRunLogs(c *gin.Context) {

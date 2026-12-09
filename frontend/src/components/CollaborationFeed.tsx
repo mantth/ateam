@@ -24,8 +24,6 @@ import {
   AtSign,
   Users,
   ShieldAlert,
-  PanelRightClose,
-  PanelRightOpen,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -44,6 +42,7 @@ import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EntityAvatar } from './EntityAvatar';
+import { RoleIcon } from './RoleIcon';
 
 interface Props {
   team: Team;
@@ -59,8 +58,6 @@ interface Props {
   onLoadOlder?: () => Promise<void> | void;
   onOpenDm?: (agentId: string) => void;
   onRefresh: () => void;
-  sidebarOpen?: boolean;
-  onToggleSidebar?: () => void;
 }
 
 const DELIVERY_CLS: Record<string, { key: TranslationKey; cls: string }> = {
@@ -140,8 +137,6 @@ export function CollaborationFeed({
   onLoadOlder,
   onOpenDm,
   onRefresh,
-  sidebarOpen = false,
-  onToggleSidebar,
 }: Props) {
   const { lang, sendShortcut, t } = usePreferences();
   const isZh = lang === 'zh';
@@ -212,6 +207,8 @@ export function CollaborationFeed({
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
+  const [memberPickerOpen, setMemberPickerOpen] = useState(false);
+  const [memberQuery, setMemberQuery] = useState('');
   const [targetRole, setTargetRole] = useState('developer');
   const [kind, setKind] = useState('task');
   const [project, setProject] = useState('');
@@ -226,6 +223,17 @@ export function CollaborationFeed({
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!memberPickerOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!memberPickerRef.current?.contains(event.target as Node)) {
+        setMemberPickerOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => document.removeEventListener('mousedown', handlePointerDown);
+  }, [memberPickerOpen]);
 
   const knownProjects = useMemo(() => {
     const set = new Set<string>();
@@ -264,6 +272,7 @@ export function CollaborationFeed({
   const lastChannelKeyRef = useRef<string>('');
   const lastMaxSeqRef = useRef<number>(0);
   const pendingScrollRestoreRef = useRef<number | null>(null);
+  const memberPickerRef = useRef<HTMLDivElement | null>(null);
 
   // Server-side search
   useEffect(() => {
@@ -609,6 +618,16 @@ export function CollaborationFeed({
     return role;
   };
 
+  const memberQueryNormalized = memberQuery.trim().toLowerCase();
+  const memberMatches = memberQueryNormalized
+    ? agents.filter(
+        (a) =>
+          a.name.toLowerCase().includes(memberQueryNormalized) ||
+          a.role.toLowerCase().includes(memberQueryNormalized) ||
+          formatRoleLabel(a.role).toLowerCase().includes(memberQueryNormalized),
+      )
+    : agents;
+
   const formatKindLabel = (k?: string) => {
     if (!k) return '';
     const key = `kind_${k}` as TranslationKey;
@@ -651,6 +670,7 @@ export function CollaborationFeed({
             <EntityAvatar
               id={dmAgent.id}
               name={dmAgent.name}
+              role={dmAgent.role}
               online={dmAgent.online}
               size="sm"
             />
@@ -755,24 +775,6 @@ export function CollaborationFeed({
             <option value="question">{t('kind_question')}</option>
             <option value="update">{t('kind_update')}</option>
           </select>
-          {onToggleSidebar && (
-            <button
-              type="button"
-              onClick={onToggleSidebar}
-              title={sidebarOpen ? t('sidebarCollapse') : t('sidebarExpand')}
-              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
-                sidebarOpen
-                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
-              }`}
-            >
-              {sidebarOpen ? (
-                <PanelRightClose className="h-4 w-4" />
-              ) : (
-                <PanelRightOpen className="h-4 w-4" />
-              )}
-            </button>
-          )}
         </div>
       </div>
 
@@ -824,6 +826,7 @@ export function CollaborationFeed({
                 <EntityAvatar
                   id={dmAgent.id}
                   name={dmAgent.name}
+                  role={dmAgent.role}
                   online={dmAgent.online}
                   size="md"
                 />
@@ -898,6 +901,7 @@ export function CollaborationFeed({
                 id={msg.sender_id}
                 name={msg.sender_name}
                 human={isHuman}
+                role={senderAgent?.role ?? msg.sender_role}
                 online={senderAgent?.online}
                 size="sm"
                 className="mt-0.5"
@@ -915,7 +919,8 @@ export function CollaborationFeed({
                     {msg.sender_name}
                   </span>
                   {msg.sender_role && !isHuman && (
-                    <span className="rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <span className="inline-flex items-center gap-1 rounded bg-slate-200/70 px-1.5 py-0.2 text-[10px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      <RoleIcon role={msg.sender_role} className="h-2.5 w-2.5" strokeWidth={2.1} />
                       {formatRoleLabel(msg.sender_role)}
                     </span>
                   )}
@@ -1217,7 +1222,12 @@ export function CollaborationFeed({
           const latestChunk = chunks[chunks.length - 1];
           return (
             <div key={run.id} className="flex items-start gap-2.5">
-              <EntityAvatar id={run.agent_id} name={run.agent_name || run.agent_id} online />
+              <EntityAvatar
+                id={run.agent_id}
+                name={run.agent_name || run.agent_id}
+                role={agents.find((a) => a.id === run.agent_id)?.role}
+                online
+              />
               <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-white px-3.5 py-2.5 text-xs dark:bg-slate-900">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-300">
@@ -1332,6 +1342,7 @@ export function CollaborationFeed({
               onClick={() => {
                 setTargetType('team');
                 setSelectedAgents([]);
+                setMemberPickerOpen(false);
               }}
               className={`rounded-md px-2 py-0.5 font-medium transition ${
                 targetType === 'team'
@@ -1343,7 +1354,10 @@ export function CollaborationFeed({
             </button>
             <button
               type="button"
-              onClick={() => setTargetType('agent')}
+              onClick={() => {
+                setTargetType('agent');
+                setMemberPickerOpen(true);
+              }}
               className={`rounded-md px-2 py-0.5 font-medium transition ${
                 targetType === 'agent'
                   ? 'bg-indigo-600 text-white'
@@ -1354,7 +1368,10 @@ export function CollaborationFeed({
             </button>
             <button
               type="button"
-              onClick={() => setTargetType('role')}
+              onClick={() => {
+                setTargetType('role');
+                setMemberPickerOpen(false);
+              }}
               className={`rounded-md px-2 py-0.5 font-medium transition ${
                 targetType === 'role'
                   ? 'bg-indigo-600 text-white'
@@ -1366,24 +1383,126 @@ export function CollaborationFeed({
           </div>
 
           {targetType === 'agent' && (
-            <div className="flex flex-wrap items-center gap-1">
-              {agents.map((a) => {
-                const active = selectedAgents.includes(a.id);
-                return (
-                  <button
-                    key={a.id}
-                    type="button"
-                    onClick={() => toggleAgentSelection(a.id)}
-                    className={`rounded-md border px-2 py-0.5 font-medium transition ${
-                      active
-                        ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
-                        : 'border-transparent text-slate-500 hover:border-transparent dark:border-transparent dark:text-slate-400'
-                    }`}
-                  >
-                    @{a.name}
-                  </button>
-                );
-              })}
+            <div ref={memberPickerRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setMemberPickerOpen((v) => !v)}
+                aria-expanded={memberPickerOpen}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] dark:border-transparent dark:bg-slate-800"
+              >
+                <Users className="h-3 w-3 text-slate-400" />
+                <span className="max-w-[10rem] truncate">
+                  {selectedAgents.length === 0
+                    ? isZh
+                      ? '选择成员'
+                      : 'Select members'
+                    : selectedAgents.length === 1
+                      ? agentById.get(selectedAgents[0])?.name ||
+                        (isZh ? '已选 1 人' : '1 selected')
+                      : isZh
+                        ? `已选 ${selectedAgents.length} 人`
+                        : `${selectedAgents.length} selected`}
+                </span>
+                <ChevronDown
+                  className={`h-3 w-3 text-slate-400 transition-transform ${
+                    memberPickerOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {memberPickerOpen && (
+                <>
+                  <div className="absolute bottom-full left-0 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
+                    <div className="border-b border-transparent p-2 dark:border-transparent">
+                      <div className="relative">
+                        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                        <input
+                          value={memberQuery}
+                          onChange={(e) => setMemberQuery(e.target.value)}
+                          placeholder={isZh ? '搜索成员或角色…' : 'Search members or roles…'}
+                          className="w-full rounded-lg border border-transparent bg-slate-50 py-1.5 pl-7 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+                        />
+                      </div>
+                    </div>
+                    <div className="max-h-64 overflow-y-auto p-1">
+                      {memberMatches.length === 0 ? (
+                        <div className="px-2 py-3 text-center text-[11px] text-slate-400">
+                          {isZh ? '没有匹配的成员' : 'No matching members'}
+                        </div>
+                      ) : (
+                        memberMatches.map((a) => {
+                          const active = selectedAgents.includes(a.id);
+                          return (
+                            <button
+                              key={a.id}
+                              type="button"
+                              onClick={() => toggleAgentSelection(a.id)}
+                              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                                active
+                                  ? 'bg-indigo-50 dark:bg-indigo-950/60'
+                                  : 'hover:bg-slate-50 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <EntityAvatar
+                                id={a.id}
+                                name={a.name}
+                                role={a.role}
+                                online={a.online}
+                                size="xs"
+                              />
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[11px] font-medium text-slate-700 dark:text-slate-200">
+                                  {a.name}
+                                </span>
+                                <span className="flex items-center gap-1 text-[10px] text-slate-400 dark:text-slate-500">
+                                  <RoleIcon role={a.role} className="h-2.5 w-2.5" />
+                                  {formatRoleLabel(a.role)}
+                                  <span>·</span>
+                                  <span>
+                                    {a.online
+                                      ? isZh
+                                        ? '在线'
+                                        : 'Online'
+                                      : isZh
+                                        ? '离线'
+                                        : 'Offline'}
+                                  </span>
+                                </span>
+                              </span>
+                              <span
+                                className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${
+                                  active
+                                    ? 'border-indigo-600 bg-indigo-600 text-white'
+                                    : 'border-slate-300 dark:border-slate-600'
+                                }`}
+                              >
+                                {active && <Check className="h-3 w-3" />}
+                              </span>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                    <div className="flex items-center justify-between border-t border-transparent px-2 py-1.5 text-[10px] dark:border-transparent">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedAgents([])}
+                        className="text-slate-400 hover:text-rose-500"
+                      >
+                        {isZh ? '清空' : 'Clear'}
+                      </button>
+                      <span className="text-slate-400">{isZh ? '可多选' : 'Multi-select'}</span>
+                      <button
+                        type="button"
+                        onClick={() => setMemberPickerOpen(false)}
+                        className="font-medium text-indigo-600 hover:text-indigo-700 dark:text-indigo-400 dark:hover:text-indigo-300"
+                      >
+                        {isZh ? '完成' : 'Done'}
+                      </button>
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
