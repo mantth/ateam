@@ -5,6 +5,7 @@ import {
   Play,
   RefreshCw,
   Square,
+  SquareTerminal,
   Terminal,
   XCircle,
   Ban,
@@ -20,10 +21,11 @@ interface Props {
   runs: AgentRun[];
   liveLogs: Record<string, RunLogChunk[]>;
   onRefresh: () => void;
+  onOpenTerminal?: (agentId: string) => void;
 }
 
-export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Props) {
-  const { lang } = usePreferences();
+export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh, onOpenTerminal }: Props) {
+  const { lang, t } = usePreferences();
   const isZh = lang === 'zh';
 
   const [selectedRunId, setSelectedRunId] = useState<string>('');
@@ -199,22 +201,36 @@ export function AgentRunsPanel({ team, agents, runs, liveLogs, onRefresh }: Prop
             {isZh ? '快速唤醒：' : 'Quick Wake:'}
           </span>
           {localAgents.map((a) => (
-            <button
+            <span
               key={a.id}
-              disabled={busyId === a.id}
-              onClick={() => handleDispatch(a.id)}
-              title={isZh ? '立即唤醒处理待办消息' : 'Wake member to handle pending messages'}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              className="inline-flex items-center overflow-hidden rounded-lg bg-slate-100 dark:bg-slate-800"
             >
-              <Play className="h-3 w-3" />
-              <span>{a.name}</span>
-              <span className="text-[10px] opacity-65">· {formatRuntime(a.runtime_type)}</span>
-              {a.pending_count > 0 && (
-                <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
-                  {a.pending_count}
-                </span>
+              <button
+                disabled={busyId === a.id}
+                onClick={() => handleDispatch(a.id)}
+                title={isZh ? '立即唤醒处理待办消息' : 'Wake member to handle pending messages'}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Play className="h-3 w-3" />
+                <span>{a.name}</span>
+                <span className="text-[10px] opacity-65">· {formatRuntime(a.runtime_type)}</span>
+                {a.pending_count > 0 && (
+                  <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
+                    {a.pending_count}
+                  </span>
+                )}
+              </button>
+              {onOpenTerminal && (
+                <button
+                  type="button"
+                  onClick={() => onOpenTerminal(a.id)}
+                  title={t('terminalOpenFromRuns')}
+                  className="inline-flex items-center self-stretch border-l border-slate-200/80 px-2 text-slate-500 transition hover:bg-slate-200 hover:text-slate-700 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200"
+                >
+                  <SquareTerminal className="h-3.5 w-3.5" />
+                </button>
               )}
-            </button>
+            </span>
           ))}
         </div>
       )}

@@ -12,6 +12,7 @@ import (
 	"github.com/songsong/ateam/backend/internal/dispatcher"
 	"github.com/songsong/ateam/backend/internal/domain"
 	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
+	"github.com/songsong/ateam/backend/internal/runtime"
 	"github.com/songsong/ateam/backend/internal/service"
 )
 
@@ -25,6 +26,7 @@ const (
 type Server struct {
 	hub             *service.Hub
 	supervisor      *dispatcher.Supervisor
+	terminals       *runtime.TerminalManager
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
@@ -53,6 +55,10 @@ func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
 
 func (s *Server) SetSupervisor(sup *dispatcher.Supervisor) {
 	s.supervisor = sup
+}
+
+func (s *Server) SetTerminalManager(terminals *runtime.TerminalManager) {
+	s.terminals = terminals
 }
 
 func (s *Server) Close() {
@@ -113,6 +119,10 @@ func (s *Server) registerRoutes() {
 		v1.GET("/teams/:teamID/runs", s.handleListAgentRuns)
 		v1.GET("/teams/:teamID/runs/:runID/logs", s.handleGetAgentRunLogs)
 		v1.POST("/teams/:teamID/runs/:runID/cancel", s.handleCancelAgentRun)
+
+		// Persistent interactive CLI terminals (Claude Code / Codex / custom commands)
+		v1.GET("/teams/:teamID/terminals", s.handleListAgentTerminals)
+		v1.GET("/teams/:teamID/agents/:agentID/terminal", s.handleAgentTerminalWS)
 
 		// Files (Collaboration Artifacts)
 		v1.GET("/teams/:teamID/files", s.handleListFiles)

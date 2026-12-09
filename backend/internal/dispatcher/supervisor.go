@@ -28,6 +28,7 @@ type dispatchJob struct {
 type Supervisor struct {
 	hub        *service.Hub
 	registry   *runtime.Registry
+	terminals  *runtime.TerminalManager
 	logsDir    string
 	runTimeout time.Duration
 
@@ -61,6 +62,10 @@ func NewSupervisor(hub *service.Hub, registry *runtime.Registry, logsDir string,
 
 func (s *Supervisor) Registry() *runtime.Registry {
 	return s.registry
+}
+
+func (s *Supervisor) SetTerminalManager(terminals *runtime.TerminalManager) {
+	s.terminals = terminals
 }
 
 func (s *Supervisor) SetServerURL(baseURL string) {
@@ -475,10 +480,29 @@ func (s *Supervisor) executeItem(
 		EnvOverrides: agent.EnvOverrides,
 	}
 
-	res, runErr := adapter.Run(runCtx, req, func(pid int) {
+	onStart := func(pid int) {
 		run.PID = pid
 		_ = s.hub.Store().UpdateAgentRun(context.Background(), run)
-	}, writeLog)
+	}
+
+	var res runtime.RunResult
+	var runErr error
+	if s.terminals != nil && s.terminals.Running(agent.ID) {
+		// Reuse the agent's live PTY terminal so the CLI process stays warm and
+		// the human can watch/interact with the same session.
+		writeLog(runtime.LogChunk{
+			Stream:    "system",
+			Text:      "Reusing persistent agent terminal for this delivery",
+			Timestamp: time.Now().UTC(),
+		})
+		res, runErr = s.terminals.SubmitPrompt(runCtx, *agent, prompt, onStart, writeLog)
+		if errors.Is(runErr, runtime.ErrTerminalNotRunning) {
+			// Terminal exited between the liveness check and prompt injection.
+			res, runErr = adapter.Run(runCtx, req, onStart, writeLog)
+		}
+	} else {
+		res, runErr = adapter.Run(runCtx, req, onStart, writeLog)
+	}
 
 	finishedAt := time.Now().UTC()
 	run.PID = res.PID

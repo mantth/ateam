@@ -14,6 +14,8 @@ import {
   Moon,
   Languages,
   Terminal,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   Globe,
   HardDrive,
@@ -35,6 +37,9 @@ import { AgentRoster } from './components/AgentRoster';
 import { FileVault } from './components/FileVault';
 import { AgentRunsPanel } from './components/AgentRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { RightSidebar } from './sidebar/RightSidebar';
+import { defaultSidebarPanelId } from './sidebar/registry';
+import type { SidebarPanelParams } from './sidebar/types';
 
 type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
 
@@ -46,6 +51,30 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('feed');
   const [dmAgentId, setDmAgentId] = useState<string | null>(null);
   const [feedExpanded, setFeedExpanded] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState(() => {
+    try {
+      return localStorage.getItem('ateam.rightSidebarOpen') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [sidebarPanelId, setSidebarPanelId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('ateam.rightSidebarPanel') || defaultSidebarPanelId;
+    } catch {
+      return defaultSidebarPanelId;
+    }
+  });
+  const [sidebarParams, setSidebarParams] = useState<SidebarPanelParams | null>(null);
+  const [navCollapsed, setNavCollapsed] = useState(() => {
+    try {
+      const saved = localStorage.getItem('ateam.navCollapsed');
+      if (saved !== null) return saved === '1';
+      return window.innerWidth < 1024;
+    } catch {
+      return false;
+    }
+  });
   const [connectionVersion, setConnectionVersion] = useState(0);
 
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -81,12 +110,44 @@ export default function App() {
       m.sender_type === 'system' ||
       !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
   ).length;
+  const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ateam.rightSidebarOpen', sidebarOpen ? '1' : '0');
+    } catch {
+      // storage may be unavailable
+    }
+  }, [sidebarOpen]);
+
+  useEffect(() => {
+    if (!sidebarPanelId) return;
+    try {
+      localStorage.setItem('ateam.rightSidebarPanel', sidebarPanelId);
+    } catch {
+      // storage may be unavailable
+    }
+  }, [sidebarPanelId]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('ateam.navCollapsed', navCollapsed ? '1' : '0');
+    } catch {
+      // storage may be unavailable
+    }
+  }, [navCollapsed]);
 
   const openChatChannel = (agentId: string | null) => {
     setActiveTab('feed');
     setDmAgentId(agentId);
     setFeedExpanded(true);
+  };
+
+  const openSidebarPanel = (panelId: string, params?: SidebarPanelParams) => {
+    setSidebarPanelId(panelId);
+    setSidebarParams(params ?? null);
+    setSidebarOpen(true);
   };
 
   useEffect(() => {
@@ -279,293 +340,392 @@ export default function App() {
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Left Sidebar */}
-      <aside className="flex h-full w-68 shrink-0 flex-col overflow-hidden bg-slate-50 transition-colors dark:bg-slate-900">
-        {/* Brand */}
-        <div className="flex items-center justify-between px-5 py-5">
-          <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl" />
-            <div>
-              <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                ATeam Hub
-              </div>
-              <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                {t('brandSubtitle')}
-              </div>
-            </div>
-          </div>
-          <span
-            title={wsConnected ? t('wsConnectedTip') : t('wsReconnectingTip')}
-            className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400"
-          >
-            <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
-            {wsConnected ? t('live') : t('offline')}
-          </span>
-        </div>
-
-        {/* Team Isolation Switcher */}
-        <div className="px-4 pb-4">
-          <div className="mb-2 flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              {t('isolatedTeams')} ({teams.length})
-            </span>
+      <aside
+        className={`flex h-full shrink-0 flex-col overflow-hidden bg-slate-50 transition-colors dark:bg-slate-900 ${
+          navCollapsed ? 'w-14' : 'w-68'
+        }`}
+      >
+        {navCollapsed ? (
+          <div className="flex h-full w-full flex-col items-center gap-1 py-3">
             <button
-              onClick={() => setShowCreateTeam(true)}
-              className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
+              type="button"
+              onClick={() => setNavCollapsed(false)}
+              title={t('sidebarExpand')}
+              className="relative mb-2 flex h-10 w-10 items-center justify-center rounded-xl transition hover:bg-slate-100 dark:hover:bg-slate-800"
             >
-              <Plus className="h-3 w-3" />
-              {t('newBtn')}
+              <img src="/icon.svg" alt="ATeam" className="h-8 w-8 rounded-xl" />
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-white text-slate-500 shadow-sm dark:bg-slate-800 dark:text-slate-300">
+                <PanelLeftOpen className="h-2.5 w-2.5" />
+              </span>
             </button>
-          </div>
-          <div className="space-y-1">
-            {teams.map((tm) => {
-              const active = tm.id === selectedTeamId;
+            <div className="mb-1 h-px w-6 bg-slate-200 dark:bg-slate-800" />
+            {[
+              { tab: 'feed' as Tab, icon: MessageSquare, label: t('navFeed') },
+              { tab: 'approvals' as Tab, icon: ShieldCheck, label: t('navApprovals') },
+              { tab: 'agents' as Tab, icon: Bot, label: t('navAgents') },
+              {
+                tab: 'runs' as Tab,
+                icon: Terminal,
+                label: lang === 'zh' ? '本地执行' : 'Local Runs',
+              },
+              { tab: 'files' as Tab, icon: FolderGit2, label: t('navFiles') },
+            ].map((item) => {
+              const active = activeTab === item.tab;
+              const badge =
+                item.tab === 'approvals'
+                  ? pendingApprovalCount
+                  : item.tab === 'runs'
+                    ? runningCount
+                    : 0;
               return (
                 <button
-                  key={tm.id}
-                  onClick={() => {
-                    setSelectedTeamId(tm.id);
-                    setDmAgentId(null);
-                  }}
-                  className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
+                  key={item.tab}
+                  type="button"
+                  onClick={() => setActiveTab(item.tab)}
+                  title={item.label}
+                  className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
                     active
-                      ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500 dark:text-white'
-                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                      ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                      : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
                   }`}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Users className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{tm.name}</span>
-                  </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {(tm.pending_approvals || 0) > 0 && (
-                      <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
-                        {tm.pending_approvals}
-                      </span>
-                    )}
-                    <span className="font-mono text-[10px] opacity-60">{tm.agent_count ?? 0}</span>
-                  </div>
+                  <item.icon className="h-4 w-4" />
+                  {badge > 0 && (
+                    <span
+                      className={`absolute right-1 top-1 min-w-[14px] rounded-full px-1 text-center text-[9px] font-bold leading-[14px] text-white ${
+                        item.tab === 'approvals' ? 'bg-amber-500' : 'bg-indigo-500'
+                      }`}
+                    >
+                      {badge > 99 ? '99+' : badge}
+                    </span>
+                  )}
                 </button>
               );
             })}
+            <div className="flex-1" />
+            <button
+              type="button"
+              onClick={() => setActiveTab('settings')}
+              title={lang === 'zh' ? '系统设置' : 'Settings'}
+              className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                activeTab === 'settings'
+                  ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                  : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+              }`}
+            >
+              <Settings className="h-4 w-4" />
+              {!activeProfile.isLocal && (
+                <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-indigo-400" />
+              )}
+            </button>
+            <span
+              title={wsConnected ? t('wsConnectedTip') : t('wsReconnectingTip')}
+              className={`mt-2 h-2 w-2 rounded-full ${
+                wsConnected ? 'bg-emerald-500' : 'bg-slate-400'
+              }`}
+            />
           </div>
-        </div>
+        ) : (
+          <>
+            {/* Brand */}
+            <div className="flex items-center justify-between px-5 py-5">
+              <div className="flex items-center gap-2.5">
+                <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl" />
+                <div>
+                  <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                    ATeam Hub
+                  </div>
+                  <div className="text-[11px] text-slate-400 dark:text-slate-500">
+                    {t('brandSubtitle')}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <span
+                  title={wsConnected ? t('wsConnectedTip') : t('wsReconnectingTip')}
+                  className="inline-flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400"
+                >
+                  <span className={`h-2 w-2 rounded-full ${wsConnected ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+                  {wsConnected ? t('live') : t('offline')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setNavCollapsed(true)}
+                  title={t('sidebarCollapse')}
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-800 dark:hover:text-slate-300"
+                >
+                  <PanelLeftClose className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
 
-        {/* Navigation */}
-        <nav className="flex-1 space-y-1 overflow-y-auto p-3">
-          <button
-            aria-expanded={feedExpanded}
-            onClick={() => {
-              if (activeTab !== 'feed') {
-                setActiveTab('feed');
-                setFeedExpanded(true);
-              } else if (!dmAgentId) {
-                setFeedExpanded((v) => !v);
-              } else {
-                openChatChannel(null);
-              }
-            }}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'feed'
-                ? 'text-indigo-600 dark:text-indigo-400'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <MessageSquare className="h-4 w-4" />
-              {t('navFeed')}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="font-mono text-[11px] opacity-70">{teamChatMessageCount}</span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${feedExpanded ? 'rotate-180' : ''}`}
-              />
-            </span>
-          </button>
+            {/* Team Isolation Switcher */}
+            <div className="px-4 pb-4">
+              <div className="mb-2 flex items-center justify-between">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                  {t('isolatedTeams')} ({teams.length})
+                </span>
+                <button
+                  onClick={() => setShowCreateTeam(true)}
+                  className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
+                >
+                  <Plus className="h-3 w-3" />
+                  {t('newBtn')}
+                </button>
+              </div>
+              <div className="space-y-1">
+                {teams.map((tm) => {
+                  const active = tm.id === selectedTeamId;
+                  return (
+                    <button
+                      key={tm.id}
+                      onClick={() => {
+                        setSelectedTeamId(tm.id);
+                        setDmAgentId(null);
+                        setSidebarParams(null);
+                      }}
+                      className={`flex w-full items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
+                        active
+                          ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500 dark:text-white'
+                          : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Users className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">{tm.name}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {(tm.pending_approvals || 0) > 0 && (
+                          <span className="rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
+                            {tm.pending_approvals}
+                          </span>
+                        )}
+                        <span className="font-mono text-[10px] opacity-60">{tm.agent_count ?? 0}</span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
-          {feedExpanded && (
-            <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+            {/* Navigation */}
+            <nav className="flex-1 space-y-1 overflow-y-auto p-3">
               <button
-                onClick={() => openChatChannel(null)}
-                className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                  activeTab === 'feed' && !dmAgentId
-                    ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                aria-expanded={feedExpanded}
+                onClick={() => {
+                  if (activeTab !== 'feed') {
+                    setActiveTab('feed');
+                    setFeedExpanded(true);
+                  } else if (!dmAgentId) {
+                    setFeedExpanded((v) => !v);
+                  } else {
+                    openChatChannel(null);
+                  }
+                }}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'feed'
+                    ? 'text-indigo-600 dark:text-indigo-400'
                     : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
                 }`}
               >
-                <span className="flex items-center gap-2">
-                  <Hash className="h-3.5 w-3.5" />
-                  {t('navChatroom')}
+                <span className="flex items-center gap-2.5">
+                  <MessageSquare className="h-4 w-4" />
+                  {t('navFeed')}
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span className="font-mono text-[11px] opacity-70">{teamChatMessageCount}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 transition-transform ${feedExpanded ? 'rotate-180' : ''}`}
+                  />
                 </span>
               </button>
 
-              {agents.length > 0 && (
-                <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  {t('navDirectMessages')}
-                </div>
-              )}
-
-              {agents.map((a) => {
-                const active = activeTab === 'feed' && dmAgentId === a.id;
-                return (
+              {feedExpanded && (
+                <div className="ml-3 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
                   <button
-                    key={a.id}
-                    onClick={() => openChatChannel(a.id)}
-                    title={
-                      lang === 'zh'
-                        ? `与 ${a.name} 私聊（${a.online ? '在线' : '离线'}）`
-                        : `Chat privately with ${a.name} (${a.online ? 'online' : 'offline'})`
-                    }
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
-                      active
+                    onClick={() => openChatChannel(null)}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                      activeTab === 'feed' && !dmAgentId
                         ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
                         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
                     }`}
                   >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <EntityAvatar id={a.id} name={a.name} online={a.online} size="xs" />
-                      <span className="truncate">{a.name}</span>
+                    <span className="flex items-center gap-2">
+                      <Hash className="h-3.5 w-3.5" />
+                      {t('navChatroom')}
                     </span>
                   </button>
-                );
-              })}
 
-              {agents.length === 0 && (
-                <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                  {t('noSelectableAgents')}
+                  {agents.length > 0 && (
+                    <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      {t('navDirectMessages')}
+                    </div>
+                  )}
+
+                  {agents.map((a) => {
+                    const active = activeTab === 'feed' && dmAgentId === a.id;
+                    return (
+                      <button
+                        key={a.id}
+                        onClick={() => openChatChannel(a.id)}
+                        title={
+                          lang === 'zh'
+                            ? `与 ${a.name} 私聊（${a.online ? '在线' : '离线'}）`
+                            : `Chat privately with ${a.name} (${a.online ? 'online' : 'offline'})`
+                        }
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                          active
+                            ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                            : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <EntityAvatar id={a.id} name={a.name} online={a.online} size="xs" />
+                          <span className="truncate">{a.name}</span>
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {agents.length === 0 && (
+                    <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                      {t('noSelectableAgents')}
+                    </div>
+                  )}
                 </div>
               )}
+
+              <button
+                onClick={() => setActiveTab('approvals')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'approvals'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <ShieldCheck className="h-4 w-4" />
+                  {t('navApprovals')}
+                </span>
+                {pendingApprovalCount > 0 && (
+                  <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                    {pendingApprovalCount}
+                  </span>
+                )}
+              </button>
+
+              <button
+                onClick={() => setActiveTab('agents')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'agents'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Bot className="h-4 w-4" />
+                  {t('navAgents')}
+                </span>
+                <span className="font-mono text-[11px] opacity-70">
+                  {agents.filter((a) => a.online).length}/{agents.length}
+                </span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('runs')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'runs'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Terminal className="h-4 w-4" />
+                  {lang === 'zh' ? '本地执行' : 'Local Runs'}
+                </span>
+                {runningCount > 0 ? (
+                  <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
+                    {runningCount}
+                  </span>
+                ) : (
+                  <span className="font-mono text-[11px] opacity-70">{runs.length}</span>
+                )}
+              </button>
+
+              <button
+                onClick={() => setActiveTab('files')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'files'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <FolderGit2 className="h-4 w-4" />
+                  {t('navFiles')}
+                </span>
+                <span className="font-mono text-[11px] opacity-70">{files.length}</span>
+              </button>
+
+              <button
+                onClick={() => setActiveTab('settings')}
+                className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
+                  activeTab === 'settings'
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
+                    : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+                }`}
+              >
+                <span className="flex items-center gap-2.5">
+                  <Settings className="h-4 w-4" />
+                  {lang === 'zh' ? '系统设置' : 'Settings'}
+                </span>
+                {!activeProfile.isLocal && (
+                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-medium text-indigo-400">
+                    {lang === 'zh' ? '远程' : 'Remote'}
+                  </span>
+                )}
+              </button>
+            </nav>
+
+            {/* Runtime Info & Backend Switcher */}
+            <div className="space-y-2 p-4 text-[11px] text-slate-500 dark:text-slate-400">
+              <button
+                type="button"
+                onClick={() => setActiveTab('settings')}
+                title={activeProfile.baseUrl || window.location.origin}
+                className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-slate-50/70 px-2.5 py-1.5 text-left transition hover:bg-slate-100 dark:border-transparent dark:bg-slate-800/50 dark:hover:bg-slate-800"
+              >
+                <span className="flex items-center gap-1.5 min-w-0">
+                  {activeProfile.isLocal ? (
+                    <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                  ) : (
+                    <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                  )}
+                  <span className="truncate font-medium text-slate-700 dark:text-slate-200">
+                    {activeProfile.isLocal
+                      ? lang === 'zh'
+                        ? '本地引擎'
+                        : 'Local Engine'
+                      : activeProfile.name}
+                  </span>
+                </span>
+                <span className="shrink-0 font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
+                  {lang === 'zh' ? '切换' : 'Switch'}
+                </span>
+              </button>
+              <button
+                onClick={() => {
+                  setTokenDraft(getStoredToken());
+                  setShowTokenModal(true);
+                }}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-slate-50 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                {t('commanderAuth')}
+              </button>
             </div>
-          )}
-
-          <button
-            onClick={() => setActiveTab('approvals')}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'approvals'
-                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <ShieldCheck className="h-4 w-4" />
-              {t('navApprovals')}
-            </span>
-            {pendingApprovalCount > 0 && (
-              <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                {pendingApprovalCount}
-              </span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('agents')}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'agents'
-                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Bot className="h-4 w-4" />
-              {t('navAgents')}
-            </span>
-            <span className="font-mono text-[11px] opacity-70">
-              {agents.filter((a) => a.online).length}/{agents.length}
-            </span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('runs')}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'runs'
-                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Terminal className="h-4 w-4" />
-              {lang === 'zh' ? '本地执行' : 'Local Runs'}
-            </span>
-            {runningCount > 0 ? (
-              <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
-                {runningCount}
-              </span>
-            ) : (
-              <span className="font-mono text-[11px] opacity-70">{runs.length}</span>
-            )}
-          </button>
-
-          <button
-            onClick={() => setActiveTab('files')}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'files'
-                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <FolderGit2 className="h-4 w-4" />
-              {t('navFiles')}
-            </span>
-            <span className="font-mono text-[11px] opacity-70">{files.length}</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-medium transition ${
-              activeTab === 'settings'
-                ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
-                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-            }`}
-          >
-            <span className="flex items-center gap-2.5">
-              <Settings className="h-4 w-4" />
-              {lang === 'zh' ? '系统设置' : 'Settings'}
-            </span>
-            {!activeProfile.isLocal && (
-              <span className="rounded bg-indigo-500/20 px-1.5 py-0.2 text-[10px] font-medium text-indigo-400">
-                {lang === 'zh' ? '远程' : 'Remote'}
-              </span>
-            )}
-          </button>
-        </nav>
-
-        {/* Runtime Info & Backend Switcher */}
-        <div className="space-y-2 p-4 text-[11px] text-slate-500 dark:text-slate-400">
-          <button
-            type="button"
-            onClick={() => setActiveTab('settings')}
-            title={activeProfile.baseUrl || window.location.origin}
-            className="flex w-full items-center justify-between gap-2 rounded-lg border border-transparent bg-slate-50/70 px-2.5 py-1.5 text-left transition hover:bg-slate-100 dark:border-transparent dark:bg-slate-800/50 dark:hover:bg-slate-800"
-          >
-            <span className="flex items-center gap-1.5 min-w-0">
-              {activeProfile.isLocal ? (
-                <HardDrive className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-              ) : (
-                <Globe className="h-3.5 w-3.5 shrink-0 text-slate-400" />
-              )}
-              <span className="truncate font-medium text-slate-700 dark:text-slate-200">
-                {activeProfile.isLocal
-                  ? lang === 'zh'
-                    ? '本地引擎'
-                    : 'Local Engine'
-                  : activeProfile.name}
-              </span>
-            </span>
-            <span className="shrink-0 font-mono text-[10px] text-indigo-600 dark:text-indigo-400">
-              {lang === 'zh' ? '切换' : 'Switch'}
-            </span>
-          </button>
-          <button
-            onClick={() => {
-              setTokenDraft(getStoredToken());
-              setShowTokenModal(true);
-            }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-transparent bg-slate-50 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            {t('commanderAuth')}
-          </button>
-        </div>
+          </>
+        )}
       </aside>
 
       {/* Main Content */}
@@ -628,7 +788,7 @@ export default function App() {
 
         <div
           className={
-            activeTab === 'feed'
+            fullHeightTab
               ? 'flex flex-1 min-h-0 flex-col overflow-hidden px-6 py-3'
               : 'flex-1 overflow-y-auto'
           }
@@ -636,7 +796,7 @@ export default function App() {
           <div
             className={
               activeTab === 'feed'
-                ? 'mx-auto flex h-full w-full max-w-6xl flex-col'
+                ? 'mx-auto flex h-full w-full max-w-[1680px] flex-col'
                 : 'mx-auto max-w-5xl px-8 py-6'
             }
           >
@@ -656,21 +816,37 @@ export default function App() {
             ) : selectedTeam ? (
               <>
                 {activeTab === 'feed' && (
-                  <CollaborationFeed
-                    team={selectedTeam}
-                    agents={agents}
-                    roles={roles}
-                    messages={messages}
-                    files={files}
-                    runs={runs}
-                    liveLogs={liveLogs}
-                    dmAgent={dmAgent}
-                    hasMoreMessages={hasMoreMessages}
-                    loadingOlderMessages={loadingOlderMessages}
-                    onLoadOlder={loadOlderMessages}
-                    onOpenDm={openChatChannel}
-                    onRefresh={refreshAll}
-                  />
+                  <div className="flex min-h-0 w-full flex-1 gap-3">
+                    <div className="flex min-w-0 flex-1 flex-col">
+                      <CollaborationFeed
+                        team={selectedTeam}
+                        agents={agents}
+                        roles={roles}
+                        messages={messages}
+                        files={files}
+                        runs={runs}
+                        liveLogs={liveLogs}
+                        dmAgent={dmAgent}
+                        hasMoreMessages={hasMoreMessages}
+                        loadingOlderMessages={loadingOlderMessages}
+                        onLoadOlder={loadOlderMessages}
+                        onOpenDm={openChatChannel}
+                        onRefresh={refreshAll}
+                        sidebarOpen={sidebarOpen}
+                        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+                      />
+                    </div>
+
+                    <RightSidebar
+                      open={sidebarOpen}
+                      activePanelId={sidebarPanelId}
+                      params={sidebarParams}
+                      team={selectedTeam}
+                      agents={agents}
+                      onOpenPanel={openSidebarPanel}
+                      onClose={() => setSidebarOpen(false)}
+                    />
+                  </div>
                 )}
                 {activeTab === 'approvals' && (
                   <ApprovalQueue
@@ -694,6 +870,10 @@ export default function App() {
                     runs={runs}
                     liveLogs={liveLogs}
                     onRefresh={refreshAll}
+                    onOpenTerminal={(agentId) => {
+                      setActiveTab('feed');
+                      openSidebarPanel('terminal', { agentId });
+                    }}
                   />
                 )}
                 {activeTab === 'files' && (

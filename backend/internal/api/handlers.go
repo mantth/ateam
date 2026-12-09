@@ -189,6 +189,9 @@ func (s *Server) handleUpdateAgent(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
+	if s.terminals != nil {
+		s.terminals.Evict(agent.ID)
+	}
 	c.JSON(http.StatusOK, agent)
 }
 
@@ -198,13 +201,20 @@ func (s *Server) handleRotateAgentToken(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
+	if s.terminals != nil {
+		s.terminals.Evict(agent.ID)
+	}
 	c.JSON(http.StatusOK, agent)
 }
 
 func (s *Server) handleDeleteAgent(c *gin.Context) {
-	if err := s.hub.DeleteAgent(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("agentID")); err != nil {
+	agentID := c.Param("agentID")
+	if err := s.hub.DeleteAgent(c.Request.Context(), actorFromGin(c), c.Param("teamID"), agentID); err != nil {
 		writeServiceError(c, err)
 		return
+	}
+	if s.terminals != nil {
+		s.terminals.Evict(agentID)
 	}
 	c.Status(http.StatusNoContent)
 }

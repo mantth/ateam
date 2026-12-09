@@ -20,6 +20,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
    - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。
+   - **常驻 Agent 终端（xterm.js + PTY）**：为 Claude Code、Codex 与自定义命令的每个 Agent 启动可查看、可交互的常驻 PTY 终端；终端运行时自动消息会直接注入并复用该进程，未启动时自动回退到单次执行，兼顾观感与兼容性。
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
    - **IDE MCP 配置一键写入**：支持自动检测并一键写入 **Cursor**、**Windsurf**、**Claude Desktop** 的本地 MCP 配置文件（自动备份原文件并保留其他 MCP Server）。
    - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 ATeam 后端。
@@ -94,6 +95,7 @@ docker compose up -d --build
 
 ### 1. 本地 Agent 直连（ACP / CLI）/ 一键写入 IDE 配置
 - **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
+- **常驻交互终端**：在聊天页右侧展开「终端」边栏并选择 CLI Agent，点击 **启动终端**，即可直接在 xterm.js 中查看和操作该 Agent 的 CLI；侧边栏随时可收起，进程会被后续自动消息派发复用，关闭页面也不会退出（可随时停止或重启）。
 - **IDE 客户端一键写入**：点击 **接入 MCP/CLI**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
 
 ### 2. MCP Stdio 接入（Claude Code / Cursor / Antigravity / Gemini CLI 等）

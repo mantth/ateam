@@ -24,6 +24,8 @@ import {
   AtSign,
   Users,
   ShieldAlert,
+  PanelRightClose,
+  PanelRightOpen,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -57,6 +59,8 @@ interface Props {
   onLoadOlder?: () => Promise<void> | void;
   onOpenDm?: (agentId: string) => void;
   onRefresh: () => void;
+  sidebarOpen?: boolean;
+  onToggleSidebar?: () => void;
 }
 
 const DELIVERY_CLS: Record<string, { key: TranslationKey; cls: string }> = {
@@ -136,6 +140,8 @@ export function CollaborationFeed({
   onLoadOlder,
   onOpenDm,
   onRefresh,
+  sidebarOpen = false,
+  onToggleSidebar,
 }: Props) {
   const { lang, sendShortcut, t } = usePreferences();
   const isZh = lang === 'zh';
@@ -749,6 +755,24 @@ export function CollaborationFeed({
             <option value="question">{t('kind_question')}</option>
             <option value="update">{t('kind_update')}</option>
           </select>
+          {onToggleSidebar && (
+            <button
+              type="button"
+              onClick={onToggleSidebar}
+              title={sidebarOpen ? t('sidebarCollapse') : t('sidebarExpand')}
+              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg transition ${
+                sidebarOpen
+                  ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                  : 'bg-slate-100 text-slate-500 hover:bg-slate-200 hover:text-slate-700 dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+              }`}
+            >
+              {sidebarOpen ? (
+                <PanelRightClose className="h-4 w-4" />
+              ) : (
+                <PanelRightOpen className="h-4 w-4" />
+              )}
+            </button>
+          )}
         </div>
       </div>
 

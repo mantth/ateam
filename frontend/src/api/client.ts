@@ -1,6 +1,7 @@
 import type {
   Agent,
   AgentRun,
+  AgentTerminalStatus,
   Approval,
   ArtifactFile,
   DetectedRuntime,
@@ -12,6 +13,7 @@ import type {
   RuntimeType,
   Team,
   TeamRole,
+  TerminalServerEvent,
   WorktreeStatus,
 } from '../types';
 
@@ -338,6 +340,11 @@ export const api = {
       method: 'POST',
     }),
 
+  listAgentTerminals: (teamId: string) =>
+    request<{ terminals: AgentTerminalStatus[] }>(`/api/v1/teams/${teamId}/terminals`).then(
+      (r) => r.terminals || [],
+    ),
+
   listMessages: (
     teamId: string,
     params: { q?: string; kind?: string; sender?: string; limit?: number; before_seq?: number; since_seq?: number } = {},
@@ -445,17 +452,18 @@ export const api = {
   ) => request<Feedback>(`/api/v1/teams/${teamId}/feedbacks`, { method: 'POST', body: JSON.stringify(payload) }),
 };
 
+function getWebSocketBase(): string {
+  const base = getApiBase();
+  if (base) {
+    return base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  }
+  const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+  return `${proto}//${window.location.host}`;
+}
+
 export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string; team_id: string; payload: unknown }) => void) {
   const token = encodeURIComponent(getStoredToken());
-  const base = getApiBase();
-  let wsOrigin: string;
-  if (base) {
-    wsOrigin = base.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
-  } else {
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsOrigin = `${proto}//${window.location.host}`;
-  }
-  const url = `${wsOrigin}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
+  const url = `${getWebSocketBase()}/api/v1/ws?team_id=${encodeURIComponent(teamId)}&token=${token}`;
   const ws = new WebSocket(url);
   ws.onmessage = (evt) => {
     try {
@@ -463,6 +471,24 @@ export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string
       onEvent(parsed);
     } catch {
       // ignore non-json frames
+    }
+  };
+  return ws;
+}
+
+export function createAgentTerminalWebSocket(
+  teamId: string,
+  agentId: string,
+  onEvent: (ev: TerminalServerEvent) => void,
+) {
+  const token = encodeURIComponent(getStoredToken());
+  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/agents/${encodeURIComponent(agentId)}/terminal?token=${token}`;
+  const ws = new WebSocket(url);
+  ws.onmessage = (evt) => {
+    try {
+      onEvent(JSON.parse(evt.data) as TerminalServerEvent);
+    } catch {
+      // ignore malformed frames
     }
   };
   return ws;

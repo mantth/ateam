@@ -90,6 +90,7 @@ type App struct {
 	broker     *broker.Broker
 	hub        *service.Hub
 	supervisor *dispatcher.Supervisor
+	terminals  *runtime.TerminalManager
 	apiServer  *api.Server
 	httpServer *http.Server
 	listener   net.Listener
@@ -145,10 +146,16 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 	apiSrv := api.NewServer(hub, opts.AdminToken, opts.FrontendDistDir)
 
 	var sup *dispatcher.Supervisor
+	var terminals *runtime.TerminalManager
 	if opts.EnableLocalDispatcher {
+		terminals = runtime.NewTerminalManager()
+		terminals.SetServerURL(baseURL)
+		apiSrv.SetTerminalManager(terminals)
+
 		reg := runtime.NewRegistry()
 		sup = dispatcher.NewSupervisor(hub, reg, opts.LogsDir, opts.RunTimeout)
 		sup.SetServerURL(baseURL)
+		sup.SetTerminalManager(terminals)
 		apiSrv.SetSupervisor(sup)
 		sup.Start(context.Background())
 	}
@@ -164,6 +171,7 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 		broker:     br,
 		hub:        hub,
 		supervisor: sup,
+		terminals:  terminals,
 		apiServer:  apiSrv,
 		httpServer: httpSrv,
 		listener:   ln,
@@ -191,6 +199,9 @@ func (a *App) Err() <-chan error  { return a.errCh }
 func (a *App) Shutdown(ctx context.Context) error {
 	if a.supervisor != nil {
 		a.supervisor.Stop()
+	}
+	if a.terminals != nil {
+		_ = a.terminals.Close()
 	}
 	var firstErr error
 	if a.httpServer != nil {

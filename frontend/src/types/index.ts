@@ -108,6 +108,29 @@ export interface AgentRun {
   created_at: string;
 }
 
+export interface AgentTerminalStatus {
+  agent_id: string;
+  running: boolean;
+  pid?: number;
+  command?: string;
+  started_at?: string;
+  exited_at?: string;
+  exit_code?: number;
+  cols?: number;
+  rows?: number;
+  error?: string;
+}
+
+export interface TerminalServerEvent {
+  type: 'state' | 'output' | 'history' | 'exit' | 'error';
+  data?: string;
+  cols?: number;
+  rows?: number;
+  status?: AgentTerminalStatus;
+  exit_code?: number;
+  error?: string;
+}
+
 export interface RunLogChunk {
   run_id: string;
   agent_id: string;

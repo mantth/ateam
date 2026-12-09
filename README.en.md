@@ -26,6 +26,7 @@ When orchestrating multiple AI agents on a software project, humans often become
 2. **Direct Local Agent Orchestration (ACP & CLI) & Wails v3 Desktop App**
    - **Standard ACP v1 + Native CLI Adapters**: Powered by [mantth/go-acp](https://github.com/mantth/go-acp) for standard **Agent Client Protocol (ACP v1)** agents (quick presets for `Gemini CLI --acp`, `OpenCode acp`, `Claude Code ACP`, `Codex ACP` with automatic HTTP/Stdio MCP negotiation), alongside native adapters for **Claude Code CLI** (`claude_code`), **OpenAI Codex CLI** (`codex`), and **Custom Local Commands** (`custom_cmd`).
    - **Event-Driven Auto Dispatch & Live Logs**: Automatically wakes bound agents serially when new deliveries arrive or approvals pass, with session resumption (`--resume` / `session/load`), real-time WebSocket log streaming in the **Local Runs** panel, cross-platform process-tree cancellation, and persisted log files.
+   - **Persistent Agent Terminals (xterm.js + PTY)**: Each Claude Code, Codex, or Custom Command agent can run a viewable, interactive persistent PTY terminal; automatic deliveries are injected into and reuse that warm process, with a safe one-shot fallback when no terminal is running.
    - **Git Worktree Isolation & Loop Guard**: Optional per-agent isolated **Git Worktrees** (`ateam/<agent>` branch, auto-ignored via `.git/info/exclude`) prevent parallel file conflicts, while automatic `hop_count` tracking enforces `max_hops` loop protection (with one-click manual Wake override).
    - **One-Click IDE MCP Config Sync**: Detects and writes scoped MCP entries directly into **Cursor**, **Windsurf**, and **Claude Desktop** configs (creating timestamped backups and preserving existing MCP servers).
    - **Wails v3 Native Desktop App & Multi-Backend Management Console**: Embeds the Go engine and React UI into a single native binary with random local port binding (`127.0.0.1:0`), persistent random admin token, system tray background operation, Windows Per-Monitor v2 HiDPI rendering, and native OS directory picker — plus a **Settings** center to add, test, and switch between your local engine and any remote ATeam backend.
@@ -118,6 +119,7 @@ docker compose up -d --build
 
 Open the **Agent Roster** tab in the UI:
 - Click **Configure** on the **Local Runtime** bar to bind locally installed `acp` (powered by [mantth/go-acp](https://github.com/mantth/go-acp): `gemini --acp`, `opencode acp`, etc.), `claude_code`, `codex`, or `custom_cmd` (supports `{{prompt}}`, `{{workspace}}`, `{{mcp_url}}`, `{{mcp_config}}` placeholders), pick a working directory, and enable **Auto Dispatch** & **Git Worktree isolation**.
+- Open the collapsible **Terminal** sidebar on the right of the chat view, select a CLI agent, and click **Start Terminal** to view/interact with its CLI in xterm.js. The warm process is reused by later automatic deliveries and survives page navigation (stop/restart it anytime).
 - Click **Connect MCP/CLI** to copy credentials or use **One-Click Sync** for **Cursor**, **Windsurf**, or **Claude Desktop**.
 - Open **Settings** anytime to switch the console between your local engine and any remote ATeam backend.
 
