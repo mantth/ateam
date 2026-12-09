@@ -16,6 +16,18 @@
     --color-slate-800: #262626;
     --color-slate-900: #171717;
     --color-slate-950: #111111;
+    /* Softer, low-saturation steel blue replaces the vivid indigo accent. */
+    --color-indigo-50: #f4f8fc;
+    --color-indigo-100: #e9f0f8;
+    --color-indigo-200: #d5e0ee;
+    --color-indigo-300: #b3c5df;
+    --color-indigo-400: #87a1cb;
+    --color-indigo-500: #5f7cad;
+    --color-indigo-600: #5272a2;
+    --color-indigo-700: #455f88;
+    --color-indigo-800: #394e6f;
+    --color-indigo-900: #30425b;
+    --color-indigo-950: #1d2838;
     --control-bg: #f3f3f3;
   }
 
@@ -57,7 +69,7 @@
   --color-slate-200: #e5e5e5;
   --color-slate-100: #f5f5f5;
   --color-slate-50: #fafafa;
-  --color-indigo-950: #202027;
+  --color-indigo-950: #1e2430;
   --control-bg: #242424;
 }
 
@@ -74,28 +86,28 @@ input:not([type="checkbox"]):not([type="radio"]):focus,
 textarea:focus,
 select:focus {
   border-color: transparent;
-  outline: 2px solid #6366f1;
+  outline: 2px solid var(--color-indigo-400);
   outline-offset: 1px;
 }
 
 button:focus-visible,
 a:focus-visible {
-  outline: 2px solid #6366f1;
+  outline: 2px solid var(--color-indigo-400);
   outline-offset: 2px;
 }
 
 input[type="checkbox"],
 input[type="radio"] {
-  accent-color: #4f46e5;
+  accent-color: var(--color-indigo-600);
 }
 
 ::selection {
-  background: #c7d2fe;
+  background: var(--color-indigo-200);
   color: #171717;
 }
 
 .dark ::selection {
-  background: #4338ca;
+  background: var(--color-indigo-700);
   color: #fafafa;
 }
 
@@ -161,7 +173,7 @@ input[type="radio"] {
   margin: 0.2rem 0;
 }
 .md-prose blockquote {
-  border-left: 3px solid #6366f1;
+  border-left: 3px solid var(--color-indigo-400);
   background: var(--color-slate-50);
   padding: 0.4rem 0.75rem;
   margin: 0.6rem 0;
@@ -173,23 +185,23 @@ input[type="radio"] {
   color: var(--color-slate-400);
 }
 .md-prose a {
-  color: #4f46e5;
+  color: var(--color-indigo-600);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
 .dark .md-prose a {
-  color: #818cf8;
+  color: var(--color-indigo-300);
 }
 .md-prose :not(pre) > code {
   background: var(--color-slate-100);
-  color: #3730a3;
+  color: var(--color-indigo-800);
   padding: 0.1rem 0.35rem;
   border-radius: 0.35rem;
   font-size: 0.8125rem;
 }
 .dark .md-prose :not(pre) > code {
   background: var(--color-slate-800);
-  color: #c7d2fe;
+  color: var(--color-indigo-200);
 }
 .md-prose pre {
   background: var(--color-slate-950);

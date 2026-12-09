@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
+  Check,
   ChevronDown,
   FolderGit2,
   Hash,
@@ -93,6 +94,8 @@ export default function App() {
       return false;
     }
   });
+  const [quickTeamSwitcherOpen, setQuickTeamSwitcherOpen] = useState(false);
+  const quickTeamSwitcherRef = useRef<HTMLDivElement | null>(null);
   const [connectionVersion, setConnectionVersion] = useState(0);
 
   const [agents, setAgents] = useState<Agent[]>([]);
@@ -157,6 +160,28 @@ export default function App() {
       // storage may be unavailable
     }
   }, [navCollapsed]);
+
+  useEffect(() => {
+    if (!navCollapsed) setQuickTeamSwitcherOpen(false);
+  }, [navCollapsed]);
+
+  useEffect(() => {
+    if (!quickTeamSwitcherOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!quickTeamSwitcherRef.current?.contains(event.target as Node)) {
+        setQuickTeamSwitcherOpen(false);
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setQuickTeamSwitcherOpen(false);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [quickTeamSwitcherOpen]);
 
   useEffect(() => {
     if (selectedTeamId) {
@@ -971,13 +996,72 @@ export default function App() {
       <main className="flex flex-1 min-w-0 flex-col overflow-hidden">
         <header className="z-10 flex shrink-0 items-center justify-between gap-4 bg-white px-8 py-3.5 transition-colors dark:bg-slate-900">
           <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h1 className="truncate text-base font-bold text-slate-900 dark:text-slate-50">
+            <div className="flex min-w-0 items-center gap-2">
+              <h1 className="min-w-0 truncate text-base font-bold text-slate-900 dark:text-slate-50">
                 {selectedTeam ? selectedTeam.name : t('selectOrCreateTeam')}
               </h1>
+              {navCollapsed && teams.length > 0 && (
+                <div ref={quickTeamSwitcherRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setQuickTeamSwitcherOpen((v) => !v)}
+                    aria-expanded={quickTeamSwitcherOpen}
+                    title={t('quickSwitchTeamTip')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2 py-1 text-[11px] font-medium text-indigo-700 transition hover:bg-indigo-100 dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                  >
+                    <Users className="h-3 w-3" />
+                    <span className="hidden sm:inline">{t('quickSwitchTeam')}</span>
+                    <ChevronDown
+                      className={`h-3 w-3 transition-transform ${
+                        quickTeamSwitcherOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {quickTeamSwitcherOpen && (
+                    <div className="absolute left-0 top-full z-50 mt-1 w-64 overflow-hidden rounded-xl bg-white p-1 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.28)] dark:bg-slate-900">
+                      <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                        {t('isolatedTeams')}
+                      </div>
+                      <div className="max-h-72 overflow-y-auto">
+                        {teams.map((tm) => {
+                          const active = tm.id === selectedTeamId;
+                          return (
+                            <button
+                              key={tm.id}
+                              type="button"
+                              onClick={() => {
+                                selectTeam(tm.id);
+                                setQuickTeamSwitcherOpen(false);
+                              }}
+                              className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+                                active
+                                  ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                                  : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
+                              }`}
+                            >
+                              <Users className="h-3.5 w-3.5 shrink-0" />
+                              <span className="min-w-0 flex-1 truncate">{tm.name}</span>
+                              {(tm.pending_approvals || 0) > 0 && (
+                                <span className="rounded-full bg-amber-500 px-1.5 text-[9px] font-bold text-white">
+                                  {tm.pending_approvals}
+                                </span>
+                              )}
+                              <span className="font-mono text-[9px] opacity-60">
+                                {tm.agent_count ?? 0}
+                              </span>
+                              {active && <Check className="h-3 w-3 shrink-0" />}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             {selectedTeam?.description && (
-              <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+              <p className="mt-0.5 min-w-0 truncate text-xs text-slate-500 dark:text-slate-400">
                 {selectedTeam.description}
               </p>
             )}

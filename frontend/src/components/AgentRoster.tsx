@@ -17,6 +17,8 @@ import {
   Cpu,
   Play,
   FileDiff,
+  Search,
+  Users,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -55,6 +57,8 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
   const [connectAgent, setConnectAgent] = useState<Agent | null>(null);
   const [runtimeAgent, setRuntimeAgent] = useState<Agent | null>(null);
   const [editingPermsId, setEditingPermsId] = useState<string | null>(null);
+  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
+  const [agentQuery, setAgentQuery] = useState('');
   const [editingRoleId, setEditingRoleId] = useState<string | null>(null);
   const [editAgentRoleVal, setEditAgentRoleVal] = useState('');
   const [editAgentRoleCustom, setEditAgentRoleCustom] = useState('');
@@ -147,6 +151,7 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
       setCustomRoleName('');
       setDescription('');
       setShowCreate(false);
+      setSelectedAgentId(created.id);
       onRefresh();
       setConnectAgent(created);
     } catch (err) {
@@ -321,6 +326,19 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
     }
   };
 
+  const selectedAgent =
+    agents.find((agent) => agent.id === selectedAgentId) ?? agents[0] ?? null;
+  const normalizedAgentQuery = agentQuery.trim().toLowerCase();
+  const visibleAgents = normalizedAgentQuery
+    ? agents.filter(
+        (agent) =>
+          agent.name.toLowerCase().includes(normalizedAgentQuery) ||
+          agent.role.toLowerCase().includes(normalizedAgentQuery) ||
+          agent.description.toLowerCase().includes(normalizedAgentQuery) ||
+          roleLabel(agent.role).toLowerCase().includes(normalizedAgentQuery),
+      )
+    : agents;
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -341,13 +359,6 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
             <Tags className="h-3.5 w-3.5" />
             {t('manageRolesBtn')}
           </button>
-          <button
-            onClick={() => setShowCreate((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-700"
-          >
-            <Plus className="h-4 w-4" />
-            {t('registerAgentBtn')}
-          </button>
         </div>
       </div>
 
@@ -359,7 +370,13 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
 
       {/* Team Custom Role Templates Manager */}
       {showRolesPanel && (
-        <div className="rounded-2xl border border-transparent bg-white p-5 space-y-4 dark:border-transparent dark:bg-slate-900">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowRolesPanel(false);
+          }}
+        >
+        <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-transparent bg-white p-5 space-y-4 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -508,13 +525,20 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
             </div>
           </form>
         </div>
+        </div>
       )}
 
       {/* Register Agent Form */}
       {showCreate && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setShowCreate(false);
+          }}
+        >
         <form
           onSubmit={handleCreate}
-          className="rounded-2xl border border-transparent bg-white p-5 space-y-4 dark:border-transparent dark:bg-slate-900"
+          className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-transparent bg-white p-5 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -662,11 +686,108 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
             </button>
           </div>
         </form>
+        </div>
       )}
 
-      {/* Agent Cards */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+      {/* Master-detail: agent list + selected agent settings */}
+      <div className="flex flex-col gap-4 xl:flex-row xl:items-start">
+        <aside className="w-full shrink-0 xl:w-72 2xl:w-80">
+          <div className="rounded-2xl bg-white p-3 dark:bg-slate-900">
+            <div className="mb-2 flex items-center justify-between px-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                {t('rosterAgentList')} ({agents.length})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreate(true)}
+              className="mb-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-medium text-white transition hover:bg-indigo-700"
+            >
+              <Plus className="h-4 w-4" />
+              {t('rosterAddAgent')}
+            </button>
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                value={agentQuery}
+                onChange={(e) => setAgentQuery(e.target.value)}
+                placeholder={t('rosterSearchAgent')}
+                className="w-full rounded-lg border border-transparent bg-slate-50 py-1.5 pl-8 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+              />
+            </div>
+
+            <div className="max-h-[62vh] space-y-1 overflow-y-auto pr-0.5">
+              {visibleAgents.map((agent) => {
+                const active = selectedAgent?.id === agent.id;
+                return (
+                  <button
+                    key={agent.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedAgentId(agent.id);
+                      setEditingPermsId(null);
+                    }}
+                    className={`flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition ${
+                      active
+                        ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                        : 'text-slate-700 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800/70'
+                    }`}
+                  >
+                    <EntityAvatar
+                      id={agent.id}
+                      name={agent.name}
+                      role={agent.role}
+                      online={agent.online}
+                      size="sm"
+                    />
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="truncate text-xs font-semibold">{agent.name}</span>
+                        {agent.pending_count > 0 && (
+                          <span
+                            className={`rounded-full px-1.5 text-[9px] font-bold ${
+                              active
+                                ? 'bg-white/20 text-white'
+                                : 'bg-amber-100 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
+                            }`}
+                          >
+                            {agent.pending_count}
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        className={`mt-0.5 flex min-w-0 items-center gap-1 text-[10px] ${
+                          active
+                            ? 'text-indigo-100'
+                            : 'text-slate-400 dark:text-slate-500'
+                        }`}
+                      >
+                        <RoleIcon role={agent.role} className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">{roleLabel(agent.role)}</span>
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+
+              {agents.length === 0 && (
+                <div className="rounded-xl border border-dashed border-transparent px-3 py-6 text-center text-[11px] text-slate-400 dark:border-transparent">
+                  {t('noAgentsYet')}
+                </div>
+              )}
+              {agents.length > 0 && visibleAgents.length === 0 && (
+                <div className="px-3 py-6 text-center text-[11px] text-slate-400">
+                  {t('rosterNoMatches')}
+                </div>
+              )}
+            </div>
+          </div>
+        </aside>
+
+        <div className="min-w-0 flex-1">
+          <div className="grid grid-cols-1 gap-4">
         {agents.map((agent) => {
+          if (agent.id !== selectedAgent?.id) return null;
           const isAuto = agent.approval_mode === 'auto';
           const isExpanded = editingPermsId === agent.id;
           const isEditingRole = editingRoleId === agent.id;
@@ -1037,12 +1158,28 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
             </div>
           );
         })}
-
-        {agents.length === 0 && (
-          <div className="col-span-full rounded-2xl border border-dashed border-transparent bg-white p-10 text-center text-sm text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
-            {t('noAgentsYet')}
           </div>
-        )}
+
+          {!selectedAgent && (
+            <div className="flex min-h-[320px] flex-col items-center justify-center rounded-2xl border border-dashed border-transparent bg-white p-10 text-center dark:border-transparent dark:bg-slate-900">
+              <Users className="mb-3 h-8 w-8 text-slate-300 dark:text-slate-600" />
+              <p className="text-sm font-medium text-slate-600 dark:text-slate-300">
+                {t('rosterSelectAgent')}
+              </p>
+              <p className="mt-1 max-w-xs text-xs text-slate-400 dark:text-slate-500">
+                {t('rosterSelectAgentHint')}
+              </p>
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white transition hover:bg-indigo-700"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('rosterAddAgent')}
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {connectAgent && (

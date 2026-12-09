@@ -9,6 +9,8 @@ export const translations = {
     wsConnectedTip: '实时同步已连接',
     wsReconnectingTip: '正在重新连接...',
     isolatedTeams: '团队',
+    quickSwitchTeam: '切换团队',
+    quickSwitchTeamTip: '快速切换当前团队',
     teamMenuExpand: '展开团队菜单',
     teamMenuCollapse: '收起团队菜单',
     newBtn: '新建',
@@ -187,6 +189,12 @@ export const translations = {
     // Agent Roster
     rosterTitle: '团队成员',
     rosterSubtitle: '管理团队成员的角色、权限、本地运行方式与审批策略',
+    rosterAgentList: 'Agent 列表',
+    rosterAddAgent: '添加 Agent',
+    rosterSearchAgent: '搜索 Agent 或角色…',
+    rosterSelectAgent: '选择一个 Agent',
+    rosterSelectAgentHint: '从左侧列表选择 Agent，查看并调整它的运行配置、审批策略和权限。',
+    rosterNoMatches: '没有匹配的 Agent',
     registerAgentBtn: '添加成员',
     registerAgentFormTitle: '添加团队成员',
     agentNameLabel: '成员名称 *',
@@ -219,7 +227,7 @@ export const translations = {
     removeAgent: '移除',
     confirmRotateToken: '确定重置 {name} 的访问凭据吗？旧凭据将立即失效。',
     confirmDeleteAgent: '确定将 {name} 从团队中移除吗？',
-    noAgentsYet: '当前团队还没有成员，点击右上角「添加成员」创建。',
+    noAgentsYet: '当前团队还没有成员，点击「添加 Agent」创建。',
 
     // Permissions & Roles
     'perm_message.send': '发送定向消息',
@@ -362,6 +370,8 @@ export const translations = {
     wsConnectedTip: 'Live sync connected',
     wsReconnectingTip: 'Reconnecting...',
     isolatedTeams: 'Teams',
+    quickSwitchTeam: 'Switch team',
+    quickSwitchTeamTip: 'Quickly switch the current team',
     teamMenuExpand: 'Expand team menu',
     teamMenuCollapse: 'Collapse team menu',
     newBtn: 'New',
@@ -540,6 +550,12 @@ export const translations = {
     // Agent Roster
     rosterTitle: 'Team Members',
     rosterSubtitle: 'Manage member roles, permissions, local runtimes, and approval policies.',
+    rosterAgentList: 'Agents',
+    rosterAddAgent: 'Add Agent',
+    rosterSearchAgent: 'Search agents or roles…',
+    rosterSelectAgent: 'Select an agent',
+    rosterSelectAgentHint: 'Pick an agent from the left to review and edit its runtime, approval policy, and permissions.',
+    rosterNoMatches: 'No matching agents',
     registerAgentBtn: 'Add Member',
     registerAgentFormTitle: 'Add Team Member',
     agentNameLabel: 'Member Name *',
@@ -572,7 +588,7 @@ export const translations = {
     removeAgent: 'Remove',
     confirmRotateToken: 'Reset access token for {name}? The old token will stop working immediately.',
     confirmDeleteAgent: 'Remove {name} from this team?',
-    noAgentsYet: 'No members in this team yet. Click "Add Member" to create one.',
+    noAgentsYet: 'No members in this team yet. Click "Add Agent" to create one.',
 
     // Permissions & Roles
     'perm_message.send': 'Send Direct Messages',

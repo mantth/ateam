@@ -35,7 +35,7 @@ const TERMINAL_RUNTIMES = new Set(['claude_code', 'codex', 'custom_cmd']);
 const DARK_THEME = {
   background: '#0b0b0c',
   foreground: '#e5e7eb',
-  cursor: '#a5b4fc',
+  cursor: '#b3c5df',
   cursorAccent: '#0b0b0c',
   selectionBackground: '#334155',
   black: '#1f2937',
@@ -59,9 +59,9 @@ const DARK_THEME = {
 const LIGHT_THEME = {
   background: '#ffffff',
   foreground: '#1f2937',
-  cursor: '#4f46e5',
+  cursor: '#5272a2',
   cursorAccent: '#ffffff',
-  selectionBackground: '#c7d2fe',
+  selectionBackground: '#d5e0ee',
   black: '#111827',
   red: '#dc2626',
   green: '#059669',
