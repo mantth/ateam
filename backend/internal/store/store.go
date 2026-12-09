@@ -78,6 +78,8 @@ func Open(driver, dsn string) (*Store, error) {
 		&TeamModel{},
 		&TeamSequenceModel{},
 		&TeamRoleModel{},
+		&ChatGroupModel{},
+		&ChatGroupMemberModel{},
 		&AgentModel{},
 		&FileModel{},
 		&MessageModel{},

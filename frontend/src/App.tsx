@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Bot,
   ChevronDown,
@@ -28,7 +28,7 @@ import {
   initDesktopBridge,
   setStoredToken,
 } from './api/client';
-import type { Agent, AgentRun, Approval, ArtifactFile, HealthInfo, Message, RunLogChunk, Team, TeamRole } from './types';
+import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, HealthInfo, Message, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
 import { EntityAvatar } from './components/EntityAvatar';
@@ -37,6 +37,7 @@ import { AgentRoster } from './components/AgentRoster';
 import { FileVault } from './components/FileVault';
 import { AgentRunsPanel } from './components/AgentRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
+import { ChatGroupModal } from './components/ChatGroupModal';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { defaultSidebarPanelId } from './sidebar/registry';
 import type { SidebarPanelParams } from './sidebar/types';
@@ -52,6 +53,11 @@ export default function App() {
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
   const [activeTab, setActiveTab] = useState<Tab>('feed');
   const [dmAgentId, setDmAgentId] = useState<string | null>(null);
+  const [activeGroupId, setActiveGroupId] = useState<string | null>(null);
+  const [chatGroups, setChatGroups] = useState<ChatGroup[]>([]);
+  const [chatRoomMessageCount, setChatRoomMessageCount] = useState(0);
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [editingGroup, setEditingGroup] = useState<ChatGroup | null>(null);
   const [feedExpanded, setFeedExpanded] = useState(true);
   const [expandedTeamId, setExpandedTeamId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => {
@@ -108,15 +114,15 @@ export default function App() {
 
   const selectedTeam = teams.find((tm) => tm.id === selectedTeamId) || null;
   const dmAgent = dmAgentId ? agents.find((a) => a.id === dmAgentId) || null : null;
+  const selectedGroup = activeGroupId
+    ? chatGroups.find((g) => g.id === activeGroupId) || null
+    : null;
   const pendingApprovalCount = approvals.filter((a) => a.status === 'pending').length;
   const runningCount = runs.filter((r) => r.status === 'running').length;
-  const teamChatMessageCount = messages.filter(
-    (m) =>
-      m.sender_type === 'system' ||
-      !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
-  ).length;
   const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
+  const activeChannelRef = useRef<string | null>(null);
+  activeChannelRef.current = activeGroupId;
 
   useEffect(() => {
     try {
@@ -157,6 +163,7 @@ export default function App() {
     }
     setSelectedTeamId(teamId);
     setDmAgentId(null);
+    setActiveGroupId(null);
     setSidebarParams(null);
     setExpandedTeamId(teamId);
     setFeedExpanded(true);
@@ -185,7 +192,20 @@ export default function App() {
   const openChatChannel = (agentId: string | null) => {
     setActiveTab('feed');
     setDmAgentId(agentId);
+    setActiveGroupId(null);
     setFeedExpanded(true);
+  };
+
+  const openGroupChannel = (groupId: string) => {
+    setActiveTab('feed');
+    setDmAgentId(null);
+    setActiveGroupId(groupId);
+    setFeedExpanded(true);
+  };
+
+  const openGroupSettings = (group: ChatGroup) => {
+    setEditingGroup(group);
+    setGroupModalOpen(true);
   };
 
   const openSidebarPanel = (panelId: string, params?: SidebarPanelParams) => {
@@ -199,6 +219,23 @@ export default function App() {
       setDmAgentId(null);
     }
   }, [agents, dmAgentId]);
+
+  useEffect(() => {
+    if (activeGroupId && !chatGroups.some((g) => g.id === activeGroupId)) {
+      setActiveGroupId(null);
+    }
+  }, [chatGroups, activeGroupId]);
+
+  useEffect(() => {
+    if (activeGroupId) return;
+    setChatRoomMessageCount(
+      messages.filter(
+        (m) =>
+          m.sender_type === 'system' ||
+          !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+      ).length,
+    );
+  }, [messages, activeGroupId]);
 
   const loadTeams = useCallback(async () => {
     try {
@@ -215,27 +252,45 @@ export default function App() {
     }
   }, []);
 
-  const loadTeamData = useCallback(
-    async (teamId: string, resetMessages = false) => {
+  const loadTeamData = useCallback(async (teamId: string) => {
+    if (!teamId) return;
+    setLoading(true);
+    try {
+      const [ag, rl, groups, ap, fl, rn] = await Promise.all([
+        api.listAgents(teamId),
+        api.listRoles(teamId).catch(() => []),
+        api.listChatGroups(teamId).catch(() => []),
+        api.listApprovals(teamId, 'all'),
+        api.listFiles(teamId),
+        api.listAgentRuns(teamId, { limit: RUN_PAGE_SIZE }).catch(() => []),
+      ]);
+      setAgents(ag);
+      setRoles(rl);
+      setChatGroups(groups);
+      setApprovals(ap);
+      setFiles(fl);
+      setRuns(rn);
+      setRunsHasMore(rn.length >= RUN_PAGE_SIZE);
+      setError('');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadChannelMessages = useCallback(
+    async (teamId: string, groupId: string | null, reset = false) => {
       if (!teamId) return;
-      setLoading(true);
       try {
-        const [ag, rl, ms, ap, fl, rn] = await Promise.all([
-          api.listAgents(teamId),
-          api.listRoles(teamId).catch(() => []),
-          api.listMessages(teamId, { limit: messagePageSize }),
-          api.listApprovals(teamId, 'all'),
-          api.listFiles(teamId),
-          api.listAgentRuns(teamId, { limit: RUN_PAGE_SIZE }).catch(() => []),
-        ]);
-        setAgents(ag);
-        setRoles(rl);
+        const ms = await api.listMessages(teamId, {
+          limit: messagePageSize,
+          group_id: groupId || undefined,
+        });
         setMessages((prev) => {
-          if (resetMessages || prev.length === 0) {
-            setHasMoreMessages(ms.length >= messagePageSize);
+          if (reset || prev.length === 0) {
             return ms;
           }
-          // Merge latest page while preserving already-loaded older messages.
           const oldestLatestSeq = ms.length > 0 ? Math.min(...ms.map((m) => m.seq)) : Infinity;
           const keptOlder = prev.filter((m) => m.team_id === teamId && m.seq < oldestLatestSeq);
           const byId = new Map<string, Message>();
@@ -243,15 +298,9 @@ export default function App() {
           for (const m of ms) byId.set(m.id, m);
           return Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
         });
-        setApprovals(ap);
-        setFiles(fl);
-        setRuns(rn);
-        setRunsHasMore(rn.length >= RUN_PAGE_SIZE);
-        setError('');
+        if (reset) setHasMoreMessages(ms.length >= messagePageSize);
       } catch (err) {
         setError((err as Error).message);
-      } finally {
-        setLoading(false);
       }
     },
     [messagePageSize],
@@ -269,6 +318,7 @@ export default function App() {
       const older = await api.listMessages(selectedTeamId, {
         before_seq: oldestSeq,
         limit: messagePageSize,
+        group_id: activeGroupId || undefined,
       });
       setHasMoreMessages(older.length >= messagePageSize);
       if (older.length > 0) {
@@ -284,7 +334,7 @@ export default function App() {
     } finally {
       setLoadingOlderMessages(false);
     }
-  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize]);
+  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize, activeGroupId]);
 
   const loadMoreRuns = useCallback(async () => {
     if (!selectedTeamId || loadingMoreRuns || !runsHasMore) return;
@@ -311,6 +361,11 @@ export default function App() {
     setSelectedTeamId('');
     setAgents([]);
     setRoles([]);
+    setChatGroups([]);
+    setActiveGroupId(null);
+    setChatRoomMessageCount(0);
+    setGroupModalOpen(false);
+    setEditingGroup(null);
     setMessages([]);
     setApprovals([]);
     setFiles([]);
@@ -331,7 +386,7 @@ export default function App() {
 
   useEffect(() => {
     if (!selectedTeamId) return;
-    loadTeamData(selectedTeamId, true);
+    loadTeamData(selectedTeamId);
 
     let ws: WebSocket | null = null;
     let reconnectTimer: number | undefined;
@@ -352,6 +407,7 @@ export default function App() {
           return;
         }
         loadTeamData(selectedTeamId);
+        void loadChannelMessages(selectedTeamId, activeChannelRef.current);
         loadTeams();
       });
       ws.onopen = () => setWsConnected(true);
@@ -372,7 +428,15 @@ export default function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [selectedTeamId, loadTeamData, loadTeams, connectionVersion]);
+  }, [selectedTeamId, loadTeamData, loadChannelMessages, loadTeams, connectionVersion]);
+
+  useEffect(() => {
+    if (!selectedTeamId) return;
+    setMessages([]);
+    setHasMoreMessages(false);
+    setLoadingOlderMessages(false);
+    void loadChannelMessages(selectedTeamId, activeGroupId, true);
+  }, [selectedTeamId, activeGroupId, loadChannelMessages]);
 
   const handleCreateTeam = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -401,8 +465,33 @@ export default function App() {
 
   const refreshAll = useCallback(() => {
     loadTeams();
-    if (selectedTeamId) loadTeamData(selectedTeamId);
-  }, [loadTeams, loadTeamData, selectedTeamId]);
+    if (selectedTeamId) {
+      loadTeamData(selectedTeamId);
+      void loadChannelMessages(selectedTeamId, activeGroupId);
+    }
+  }, [loadTeams, loadTeamData, loadChannelMessages, selectedTeamId, activeGroupId]);
+
+  const handleGroupSaved = (group: ChatGroup) => {
+    const wasEditing = Boolean(editingGroup);
+    setChatGroups((prev) => {
+      const exists = prev.some((g) => g.id === group.id);
+      return exists ? prev.map((g) => (g.id === group.id ? group : g)) : [...prev, group];
+    });
+    setGroupModalOpen(false);
+    setEditingGroup(null);
+    if (!wasEditing) {
+      openGroupChannel(group.id);
+    }
+  };
+
+  const handleGroupDeleted = (group: ChatGroup) => {
+    setChatGroups((prev) => prev.filter((g) => g.id !== group.id));
+    if (activeGroupId === group.id) {
+      setActiveGroupId(null);
+    }
+    setGroupModalOpen(false);
+    setEditingGroup(null);
+  };
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
@@ -619,7 +708,7 @@ export default function App() {
                             </span>
                             <span className="flex items-center gap-1.5">
                               <span className="font-mono text-[10px] opacity-70">
-                                {teamChatMessageCount}
+                                {chatRoomMessageCount}
                               </span>
                               <ChevronDown
                                 className={`h-3 w-3 transition-transform ${
@@ -634,13 +723,65 @@ export default function App() {
                               <button
                                 type="button"
                                 onClick={() => openChatChannel(null)}
-                                className={teamNavItemClass(activeTab === 'feed' && !dmAgentId)}
+                                className={teamNavItemClass(
+                                  activeTab === 'feed' && !dmAgentId && !activeGroupId,
+                                )}
                               >
                                 <span className="flex items-center gap-2">
                                   <Hash className="h-3 w-3" />
                                   {t('navChatroom')}
                                 </span>
+                                <span className="font-mono text-[10px] opacity-70">
+                                  {chatRoomMessageCount}
+                                </span>
                               </button>
+
+                              <div className="flex items-center justify-between px-2.5 pb-0.5 pt-1.5">
+                                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                  {t('navGroups')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingGroup(null);
+                                    setGroupModalOpen(true);
+                                  }}
+                                  title={t('navNewGroup')}
+                                  className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                                >
+                                  <Plus className="h-3 w-3" />
+                                </button>
+                              </div>
+
+                              {chatGroups.map((group) => (
+                                <button
+                                  key={group.id}
+                                  type="button"
+                                  onClick={() => openGroupChannel(group.id)}
+                                  title={
+                                    lang === 'zh'
+                                      ? `打开群聊 ${group.name}`
+                                      : `Open group chat ${group.name}`
+                                  }
+                                  className={teamNavItemClass(
+                                    activeTab === 'feed' && activeGroupId === group.id,
+                                  )}
+                                >
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <Users className="h-3 w-3 shrink-0" />
+                                    <span className="truncate">{group.name}</span>
+                                  </span>
+                                  <span className="font-mono text-[10px] opacity-70">
+                                    {group.member_agent_ids.length}
+                                  </span>
+                                </button>
+                              ))}
+
+                              {chatGroups.length === 0 && (
+                                <div className="px-2.5 py-1 text-[10px] text-slate-400 dark:text-slate-500">
+                                  {lang === 'zh' ? '还没有群聊' : 'No group chats yet'}
+                                </div>
+                              )}
 
                               {agents.length > 0 && (
                                 <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
@@ -913,10 +1054,12 @@ export default function App() {
                         runs={runs}
                         liveLogs={liveLogs}
                         dmAgent={dmAgent}
+                        group={selectedGroup}
                         hasMoreMessages={hasMoreMessages}
                         loadingOlderMessages={loadingOlderMessages}
                         onLoadOlder={loadOlderMessages}
                         onOpenDm={openChatChannel}
+                        onEditGroup={openGroupSettings}
                         onRefresh={refreshAll}
                       />
                     </div>
@@ -1077,6 +1220,21 @@ export default function App() {
             </div>
           </form>
         </div>
+      )}
+
+      {groupModalOpen && selectedTeam && (
+        <ChatGroupModal
+          key={editingGroup?.id || 'new-group'}
+          team={selectedTeam}
+          agents={agents}
+          group={editingGroup}
+          onClose={() => {
+            setGroupModalOpen(false);
+            setEditingGroup(null);
+          }}
+          onSaved={handleGroupSaved}
+          onDeleted={handleGroupDeleted}
+        />
       )}
     </div>
   );

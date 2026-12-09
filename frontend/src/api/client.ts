@@ -4,6 +4,7 @@ import type {
   AgentTerminalStatus,
   Approval,
   ArtifactFile,
+  ChatGroup,
   DetectedRuntime,
   Feedback,
   HealthInfo,
@@ -269,6 +270,28 @@ export const api = {
   deleteRole: (teamId: string, roleId: string) =>
     request<void>(`/api/v1/teams/${teamId}/roles/${roleId}`, { method: 'DELETE' }),
 
+  listChatGroups: (teamId: string) =>
+    request<{ groups: ChatGroup[] }>(`/api/v1/teams/${teamId}/groups`).then((r) => r.groups || []),
+  createChatGroup: (
+    teamId: string,
+    payload: { name: string; description?: string; member_agent_ids: string[] },
+  ) =>
+    request<ChatGroup>(`/api/v1/teams/${teamId}/groups`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateChatGroup: (
+    teamId: string,
+    groupId: string,
+    payload: { name: string; description?: string; member_agent_ids: string[] },
+  ) =>
+    request<ChatGroup>(`/api/v1/teams/${teamId}/groups/${groupId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteChatGroup: (teamId: string, groupId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/groups/${groupId}`, { method: 'DELETE' }),
+
   listAgents: (teamId: string) =>
     request<{ agents: Agent[] }>(`/api/v1/teams/${teamId}/agents`).then((r) => r.agents || []),
   createAgent: (
@@ -352,7 +375,15 @@ export const api = {
 
   listMessages: (
     teamId: string,
-    params: { q?: string; kind?: string; sender?: string; limit?: number; before_seq?: number; since_seq?: number } = {},
+    params: {
+      q?: string;
+      kind?: string;
+      sender?: string;
+      limit?: number;
+      before_seq?: number;
+      since_seq?: number;
+      group_id?: string;
+    } = {},
   ) => {
     const sp = new URLSearchParams();
     sp.set('limit', String(params.limit || 30));
@@ -361,6 +392,7 @@ export const api = {
     if (params.sender) sp.set('sender', params.sender);
     if (params.before_seq && params.before_seq > 0) sp.set('before_seq', String(params.before_seq));
     if (params.since_seq && params.since_seq > 0) sp.set('since_seq', String(params.since_seq));
+    if (params.group_id) sp.set('group_id', params.group_id);
     return request<{ messages: Message[] }>(`/api/v1/teams/${teamId}/messages?${sp.toString()}`).then(
       (r) => r.messages || [],
     );
@@ -368,9 +400,10 @@ export const api = {
   sendMessage: (
     teamId: string,
     payload: {
-      target_type: 'agent' | 'role' | 'team';
+      target_type: 'agent' | 'role' | 'team' | 'group';
       target_agent_ids?: string[];
       target_role?: string;
+      group_id?: string;
       project?: string;
       kind: string;
       title: string;

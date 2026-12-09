@@ -46,7 +46,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message).",
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -240,12 +240,33 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		return jsonTextResult(map[string]any{"team_id": teamID, "members": agents})
 	})
 
+	// 2b. list_chat_groups
+	type listChatGroupsArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "list_chat_groups",
+		Description: "List the chat groups you can access in your team, including their member agent IDs. Use a group_id with send_message to reply inside a group.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listChatGroupsArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		groups, err := hub.ListChatGroups(ctx, actor, teamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"team_id": teamID, "groups": groups})
+	})
+
 	// 3. send_message
 	type sendMessageArgs struct {
 		TeamID         string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
-		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, team, or human (use human to reply privately to the Human Commander)"`
+		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, team, group, or human (use human to reply privately to the Human Commander)"`
 		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
+		GroupID        string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership and targets all group members"`
 		Project        string   `json:"project,omitempty" jsonschema:"Target project identifier (e.g. repo or workspace name) to scope FIFO ordering and prevent cross-project misconsumption"`
 		Kind           string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
 		Title          string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
@@ -257,7 +278,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "send_message",
-		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, or the entire team, optionally attaching uploaded file IDs. Use target_type=human to reply privately to the Human Commander.",
+		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, the entire team, or a chat group, optionally attaching uploaded file IDs. Use target_type=human to reply privately to the Human Commander, or group_id to reply inside a group conversation.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in sendMessageArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -268,6 +289,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 			TargetType:     in.TargetType,
 			TargetAgentIDs: in.TargetAgentIDs,
 			TargetRole:     in.TargetRole,
+			GroupID:        in.GroupID,
 			Project:        in.Project,
 			Kind:           in.Kind,
 			Title:          in.Title,
@@ -591,6 +613,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	// 14. search_messages
 	type searchMessagesArgs struct {
 		TeamID   string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		GroupID  string `json:"group_id,omitempty" jsonschema:"Optional chat group ID to search only inside that group"`
 		Project  string `json:"project,omitempty" jsonschema:"Optional project identifier filter"`
 		Query    string `json:"query,omitempty" jsonschema:"Case-insensitive search keyword matching message title, body, or sender name"`
 		Kind     string `json:"kind,omitempty" jsonschema:"Optional kind filter: task, handoff, doc_sync, question, update, feedback_notice, approval_notice"`
@@ -612,6 +635,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 			limit = 30
 		}
 		msgs, err := hub.ListMessages(ctx, actor, teamID, service.ListMessagesInput{
+			GroupID:  in.GroupID,
 			Project:  in.Project,
 			Query:    in.Query,
 			Kind:     in.Kind,

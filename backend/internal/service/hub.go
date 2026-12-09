@@ -219,6 +219,167 @@ func (h *Hub) DeleteTeamRole(ctx context.Context, actor domain.Actor, teamID, ro
 	return nil
 }
 
+// ---------- Chat Groups ----------
+
+type CreateChatGroupInput struct {
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	MemberAgentIDs []string `json:"member_agent_ids"`
+}
+
+type UpdateChatGroupInput struct {
+	Name           string   `json:"name"`
+	Description    string   `json:"description"`
+	MemberAgentIDs []string `json:"member_agent_ids"`
+}
+
+func (h *Hub) ListChatGroups(ctx context.Context, actor domain.Actor, teamID string) ([]domain.ChatGroup, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if actor.IsHuman() {
+		return h.store.ListChatGroups(ctx, teamID)
+	}
+	return h.store.ListChatGroupsForAgent(ctx, teamID, actor.ID)
+}
+
+func (h *Hub) CreateChatGroup(ctx context.Context, actor domain.Actor, teamID string, in CreateChatGroupInput) (*domain.ChatGroup, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can create chat groups", ErrForbidden)
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: group name is required", ErrBadRequest)
+	}
+	exists, err := h.store.ChatGroupNameExists(ctx, teamID, name, "")
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, fmt.Errorf("%w: a chat group named %q already exists", ErrConflict, name)
+	}
+	members, err := h.resolveGroupMembers(ctx, teamID, in.MemberAgentIDs)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	group := &domain.ChatGroup{
+		ID:             "grp_" + shortUUID(),
+		TeamID:         teamID,
+		Name:           name,
+		Description:    strings.TrimSpace(in.Description),
+		MemberAgentIDs: members,
+		CreatedByType:  actor.Type,
+		CreatedByID:    actor.ID,
+		CreatedByName:  actor.Name,
+		CreatedAt:      now,
+		UpdatedAt:      now,
+	}
+	if err := h.store.CreateChatGroup(ctx, group); err != nil {
+		return nil, err
+	}
+	full, err := h.store.GetChatGroup(ctx, teamID, group.ID)
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{Type: "chat_group.created", TeamID: teamID, Payload: full})
+	return full, nil
+}
+
+func (h *Hub) UpdateChatGroup(ctx context.Context, actor domain.Actor, teamID, groupID string, in UpdateChatGroupInput) (*domain.ChatGroup, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only the Human Commander can update chat groups", ErrForbidden)
+	}
+	group, err := h.store.GetChatGroup(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: group name is required", ErrBadRequest)
+	}
+	exists, err := h.store.ChatGroupNameExists(ctx, teamID, name, groupID)
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, fmt.Errorf("%w: a chat group named %q already exists", ErrConflict, name)
+	}
+	members, err := h.resolveGroupMembers(ctx, teamID, in.MemberAgentIDs)
+	if err != nil {
+		return nil, err
+	}
+	group.Name = name
+	group.Description = strings.TrimSpace(in.Description)
+	group.MemberAgentIDs = members
+	group.UpdatedAt = time.Now().UTC()
+	if err := h.store.UpdateChatGroup(ctx, group); err != nil {
+		return nil, err
+	}
+	full, err := h.store.GetChatGroup(ctx, teamID, groupID)
+	if err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{Type: "chat_group.updated", TeamID: teamID, Payload: full})
+	return full, nil
+}
+
+func (h *Hub) DeleteChatGroup(ctx context.Context, actor domain.Actor, teamID, groupID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.IsHuman() {
+		return fmt.Errorf("%w: only the Human Commander can delete chat groups", ErrForbidden)
+	}
+	if _, err := h.store.GetChatGroup(ctx, teamID, groupID); err != nil {
+		return err
+	}
+	if err := h.store.DeleteChatGroup(ctx, teamID, groupID); err != nil {
+		return err
+	}
+	h.broker.Publish(domain.Event{Type: "chat_group.deleted", TeamID: teamID, Payload: map[string]string{"id": groupID}})
+	return nil
+}
+
+func (h *Hub) resolveGroupMembers(ctx context.Context, teamID string, keys []string) ([]string, error) {
+	agents, err := h.store.ListAgents(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	byKey := make(map[string]domain.Agent, len(agents)*2)
+	for _, a := range agents {
+		byKey[a.ID] = a
+		byKey[a.Name] = a
+	}
+	out := make([]string, 0, len(keys))
+	seen := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		key = strings.TrimSpace(key)
+		if key == "" {
+			continue
+		}
+		agent, ok := byKey[key]
+		if !ok {
+			return nil, fmt.Errorf("%w: member %q not found in team", ErrBadRequest, key)
+		}
+		if _, ok := seen[agent.ID]; ok {
+			continue
+		}
+		seen[agent.ID] = struct{}{}
+		out = append(out, agent.ID)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: select at least one member for the chat group", ErrBadRequest)
+	}
+	return out, nil
+}
+
 // ---------- Agents ----------
 
 type CreateAgentInput struct {
@@ -766,9 +927,10 @@ func (h *Hub) DeleteFile(ctx context.Context, actor domain.Actor, teamID, fileID
 // ---------- Messaging, Routing & Approval Gate ----------
 
 type SendMessageInput struct {
-	TargetType     string         `json:"target_type"`      // "agent", "role", "team", or "human" (agent replies to the Human Commander)
+	TargetType     string         `json:"target_type"`      // "agent", "role", "team", "group", or "human" (agent replies to the Human Commander)
 	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
 	TargetRole     string         `json:"target_role"`
+	GroupID        string         `json:"group_id"`
 	Project        string         `json:"project"` // optional project identifier (prevents cross-project misconsumption & scopes FIFO queue)
 	Kind           string         `json:"kind"`
 	Title          string         `json:"title"`
@@ -792,27 +954,68 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		return nil, fmt.Errorf("%w: approver_scope must be 'human_only', 'human_or_agent', 'target_self', or 'any_member'", ErrBadRequest)
 	}
 
-	targetType := in.TargetType
-	if targetType == "" {
-		if len(in.TargetAgentIDs) > 0 {
-			targetType = domain.TargetAgent
-		} else if in.TargetRole != "" {
-			targetType = domain.TargetRole
-		} else {
-			targetType = domain.TargetTeam
+	var parentMsg *domain.Message
+	if pid := strings.TrimSpace(in.ParentID); pid != "" {
+		if pm, err := h.store.GetMessage(ctx, teamID, pid); err == nil && pm != nil {
+			parentMsg = pm
 		}
 	}
 
-	if targetType == domain.TargetHuman && actor.IsHuman() {
-		return nil, fmt.Errorf("%w: target_type=human is reserved for agents replying to the Human Commander", ErrBadRequest)
+	targetType := in.TargetType
+	groupID := strings.TrimSpace(in.GroupID)
+	// Threaded replies to a group message stay in that group unless an explicit
+	// group_id (possibly a different one) is supplied.
+	if groupID == "" && parentMsg != nil && parentMsg.GroupID != "" {
+		groupID = parentMsg.GroupID
 	}
-	if targetType == domain.TargetTeam {
-		if !actor.HasPermission(domain.PermMessageBroadcast) {
-			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageBroadcast)
-		}
-	} else {
+	var group *domain.ChatGroup
+	if groupID != "" {
 		if !actor.HasPermission(domain.PermMessageSend) {
 			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageSend)
+		}
+		var err error
+		group, err = h.store.GetChatGroup(ctx, teamID, groupID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, fmt.Errorf("%w: chat group %q not found", ErrBadRequest, groupID)
+			}
+			return nil, err
+		}
+		if !actor.IsHuman() {
+			member, err := h.store.IsChatGroupMember(ctx, groupID, actor.ID)
+			if err != nil {
+				return nil, err
+			}
+			if !member {
+				return nil, fmt.Errorf("%w: only group members can send messages in this group", ErrForbidden)
+			}
+		}
+		targetType = domain.TargetGroup
+	} else {
+		if targetType == domain.TargetGroup {
+			return nil, fmt.Errorf("%w: group_id is required for target_type=group", ErrBadRequest)
+		}
+		if targetType == "" {
+			if len(in.TargetAgentIDs) > 0 {
+				targetType = domain.TargetAgent
+			} else if in.TargetRole != "" {
+				targetType = domain.TargetRole
+			} else {
+				targetType = domain.TargetTeam
+			}
+		}
+
+		if targetType == domain.TargetHuman && actor.IsHuman() {
+			return nil, fmt.Errorf("%w: target_type=human is reserved for agents replying to the Human Commander", ErrBadRequest)
+		}
+		if targetType == domain.TargetTeam {
+			if !actor.HasPermission(domain.PermMessageBroadcast) {
+				return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageBroadcast)
+			}
+		} else {
+			if !actor.HasPermission(domain.PermMessageSend) {
+				return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageSend)
+			}
 		}
 	}
 
@@ -827,9 +1030,16 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	if err != nil {
 		return nil, err
 	}
-	recipients, err := resolveRecipients(teamAgents, actor, targetType, in.TargetAgentIDs, in.TargetRole)
-	if err != nil {
-		return nil, err
+	var recipients []domain.Agent
+	approvalAgents := teamAgents
+	if group != nil {
+		recipients = groupRecipients(teamAgents, actor, group)
+		approvalAgents = groupMemberAgents(teamAgents, group)
+	} else {
+		recipients, err = resolveRecipients(teamAgents, actor, targetType, in.TargetAgentIDs, in.TargetRole)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	kind := in.Kind
@@ -845,13 +1055,6 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	meta := make(map[string]any, len(in.Metadata)+2)
 	for k, v := range in.Metadata {
 		meta[k] = v
-	}
-
-	var parentMsg *domain.Message
-	if pid := strings.TrimSpace(in.ParentID); pid != "" {
-		if pm, err := h.store.GetMessage(ctx, teamID, pid); err == nil && pm != nil {
-			parentMsg = pm
-		}
 	}
 
 	// Resolve project identifier: explicit field -> metadata.project -> parent message's project.
@@ -892,6 +1095,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	msg := &domain.Message{
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
+		GroupID:        groupID,
 		Project:        project,
 		SenderType:     actor.Type,
 		SenderID:       actor.ID,
@@ -928,7 +1132,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		if needsApproval {
 			status = domain.DeliveryAwaitingApproval
 			appID = "app_" + shortUUID()
-			effectiveScope := resolveApprovalScope(teamAgents, actor, rec, in.ForceApproval, in.ApproverScope)
+			effectiveScope := resolveApprovalScope(approvalAgents, actor, rec, in.ForceApproval, in.ApproverScope)
 			approvals = append(approvals, domain.Approval{
 				ID:              appID,
 				TeamID:          teamID,
@@ -988,14 +1192,16 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 }
 
 type ListMessagesInput struct {
-	Project   string
-	Query     string
-	Kind      string
-	Sender    string
-	SinceSeq  int64
-	BeforeSeq int64
-	Limit     int
-	ParentID  string
+	GroupID     string
+	GeneralOnly bool
+	Project     string
+	Query       string
+	Kind        string
+	Sender      string
+	SinceSeq    int64
+	BeforeSeq   int64
+	Limit       int
+	ParentID    string
 }
 
 func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID string, in ListMessagesInput) ([]domain.Message, error) {
@@ -1003,15 +1209,17 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 		return nil, err
 	}
 	filter := store.MessageFilter{
-		TeamID:    teamID,
-		Project:   in.Project,
-		Query:     in.Query,
-		Kind:      in.Kind,
-		Sender:    in.Sender,
-		SinceSeq:  in.SinceSeq,
-		BeforeSeq: in.BeforeSeq,
-		Limit:     in.Limit,
-		ParentID:  in.ParentID,
+		TeamID:      teamID,
+		GroupID:     in.GroupID,
+		GeneralOnly: in.GeneralOnly,
+		Project:     in.Project,
+		Query:       in.Query,
+		Kind:        in.Kind,
+		Sender:      in.Sender,
+		SinceSeq:    in.SinceSeq,
+		BeforeSeq:   in.BeforeSeq,
+		Limit:       in.Limit,
+		ParentID:    in.ParentID,
 	}
 	if !actor.IsHuman() {
 		filter.ViewerAgentID = actor.ID
@@ -1267,7 +1475,7 @@ func (h *Hub) ListApprovals(ctx context.Context, actor domain.Actor, teamID, sta
 	}
 	visible := make([]domain.Approval, 0, len(apps))
 	for i := range apps {
-		if h.CanViewApproval(actor, &apps[i]) {
+		if h.CanViewApproval(ctx, actor, &apps[i]) {
 			visible = append(visible, apps[i])
 		}
 	}
@@ -1281,6 +1489,15 @@ func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, ap
 	ap, err := h.store.GetApproval(ctx, teamID, approvalID)
 	if err != nil {
 		return nil, err
+	}
+	if ap.Message != nil && ap.Message.GroupID != "" && !actor.IsHuman() {
+		member, err := h.store.IsChatGroupMember(ctx, ap.Message.GroupID, actor.ID)
+		if err != nil {
+			return nil, err
+		}
+		if !member {
+			return nil, fmt.Errorf("%w: only group members can review approvals from this chat group", ErrForbidden)
+		}
 	}
 	if !canReviewApproval(actor, ap) {
 		return nil, fmt.Errorf("%w: caller is not authorized to review this approval (scope=%s)", ErrForbidden, ap.ApproverScope)
@@ -1598,7 +1815,7 @@ func (h *Hub) SeedDemoIfEmpty(ctx context.Context) error {
 }
 
 // CanViewApproval reports whether actor is permitted to see an approval record (Option A visibility).
-func (h *Hub) CanViewApproval(actor domain.Actor, ap *domain.Approval) bool {
+func (h *Hub) CanViewApproval(ctx context.Context, actor domain.Actor, ap *domain.Approval) bool {
 	if ap == nil {
 		return false
 	}
@@ -1607,6 +1824,15 @@ func (h *Hub) CanViewApproval(actor domain.Actor, ap *domain.Approval) bool {
 	}
 	if actor.TeamID != ap.TeamID {
 		return false
+	}
+	if ap.Message != nil && ap.Message.GroupID != "" {
+		if ap.Message.SenderType == domain.ActorAgent && actor.ID == ap.Message.SenderID {
+			return true
+		}
+		member, err := h.store.IsChatGroupMember(ctx, ap.Message.GroupID, actor.ID)
+		if err != nil || !member {
+			return false
+		}
 	}
 	if ap.SenderType == domain.ActorAgent && actor.ID == ap.SenderID {
 		return true
@@ -1632,6 +1858,13 @@ func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domai
 	}
 	if actor.TeamID != msg.TeamID {
 		return false
+	}
+	if msg.GroupID != "" {
+		if msg.SenderType == domain.ActorAgent && actor.ID == msg.SenderID {
+			return true
+		}
+		member, err := h.store.IsChatGroupMember(ctx, msg.GroupID, actor.ID)
+		return err == nil && member
 	}
 	if msg.TargetType == domain.TargetTeam {
 		return true
@@ -1690,7 +1923,7 @@ func (h *Hub) CanActorSeeEvent(ctx context.Context, actor domain.Actor, ev domai
 		}
 	case "approval.created", "approval.updated":
 		if ap, ok := extractEventApproval(ev.Payload); ok {
-			return h.CanViewApproval(actor, ap)
+			return h.CanViewApproval(ctx, actor, ap)
 		}
 	case "feedback.created":
 		if fb, ok := extractEventFeedback(ev.Payload); ok && fb.MessageID != "" {
@@ -1854,6 +2087,8 @@ func resolveRecipients(teamAgents []domain.Agent, sender domain.Actor, targetTyp
 				add(a)
 			}
 		}
+	case domain.TargetGroup:
+		return nil, fmt.Errorf("%w: group recipients are resolved from group membership", ErrBadRequest)
 	case domain.TargetHuman:
 		// Private reply to the Human Commander: no agent deliveries, no approvals.
 		// Human Commander visibility is handled by CanViewMessage.
@@ -1862,6 +2097,50 @@ func resolveRecipients(teamAgents []domain.Agent, sender domain.Actor, targetTyp
 		return nil, fmt.Errorf("%w: invalid target_type %q", ErrBadRequest, targetType)
 	}
 	return out, nil
+}
+
+func groupRecipients(teamAgents []domain.Agent, sender domain.Actor, group *domain.ChatGroup) []domain.Agent {
+	if group == nil {
+		return nil
+	}
+	byID := make(map[string]domain.Agent, len(teamAgents))
+	for _, a := range teamAgents {
+		byID[a.ID] = a
+	}
+	out := make([]domain.Agent, 0, len(group.MemberAgentIDs))
+	seen := make(map[string]struct{}, len(group.MemberAgentIDs))
+	for _, id := range group.MemberAgentIDs {
+		a, ok := byID[id]
+		if !ok {
+			continue
+		}
+		if a.ID == sender.ID {
+			continue
+		}
+		if _, ok := seen[a.ID]; ok {
+			continue
+		}
+		seen[a.ID] = struct{}{}
+		out = append(out, a)
+	}
+	return out
+}
+
+func groupMemberAgents(teamAgents []domain.Agent, group *domain.ChatGroup) []domain.Agent {
+	if group == nil {
+		return nil
+	}
+	byID := make(map[string]domain.Agent, len(teamAgents))
+	for _, a := range teamAgents {
+		byID[a.ID] = a
+	}
+	out := make([]domain.Agent, 0, len(group.MemberAgentIDs))
+	for _, id := range group.MemberAgentIDs {
+		if a, ok := byID[id]; ok {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func sanitizeAgent(a domain.Agent, includeToken bool) domain.Agent {

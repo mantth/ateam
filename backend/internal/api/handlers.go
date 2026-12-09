@@ -153,6 +153,53 @@ func (s *Server) handleDeleteTeamRole(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// ---------- Chat Groups ----------
+
+func (s *Server) handleListChatGroups(c *gin.Context) {
+	groups, err := s.hub.ListChatGroups(c.Request.Context(), actorFromGin(c), c.Param("teamID"))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"groups": groups})
+}
+
+func (s *Server) handleCreateChatGroup(c *gin.Context) {
+	var in service.CreateChatGroupInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	group, err := s.hub.CreateChatGroup(c.Request.Context(), actorFromGin(c), c.Param("teamID"), in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, group)
+}
+
+func (s *Server) handleUpdateChatGroup(c *gin.Context) {
+	var in service.UpdateChatGroupInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	group, err := s.hub.UpdateChatGroup(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("groupID"), in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, group)
+}
+
+func (s *Server) handleDeleteChatGroup(c *gin.Context) {
+	if err := s.hub.DeleteChatGroup(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("groupID")); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // ---------- Agents ----------
 
 func (s *Server) handleListAgents(c *gin.Context) {
@@ -352,15 +399,18 @@ func (s *Server) handleDeleteFile(c *gin.Context) {
 // ---------- Messages ----------
 
 func (s *Server) handleListMessages(c *gin.Context) {
+	groupID := c.Query("group_id")
 	msgs, err := s.hub.ListMessages(c.Request.Context(), actorFromGin(c), c.Param("teamID"), service.ListMessagesInput{
-		Project:   c.Query("project"),
-		Query:     c.Query("q"),
-		Kind:      c.Query("kind"),
-		Sender:    c.Query("sender"),
-		SinceSeq:  parseInt64Query(c, "since_seq", 0),
-		BeforeSeq: parseInt64Query(c, "before_seq", 0),
-		Limit:     parseIntQuery(c, "limit", 50),
-		ParentID:  c.Query("parent_id"),
+		GroupID:     groupID,
+		GeneralOnly: strings.TrimSpace(groupID) == "",
+		Project:     c.Query("project"),
+		Query:       c.Query("q"),
+		Kind:        c.Query("kind"),
+		Sender:      c.Query("sender"),
+		SinceSeq:    parseInt64Query(c, "since_seq", 0),
+		BeforeSeq:   parseInt64Query(c, "before_seq", 0),
+		Limit:       parseIntQuery(c, "limit", 50),
+		ParentID:    c.Query("parent_id"),
 	})
 	if err != nil {
 		writeServiceError(c, err)

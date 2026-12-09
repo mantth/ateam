@@ -164,6 +164,186 @@ func (s *Store) DeleteTeamRole(ctx context.Context, teamID, roleID string) error
 	return nil
 }
 
+// ---------- Chat Groups ----------
+
+func (s *Store) CreateChatGroup(ctx context.Context, g *domain.ChatGroup) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		m := ChatGroupModel{
+			ID:            g.ID,
+			TeamID:        g.TeamID,
+			Name:          g.Name,
+			Description:   g.Description,
+			CreatedByType: g.CreatedByType,
+			CreatedByID:   g.CreatedByID,
+			CreatedByName: g.CreatedByName,
+			CreatedAt:     g.CreatedAt.UTC(),
+			UpdatedAt:     g.UpdatedAt.UTC(),
+		}
+		if err := tx.Create(&m).Error; err != nil {
+			return err
+		}
+		for _, agentID := range g.MemberAgentIDs {
+			member := ChatGroupMemberModel{
+				GroupID:   g.ID,
+				AgentID:   agentID,
+				CreatedAt: g.CreatedAt.UTC(),
+			}
+			if err := tx.Create(&member).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) ListChatGroups(ctx context.Context, teamID string) ([]domain.ChatGroup, error) {
+	var models []ChatGroupModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ?", teamID).
+		Preload("Members", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at ASC")
+		}).
+		Order("created_at ASC").
+		Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChatGroup, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+
+func (s *Store) ListChatGroupsForAgent(ctx context.Context, teamID, agentID string) ([]domain.ChatGroup, error) {
+	var models []ChatGroupModel
+	if err := s.db.WithContext(ctx).
+		Where("team_id = ? AND id IN (?)",
+			teamID,
+			s.db.WithContext(ctx).Model(&ChatGroupMemberModel{}).Select("group_id").Where("agent_id = ?", agentID),
+		).
+		Preload("Members", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at ASC")
+		}).
+		Order("created_at ASC").
+		Find(&models).Error; err != nil {
+		return nil, err
+	}
+	out := make([]domain.ChatGroup, 0, len(models))
+	for _, m := range models {
+		out = append(out, m.toDomain())
+	}
+	return out, nil
+}
+
+func (s *Store) GetChatGroup(ctx context.Context, teamID, groupID string) (*domain.ChatGroup, error) {
+	var m ChatGroupModel
+	err := s.db.WithContext(ctx).
+		Where("team_id = ? AND id = ?", teamID, groupID).
+		Preload("Members", func(db *gorm.DB) *gorm.DB {
+			return db.Order("created_at ASC")
+		}).
+		First(&m).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	g := m.toDomain()
+	return &g, nil
+}
+
+func (s *Store) ChatGroupNameExists(ctx context.Context, teamID, name, excludeGroupID string) (bool, error) {
+	q := s.db.WithContext(ctx).Model(&ChatGroupModel{}).
+		Where("team_id = ? AND LOWER(name) = ?", teamID, strings.ToLower(strings.TrimSpace(name)))
+	if excludeGroupID != "" {
+		q = q.Where("id <> ?", excludeGroupID)
+	}
+	var count int64
+	if err := q.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
+func (s *Store) UpdateChatGroup(ctx context.Context, g *domain.ChatGroup) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		res := tx.Model(&ChatGroupModel{}).
+			Where("id = ? AND team_id = ?", g.ID, g.TeamID).
+			Updates(map[string]any{
+				"name":        g.Name,
+				"description": g.Description,
+				"updated_at":  g.UpdatedAt.UTC(),
+			})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		if err := tx.Where("group_id = ?", g.ID).Delete(&ChatGroupMemberModel{}).Error; err != nil {
+			return err
+		}
+		for _, agentID := range g.MemberAgentIDs {
+			member := ChatGroupMemberModel{
+				GroupID:   g.ID,
+				AgentID:   agentID,
+				CreatedAt: g.UpdatedAt.UTC(),
+			}
+			if err := tx.Create(&member).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func (s *Store) DeleteChatGroup(ctx context.Context, teamID, groupID string) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var messageIDs []string
+		if err := tx.Model(&MessageModel{}).
+			Where("team_id = ? AND group_id = ?", teamID, groupID).
+			Pluck("id", &messageIDs).Error; err != nil {
+			return err
+		}
+		if len(messageIDs) > 0 {
+			if err := tx.Where("team_id = ? AND message_id IN ?", teamID, messageIDs).Delete(&FeedbackModel{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("team_id = ? AND message_id IN ?", teamID, messageIDs).Delete(&ApprovalModel{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("team_id = ? AND message_id IN ?", teamID, messageIDs).Delete(&DeliveryModel{}).Error; err != nil {
+				return err
+			}
+			if err := tx.Where("team_id = ? AND id IN ?", teamID, messageIDs).Delete(&MessageModel{}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Where("group_id = ?", groupID).Delete(&ChatGroupMemberModel{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ? AND team_id = ?", groupID, teamID).Delete(&ChatGroupModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
+}
+
+func (s *Store) IsChatGroupMember(ctx context.Context, groupID, agentID string) (bool, error) {
+	var count int64
+	if err := s.db.WithContext(ctx).Model(&ChatGroupMemberModel{}).
+		Where("group_id = ? AND agent_id = ?", groupID, agentID).
+		Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // ---------- Agents ----------
 
 func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
@@ -298,14 +478,19 @@ func (s *Store) TouchAgentLastSeen(ctx context.Context, agentID string, now time
 }
 
 func (s *Store) DeleteAgent(ctx context.Context, teamID, agentID string) error {
-	res := s.db.WithContext(ctx).Where("id = ? AND team_id = ?", agentID, teamID).Delete(&AgentModel{})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("agent_id = ?", agentID).Delete(&ChatGroupMemberModel{}).Error; err != nil {
+			return err
+		}
+		res := tx.Where("id = ? AND team_id = ?", agentID, teamID).Delete(&AgentModel{})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 func (s *Store) GetAgentByToken(ctx context.Context, token string) (*domain.Agent, error) {
@@ -517,6 +702,7 @@ func (s *Store) CreateMessageWithDeliveries(
 			ID:                 msg.ID,
 			TeamID:             msg.TeamID,
 			Seq:                msg.Seq,
+			GroupID:            msg.GroupID,
 			Project:            msg.Project,
 			SenderType:         msg.SenderType,
 			SenderID:           msg.SenderID,
@@ -610,6 +796,8 @@ func (s *Store) GetMessage(ctx context.Context, teamID, messageID string) (*doma
 
 type MessageFilter struct {
 	TeamID        string
+	GroupID       string
+	GeneralOnly   bool
 	Project       string
 	Query         string
 	Kind          string
@@ -628,18 +816,25 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 		limit = 50
 	}
 	q := s.db.WithContext(ctx).Where("team_id = ?", f.TeamID)
+	if groupID := strings.TrimSpace(f.GroupID); groupID != "" {
+		q = q.Where("group_id = ?", groupID)
+	} else if f.GeneralOnly {
+		q = q.Where("group_id = ''")
+	}
 	if proj := strings.TrimSpace(f.Project); proj != "" {
 		q = q.Where("project = ?", proj)
 	}
 	if f.ViewerAgentID != "" {
 		quotedID := `%"` + f.ViewerAgentID + `"%`
 		approvalSub := s.db.WithContext(ctx).Model(&ApprovalModel{}).Select("message_id").Where("team_id = ?", f.TeamID)
+		groupMemberSub := s.db.WithContext(ctx).Model(&ChatGroupMemberModel{}).Select("group_id").Where("agent_id = ?", f.ViewerAgentID)
 		q = q.Where(
-			"target_type = ? OR (sender_type = ? AND sender_id = ?) OR (target_type = ? AND LOWER(target_role) = ?) OR target_agent_ids_json LIKE ? OR id IN (?)",
+			"target_type = ? OR (sender_type = ? AND sender_id = ?) OR (target_type = ? AND LOWER(target_role) = ?) OR ((target_agent_ids_json LIKE ?) AND (group_id = '' OR group_id IN (?))) OR (group_id <> '' AND group_id IN (?)) OR id IN (?)",
 			domain.TargetTeam,
 			domain.ActorAgent, f.ViewerAgentID,
 			domain.TargetRole, strings.ToLower(strings.TrimSpace(f.ViewerRole)),
-			quotedID,
+			quotedID, groupMemberSub,
+			groupMemberSub,
 			approvalSub,
 		)
 	}

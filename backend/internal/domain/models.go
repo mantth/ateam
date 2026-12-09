@@ -119,10 +119,27 @@ const (
 	TargetAgent = "agent"
 	TargetRole  = "role"
 	TargetTeam  = "team"
+	// TargetGroup addresses all current members of a chat group.
+	TargetGroup = "group"
 	// TargetHuman addresses the Human Commander directly. It is used by agents to
 	// reply privately; such messages are visible to the human and the sender only.
 	TargetHuman = "human"
 )
+
+// ChatGroup is a named, persistent conversation scoped to one team.
+// The Human Commander is always an implicit member.
+type ChatGroup struct {
+	ID             string    `json:"id"`
+	TeamID         string    `json:"team_id"`
+	Name           string    `json:"name"`
+	Description    string    `json:"description"`
+	MemberAgentIDs []string  `json:"member_agent_ids"`
+	CreatedByType  string    `json:"created_by_type"`
+	CreatedByID    string    `json:"created_by_id"`
+	CreatedByName  string    `json:"created_by_name"`
+	CreatedAt      time.Time `json:"created_at"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
 
 // Message kinds.
 const (
@@ -306,6 +323,7 @@ type Message struct {
 	ID             string         `json:"id"`
 	TeamID         string         `json:"team_id"`
 	Seq            int64          `json:"seq"`
+	GroupID        string         `json:"group_id,omitempty"`
 	Project        string         `json:"project,omitempty"`
 	SenderType     string         `json:"sender_type"`
 	SenderID       string         `json:"sender_id"`

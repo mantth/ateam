@@ -39,30 +39,56 @@ type TeamRoleModel struct {
 
 func (TeamRoleModel) TableName() string { return "team_roles" }
 
+type ChatGroupModel struct {
+	ID            string                 `gorm:"primaryKey;type:text"`
+	TeamID        string                 `gorm:"type:text;not null;index:idx_chat_groups_team"`
+	Name          string                 `gorm:"type:text;not null;index:idx_chat_groups_name"`
+	Description   string                 `gorm:"type:text;not null;default:''"`
+	CreatedByType string                 `gorm:"type:text;not null;default:'human'"`
+	CreatedByID   string                 `gorm:"type:text;not null;default:''"`
+	CreatedByName string                 `gorm:"type:text;not null;default:''"`
+	CreatedAt     time.Time              `gorm:"not null"`
+	UpdatedAt     time.Time              `gorm:"not null"`
+	Team          TeamModel              `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	Members       []ChatGroupMemberModel `gorm:"foreignKey:GroupID"`
+}
+
+func (ChatGroupModel) TableName() string { return "chat_groups" }
+
+type ChatGroupMemberModel struct {
+	GroupID   string         `gorm:"primaryKey;type:text;index:idx_chat_group_members_group"`
+	AgentID   string         `gorm:"primaryKey;type:text;index:idx_chat_group_members_agent"`
+	CreatedAt time.Time      `gorm:"not null"`
+	Group     ChatGroupModel `gorm:"foreignKey:GroupID;references:ID;constraint:OnDelete:CASCADE"`
+	Agent     AgentModel     `gorm:"foreignKey:AgentID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (ChatGroupMemberModel) TableName() string { return "chat_group_members" }
+
 type AgentModel struct {
-	ID               string     `gorm:"primaryKey;type:text"`
-	TeamID           string     `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
-	Name             string     `gorm:"type:text;not null;uniqueIndex:idx_agent_team_name"`
-	Role             string     `gorm:"type:text;not null"`
-	PermissionsJSON  string     `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
-	Description      string     `gorm:"type:text;not null;default:''"`
-	ApprovalMode     string     `gorm:"type:text;not null;default:'auto'"`
-	ApproverScope    string     `gorm:"type:text;not null;default:'human_or_agent'"`
-	StrictFIFO       bool       `gorm:"not null;default:true"`
-	Token            string     `gorm:"type:text;not null;uniqueIndex:idx_agents_token"`
+	ID               string `gorm:"primaryKey;type:text"`
+	TeamID           string `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
+	Name             string `gorm:"type:text;not null;uniqueIndex:idx_agent_team_name"`
+	Role             string `gorm:"type:text;not null"`
+	PermissionsJSON  string `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
+	Description      string `gorm:"type:text;not null;default:''"`
+	ApprovalMode     string `gorm:"type:text;not null;default:'auto'"`
+	ApproverScope    string `gorm:"type:text;not null;default:'human_or_agent'"`
+	StrictFIFO       bool   `gorm:"not null;default:true"`
+	Token            string `gorm:"type:text;not null;uniqueIndex:idx_agents_token"`
 	LastSeenAt       *time.Time
-	RuntimeType      string     `gorm:"type:text;not null;default:'external'"`
-	BinaryPath       string     `gorm:"type:text;not null;default:''"`
-	WorkingDir       string     `gorm:"type:text;not null;default:''"`
-	WorktreeEnabled  bool       `gorm:"not null;default:false"`
-	AutoDispatch     bool       `gorm:"not null;default:false"`
-	ExtraArgsJSON    string     `gorm:"column:extra_args_json;type:text;not null;default:'[]'"`
-	EnvOverridesJSON string     `gorm:"column:env_overrides_json;type:text;not null;default:'{}'"`
-	SessionID        string     `gorm:"type:text;not null;default:''"`
-	MaxHops          int        `gorm:"not null;default:6"`
-	CreatedAt        time.Time  `gorm:"not null"`
-	UpdatedAt        time.Time  `gorm:"not null"`
-	Team             TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	RuntimeType      string    `gorm:"type:text;not null;default:'external'"`
+	BinaryPath       string    `gorm:"type:text;not null;default:''"`
+	WorkingDir       string    `gorm:"type:text;not null;default:''"`
+	WorktreeEnabled  bool      `gorm:"not null;default:false"`
+	AutoDispatch     bool      `gorm:"not null;default:false"`
+	ExtraArgsJSON    string    `gorm:"column:extra_args_json;type:text;not null;default:'[]'"`
+	EnvOverridesJSON string    `gorm:"column:env_overrides_json;type:text;not null;default:'{}'"`
+	SessionID        string    `gorm:"type:text;not null;default:''"`
+	MaxHops          int       `gorm:"not null;default:6"`
+	CreatedAt        time.Time `gorm:"not null"`
+	UpdatedAt        time.Time `gorm:"not null"`
+	Team             TeamModel `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 func (AgentModel) TableName() string { return "agents" }
@@ -87,41 +113,42 @@ type FileModel struct {
 func (FileModel) TableName() string { return "files" }
 
 type MessageModel struct {
-	ID                 string    `gorm:"primaryKey;type:text"`
-	TeamID             string    `gorm:"type:text;not null;uniqueIndex:idx_messages_team_seq;index:idx_messages_parent"`
-	Seq                int64     `gorm:"not null;uniqueIndex:idx_messages_team_seq"`
-	Project            string    `gorm:"type:text;not null;default:'';index:idx_messages_project"`
-	SenderType         string    `gorm:"type:text;not null"`
-	SenderID           string    `gorm:"type:text;not null"`
-	SenderName         string    `gorm:"type:text;not null"`
-	SenderRole         string    `gorm:"type:text;not null;default:''"`
-	TargetType         string    `gorm:"type:text;not null"`
-	TargetAgentIDsJSON string    `gorm:"column:target_agent_ids_json;type:text;not null;default:'[]'"`
-	TargetRole         string    `gorm:"type:text;not null;default:''"`
-	Kind               string    `gorm:"type:text;not null;default:'update'"`
-	Title              string    `gorm:"type:text;not null;default:''"`
-	Body               string    `gorm:"type:text;not null"`
-	FileIDsJSON        string    `gorm:"column:file_ids_json;type:text;not null;default:'[]'"`
-	ParentID           string     `gorm:"type:text;not null;default:'';index:idx_messages_parent"`
-	MetadataJSON       string     `gorm:"column:metadata_json;type:text;not null;default:'{}'"`
+	ID                 string `gorm:"primaryKey;type:text"`
+	TeamID             string `gorm:"type:text;not null;uniqueIndex:idx_messages_team_seq;index:idx_messages_parent"`
+	Seq                int64  `gorm:"not null;uniqueIndex:idx_messages_team_seq"`
+	GroupID            string `gorm:"type:text;not null;default:'';index:idx_messages_group"`
+	Project            string `gorm:"type:text;not null;default:'';index:idx_messages_project"`
+	SenderType         string `gorm:"type:text;not null"`
+	SenderID           string `gorm:"type:text;not null"`
+	SenderName         string `gorm:"type:text;not null"`
+	SenderRole         string `gorm:"type:text;not null;default:''"`
+	TargetType         string `gorm:"type:text;not null"`
+	TargetAgentIDsJSON string `gorm:"column:target_agent_ids_json;type:text;not null;default:'[]'"`
+	TargetRole         string `gorm:"type:text;not null;default:''"`
+	Kind               string `gorm:"type:text;not null;default:'update'"`
+	Title              string `gorm:"type:text;not null;default:''"`
+	Body               string `gorm:"type:text;not null"`
+	FileIDsJSON        string `gorm:"column:file_ids_json;type:text;not null;default:'[]'"`
+	ParentID           string `gorm:"type:text;not null;default:'';index:idx_messages_parent"`
+	MetadataJSON       string `gorm:"column:metadata_json;type:text;not null;default:'{}'"`
 	EditedAt           *time.Time
-	CreatedAt          time.Time  `gorm:"not null"`
-	Team               TeamModel  `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+	CreatedAt          time.Time `gorm:"not null"`
+	Team               TeamModel `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 func (MessageModel) TableName() string { return "messages" }
 
 type DeliveryModel struct {
-	ID               string       `gorm:"primaryKey;type:text"`
-	TeamID           string       `gorm:"type:text;not null;index:idx_deliveries_inbox"`
-	MessageID        string       `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_msg"`
-	MessageSeq       int64        `gorm:"not null;index:idx_deliveries_inbox"`
-	Project          string       `gorm:"type:text;not null;default:'';index:idx_deliveries_inbox"`
-	RecipientAgentID string       `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_inbox"`
-	Status           string       `gorm:"type:text;not null;index:idx_deliveries_inbox"`
-	RequiresApproval bool         `gorm:"not null;default:false"`
-	ApprovalID       string       `gorm:"type:text;not null;default:''"`
-	Attempts         int          `gorm:"not null;default:0"`
+	ID               string `gorm:"primaryKey;type:text"`
+	TeamID           string `gorm:"type:text;not null;index:idx_deliveries_inbox"`
+	MessageID        string `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_msg"`
+	MessageSeq       int64  `gorm:"not null;index:idx_deliveries_inbox"`
+	Project          string `gorm:"type:text;not null;default:'';index:idx_deliveries_inbox"`
+	RecipientAgentID string `gorm:"type:text;not null;uniqueIndex:idx_delivery_msg_recipient;index:idx_deliveries_inbox"`
+	Status           string `gorm:"type:text;not null;index:idx_deliveries_inbox"`
+	RequiresApproval bool   `gorm:"not null;default:false"`
+	ApprovalID       string `gorm:"type:text;not null;default:''"`
+	Attempts         int    `gorm:"not null;default:0"`
 	LastDeliveredAt  *time.Time
 	AckedAt          *time.Time
 	AckNote          string       `gorm:"type:text;not null;default:''"`
@@ -135,21 +162,21 @@ type DeliveryModel struct {
 func (DeliveryModel) TableName() string { return "deliveries" }
 
 type ApprovalModel struct {
-	ID              string        `gorm:"primaryKey;type:text"`
-	TeamID          string        `gorm:"type:text;not null;index:idx_approvals_team_status"`
-	MessageID       string        `gorm:"type:text;not null"`
-	DeliveryID      string        `gorm:"type:text;not null"`
-	SenderType      string        `gorm:"type:text;not null"`
-	SenderID        string        `gorm:"type:text;not null"`
-	SenderName      string        `gorm:"type:text;not null"`
-	TargetAgentID   string        `gorm:"type:text;not null"`
-	TargetAgentName string        `gorm:"type:text;not null"`
-	ApproverScope   string        `gorm:"type:text;not null;default:'human_or_agent'"`
-	Status          string        `gorm:"type:text;not null;default:'pending';index:idx_approvals_team_status"`
-	ReviewerType    string        `gorm:"type:text;not null;default:''"`
-	ReviewerID      string        `gorm:"type:text;not null;default:''"`
-	ReviewerName    string        `gorm:"type:text;not null;default:''"`
-	ReviewNote      string        `gorm:"type:text;not null;default:''"`
+	ID              string `gorm:"primaryKey;type:text"`
+	TeamID          string `gorm:"type:text;not null;index:idx_approvals_team_status"`
+	MessageID       string `gorm:"type:text;not null"`
+	DeliveryID      string `gorm:"type:text;not null"`
+	SenderType      string `gorm:"type:text;not null"`
+	SenderID        string `gorm:"type:text;not null"`
+	SenderName      string `gorm:"type:text;not null"`
+	TargetAgentID   string `gorm:"type:text;not null"`
+	TargetAgentName string `gorm:"type:text;not null"`
+	ApproverScope   string `gorm:"type:text;not null;default:'human_or_agent'"`
+	Status          string `gorm:"type:text;not null;default:'pending';index:idx_approvals_team_status"`
+	ReviewerType    string `gorm:"type:text;not null;default:''"`
+	ReviewerID      string `gorm:"type:text;not null;default:''"`
+	ReviewerName    string `gorm:"type:text;not null;default:''"`
+	ReviewNote      string `gorm:"type:text;not null;default:''"`
 	ReviewedAt      *time.Time
 	CreatedAt       time.Time     `gorm:"not null;index:idx_approvals_team_status"`
 	UpdatedAt       time.Time     `gorm:"not null"`
@@ -180,21 +207,21 @@ type FeedbackModel struct {
 func (FeedbackModel) TableName() string { return "feedbacks" }
 
 type AgentRunModel struct {
-	ID           string     `gorm:"primaryKey;type:text"`
-	TeamID       string     `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
-	AgentID      string     `gorm:"type:text;not null;index:idx_agent_runs_agent"`
-	AgentName    string     `gorm:"type:text;not null;default:''"`
-	DeliveryID   string     `gorm:"type:text;not null;default:'';index:idx_agent_runs_delivery"`
-	MessageID    string     `gorm:"type:text;not null;default:''"`
-	RuntimeType  string     `gorm:"type:text;not null"`
-	Status       string     `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
-	PID          int        `gorm:"column:pid;not null;default:0"`
-	ExitCode     int        `gorm:"not null;default:0"`
-	WorkspaceDir string     `gorm:"type:text;not null;default:''"`
-	LogPath      string     `gorm:"type:text;not null;default:''"`
-	SessionID    string     `gorm:"type:text;not null;default:''"`
-	Summary      string     `gorm:"type:text;not null;default:''"`
-	ErrorMessage string     `gorm:"type:text;not null;default:''"`
+	ID           string `gorm:"primaryKey;type:text"`
+	TeamID       string `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
+	AgentID      string `gorm:"type:text;not null;index:idx_agent_runs_agent"`
+	AgentName    string `gorm:"type:text;not null;default:''"`
+	DeliveryID   string `gorm:"type:text;not null;default:'';index:idx_agent_runs_delivery"`
+	MessageID    string `gorm:"type:text;not null;default:''"`
+	RuntimeType  string `gorm:"type:text;not null"`
+	Status       string `gorm:"type:text;not null;index:idx_agent_runs_team_created"`
+	PID          int    `gorm:"column:pid;not null;default:0"`
+	ExitCode     int    `gorm:"not null;default:0"`
+	WorkspaceDir string `gorm:"type:text;not null;default:''"`
+	LogPath      string `gorm:"type:text;not null;default:''"`
+	SessionID    string `gorm:"type:text;not null;default:''"`
+	Summary      string `gorm:"type:text;not null;default:''"`
+	ErrorMessage string `gorm:"type:text;not null;default:''"`
 	StartedAt    *time.Time
 	FinishedAt   *time.Time
 	CreatedAt    time.Time  `gorm:"not null;index:idx_agent_runs_team_created"`
@@ -233,6 +260,25 @@ func (m TeamRoleModel) toDomain() domain.TeamRole {
 		Permissions: perms,
 		CreatedAt:   m.CreatedAt.UTC(),
 		UpdatedAt:   m.UpdatedAt.UTC(),
+	}
+}
+
+func (m ChatGroupModel) toDomain() domain.ChatGroup {
+	memberIDs := make([]string, 0, len(m.Members))
+	for _, member := range m.Members {
+		memberIDs = append(memberIDs, member.AgentID)
+	}
+	return domain.ChatGroup{
+		ID:             m.ID,
+		TeamID:         m.TeamID,
+		Name:           m.Name,
+		Description:    m.Description,
+		MemberAgentIDs: memberIDs,
+		CreatedByType:  m.CreatedByType,
+		CreatedByID:    m.CreatedByID,
+		CreatedByName:  m.CreatedByName,
+		CreatedAt:      m.CreatedAt.UTC(),
+		UpdatedAt:      m.UpdatedAt.UTC(),
 	}
 }
 
@@ -338,6 +384,7 @@ func (m MessageModel) toDomain() domain.Message {
 		ID:             m.ID,
 		TeamID:         m.TeamID,
 		Seq:            m.Seq,
+		GroupID:        m.GroupID,
 		Project:        m.Project,
 		SenderType:     m.SenderType,
 		SenderID:       m.SenderID,

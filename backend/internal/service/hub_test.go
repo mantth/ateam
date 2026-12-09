@@ -1341,3 +1341,152 @@ func TestAgentRunPaginationAndDelete(t *testing.T) {
 		t.Fatalf("expected run log to be removed, got %v", err)
 	}
 }
+
+func TestChatGroupMessagingAndVisibility(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "chat-groups.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "GroupTeam"})
+	alice, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "alice", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	bob, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:          "bob",
+		Role:          domain.RoleDeveloper,
+		ApprovalMode:  domain.ApprovalModeRequireApproval,
+		ApproverScope: domain.ApproverScopeAnyMember,
+	})
+	charlie, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "charlie", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+
+	group, err := hub.CreateChatGroup(ctx, humanActor(), team.ID, service.CreateChatGroupInput{
+		Name:           "Frontend Squad",
+		Description:    "Group chat for the frontend crew",
+		MemberAgentIDs: []string{alice.ID, bob.ID},
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if len(group.MemberAgentIDs) != 2 {
+		t.Fatalf("expected 2 members, got %+v", group.MemberAgentIDs)
+	}
+
+	// Agents only see groups they belong to.
+	aliceGroups, err := hub.ListChatGroups(ctx, agentActor(alice), team.ID)
+	if err != nil || len(aliceGroups) != 1 {
+		t.Fatalf("expected alice to see 1 group, got %v err=%v", aliceGroups, err)
+	}
+	charlieGroups, err := hub.ListChatGroups(ctx, agentActor(charlie), team.ID)
+	if err != nil || len(charlieGroups) != 0 {
+		t.Fatalf("expected charlie to see no groups, got %v err=%v", charlieGroups, err)
+	}
+
+	// Human sends a group message: all group agents receive deliveries.
+	msg, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetGroup,
+		GroupID:    group.ID,
+		Kind:       domain.MessageKindTask,
+		Title:      "Welcome",
+		Body:       "Group kickoff",
+	})
+	if err != nil {
+		t.Fatalf("send group message: %v", err)
+	}
+	if msg.GroupID != group.ID || msg.TargetType != domain.TargetGroup {
+		t.Fatalf("unexpected group message: %+v", msg)
+	}
+	if len(msg.Deliveries) != 2 {
+		t.Fatalf("expected 2 group deliveries, got %d", len(msg.Deliveries))
+	}
+
+	// The general channel excludes group messages; the group channel includes them.
+	general, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{GeneralOnly: true, Limit: 50})
+	if err != nil {
+		t.Fatalf("list general messages: %v", err)
+	}
+	if len(general) != 0 {
+		t.Fatalf("expected group message to stay out of the general channel, got %d", len(general))
+	}
+	inGroup, err := hub.ListMessages(ctx, humanActor(), team.ID, service.ListMessagesInput{GroupID: group.ID, Limit: 50})
+	if err != nil || len(inGroup) != 1 || inGroup[0].ID != msg.ID {
+		t.Fatalf("expected group message in group channel, got %+v err=%v", inGroup, err)
+	}
+
+	// Non-members cannot read or send to the group.
+	if _, err := hub.GetMessage(ctx, agentActor(charlie), team.ID, msg.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected charlie to be denied group message, got %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, agentActor(charlie), team.ID, service.SendMessageInput{
+		GroupID: group.ID,
+		Body:    "sneaking in",
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected charlie to be denied sending to group, got %v", err)
+	}
+
+	// Group approvals are private to group members too, even when the approval
+	// scope would otherwise allow any team member to review.
+	var bobApprovalID string
+	for _, d := range msg.Deliveries {
+		if d.RecipientAgentID == bob.ID && d.ApprovalID != "" {
+			bobApprovalID = d.ApprovalID
+		}
+	}
+	if bobApprovalID == "" {
+		t.Fatalf("expected bob delivery to require approval")
+	}
+	charlieApps, _ := hub.ListApprovals(ctx, agentActor(charlie), team.ID, domain.ApprovalPending, 50)
+	for _, ap := range charlieApps {
+		if ap.MessageID == msg.ID {
+			t.Fatalf("non-member charlie should not see group approval %s", ap.ID)
+		}
+	}
+	if _, err := hub.ReviewApproval(ctx, agentActor(charlie), team.ID, bobApprovalID, service.ReviewApprovalInput{Decision: domain.ApprovalApproved}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected non-member charlie to be denied reviewing group approval, got %v", err)
+	}
+
+	// A member agent can reply into the group; only other members get deliveries.
+	reply, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		GroupID: group.ID,
+		Body:    "Alice here",
+	})
+	if err != nil {
+		t.Fatalf("agent group reply: %v", err)
+	}
+	if reply.TargetType != domain.TargetGroup || len(reply.Deliveries) != 1 || reply.Deliveries[0].RecipientAgentID != bob.ID {
+		t.Fatalf("unexpected agent group reply deliveries: %+v", reply.Deliveries)
+	}
+
+	// Adding charlie grants access to the group's history.
+	updated, err := hub.UpdateChatGroup(ctx, humanActor(), team.ID, group.ID, service.UpdateChatGroupInput{
+		Name:           "Frontend Squad",
+		Description:    "Now with charlie",
+		MemberAgentIDs: []string{bob.ID, charlie.ID},
+	})
+	if err != nil {
+		t.Fatalf("update group: %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(charlie), team.ID, msg.ID); err != nil {
+		t.Fatalf("expected new member charlie to read group history, got %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(alice), team.ID, reply.ID); err != nil {
+		// Alice authored the reply, so she can still read it.
+		t.Fatalf("expected sender alice to read her own group message, got %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(alice), team.ID, msg.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected removed member alice to lose access to other group messages, got %v", err)
+	}
+	if updated.Name != "Frontend Squad" {
+		t.Fatalf("unexpected updated group: %+v", updated)
+	}
+
+	// Deleting the group removes its messages and membership.
+	if err := hub.DeleteChatGroup(ctx, humanActor(), team.ID, group.ID); err != nil {
+		t.Fatalf("delete group: %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, humanActor(), team.ID, msg.ID); !errors.Is(err, service.ErrNotFound) {
+		t.Fatalf("expected group messages to be deleted, got %v", err)
+	}
+	groups, _ := hub.ListChatGroups(ctx, humanActor(), team.ID)
+	if len(groups) != 0 {
+		t.Fatalf("expected no groups after deletion, got %+v", groups)
+	}
+}

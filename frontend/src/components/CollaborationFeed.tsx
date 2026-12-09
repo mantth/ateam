@@ -31,6 +31,7 @@ import {
   type Agent,
   type AgentRun,
   type ArtifactFile,
+  type ChatGroup,
   type Delivery,
   type Message,
   type RunLogChunk,
@@ -53,10 +54,12 @@ interface Props {
   runs?: AgentRun[];
   liveLogs?: Record<string, RunLogChunk[]>;
   dmAgent?: Agent | null;
+  group?: ChatGroup | null;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlder?: () => Promise<void> | void;
   onOpenDm?: (agentId: string) => void;
+  onEditGroup?: (group: ChatGroup) => void;
   onRefresh: () => void;
 }
 
@@ -132,10 +135,12 @@ export function CollaborationFeed({
   runs = [],
   liveLogs = {},
   dmAgent = null,
+  group = null,
   hasMoreMessages = false,
   loadingOlderMessages = false,
   onLoadOlder,
   onOpenDm,
+  onEditGroup,
   onRefresh,
 }: Props) {
   const { lang, sendShortcut, t } = usePreferences();
@@ -166,7 +171,18 @@ export function CollaborationFeed({
   }, [messages]);
 
   const isDm = Boolean(dmAgent);
-  const channelKey = dmAgent ? `${team.id}:dm:${dmAgent.id}` : `${team.id}:room`;
+  const isGroup = Boolean(group);
+  const channelKey = group
+    ? `${team.id}:group:${group.id}`
+    : dmAgent
+      ? `${team.id}:dm:${dmAgent.id}`
+      : `${team.id}:room`;
+  const groupMemberAgents = useMemo(() => {
+    if (!group) return [];
+    return group.member_agent_ids
+      .map((id) => agentById.get(id))
+      .filter((agent): agent is Agent => Boolean(agent));
+  }, [group, agentById]);
 
   // Messages belonging to the selected private conversation:
   // - human -> agent direct messages
@@ -196,13 +212,17 @@ export function CollaborationFeed({
   // The chatroom holds team/role collaboration, system notices, and agent-to-agent
   // direct messages (commander oversight). Human <-> agent DMs live in DM channels.
   const channelMessages = useMemo(() => {
+    if (group) {
+      return messages.filter((m) => m.group_id === group.id || m.sender_type === 'system' && !m.group_id);
+    }
     if (dmAgent) return messages.filter((m) => dmMessageIds.has(m.id));
     return messages.filter(
       (m) =>
-        m.sender_type === 'system' ||
-        !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+        !m.group_id &&
+        (m.sender_type === 'system' ||
+          !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [messages, dmAgent, dmMessageIds]);
+  }, [messages, dmAgent, dmMessageIds, group]);
 
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
@@ -286,7 +306,12 @@ export function CollaborationFeed({
     const timer = window.setTimeout(async () => {
       setSearching(true);
       try {
-        const res = await api.listMessages(team.id, { q, kind: searchKind, limit: 100 });
+        const res = await api.listMessages(team.id, {
+          q,
+          kind: searchKind,
+          limit: 100,
+          group_id: group?.id,
+        });
         if (!cancelled) setFilteredMessages(res);
       } catch (err) {
         if (!cancelled) setError((err as Error).message);
@@ -298,11 +323,14 @@ export function CollaborationFeed({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [team.id, searchQuery, searchKind, messages.length]);
+  }, [team.id, searchQuery, searchKind, messages.length, group?.id]);
 
   // Apply the active channel filter to server-side search results as well.
   const channelFilteredMessages = useMemo(() => {
     if (filteredMessages === null) return null;
+    if (group) {
+      return filteredMessages.filter((m) => m.group_id === group.id);
+    }
     if (dmAgent) {
       return filteredMessages.filter(
         (m) => dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id),
@@ -310,10 +338,11 @@ export function CollaborationFeed({
     }
     return filteredMessages.filter(
       (m) =>
-        m.sender_type === 'system' ||
-        !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+        !m.group_id &&
+        (m.sender_type === 'system' ||
+          !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [filteredMessages, dmAgent, dmMessageIds]);
+  }, [filteredMessages, dmAgent, dmMessageIds, group]);
 
   // Reset transient conversation state when switching between chatroom and DMs.
   useEffect(() => {
@@ -333,7 +362,7 @@ export function CollaborationFeed({
     setForceApproval(false);
     setApproverScope('');
     setMentionQuery(null);
-  }, [team.id, dmAgent?.id]);
+  }, [team.id, dmAgent?.id, group?.id]);
 
   // Chronological order (oldest -> newest) for chatroom feel
   const chronologicalMessages = useMemo(() => {
@@ -343,10 +372,13 @@ export function CollaborationFeed({
 
   const activeRuns = useMemo(
     () =>
-      runs.filter(
-        (r) => r.status === 'running' && (!dmAgent || r.agent_id === dmAgent.id),
-      ),
-    [runs, dmAgent],
+      runs.filter((r) => {
+        if (r.status !== 'running') return false;
+        if (dmAgent) return r.agent_id === dmAgent.id;
+        if (group) return group.member_agent_ids.includes(r.agent_id);
+        return true;
+      }),
+    [runs, dmAgent, group],
   );
 
   const triggerLoadOlder = () => {
@@ -425,7 +457,7 @@ export function CollaborationFeed({
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const list: { id: string; label: string; sub: string; isTeam?: boolean; agent?: Agent }[] = [];
-    if (!isDm && ('team'.includes(mentionQuery) || 'all'.includes(mentionQuery) || mentionQuery === '')) {
+    if (!isDm && !isGroup && ('team'.includes(mentionQuery) || 'all'.includes(mentionQuery) || mentionQuery === '')) {
       list.push({
         id: '__team__',
         label: '@team',
@@ -433,7 +465,7 @@ export function CollaborationFeed({
         isTeam: true,
       });
     }
-    const pool = isDm && dmAgent ? [dmAgent] : agents;
+    const pool = isDm && dmAgent ? [dmAgent] : isGroup ? groupMemberAgents : agents;
     for (const a of pool) {
       if (a.name.toLowerCase().includes(mentionQuery) || a.role.toLowerCase().includes(mentionQuery)) {
         list.push({
@@ -445,7 +477,7 @@ export function CollaborationFeed({
       }
     }
     return list.slice(0, 6);
-  }, [mentionQuery, agents, isZh, isDm, dmAgent]);
+  }, [mentionQuery, agents, isZh, isDm, dmAgent, isGroup, groupMemberAgents]);
 
   const applyMention = (cand: (typeof mentionCandidates)[number]) => {
     const nextBody = body.replace(/(?:^|\s)@([^\s@]*)$/, (m) => {
@@ -454,7 +486,7 @@ export function CollaborationFeed({
     });
     setBody(nextBody);
     setMentionQuery(null);
-    if (isDm) {
+    if (isDm || isGroup) {
       textareaRef.current?.focus();
       return;
     }
@@ -470,11 +502,15 @@ export function CollaborationFeed({
 
   const handleSend = async () => {
     if (!body.trim() || sending) return;
-    if (!isDm && targetType === 'agent' && selectedAgents.length === 0) {
+    if (!isDm && !isGroup && targetType === 'agent' && selectedAgents.length === 0) {
       setError(isZh ? '请至少选择一个目标 Agent' : 'Please select at least one target agent');
       return;
     }
-    const effectiveTargetType = isDm ? 'agent' : targetType;
+    const effectiveTargetType = isDm
+      ? 'agent'
+      : isGroup
+        ? 'group'
+        : targetType;
     const effectiveAgentIds = isDm && dmAgent ? [dmAgent.id] : selectedAgents;
     setSending(true);
     setError('');
@@ -483,6 +519,7 @@ export function CollaborationFeed({
         target_type: effectiveTargetType,
         target_agent_ids: effectiveTargetType === 'agent' ? effectiveAgentIds : undefined,
         target_role: effectiveTargetType === 'role' ? targetRole : undefined,
+        group_id: isGroup && group ? group.id : undefined,
         project: isDm ? undefined : project.trim() || undefined,
         kind,
         title: isDm ? '' : title.trim(),
@@ -502,7 +539,7 @@ export function CollaborationFeed({
       onRefresh();
       // Sending a targeted message from the chatroom moves the conversation to
       // that member's private channel instead of leaving it invisible here.
-      if (!isDm && effectiveTargetType === 'agent' && effectiveAgentIds.length === 1) {
+      if (!isDm && !isGroup && effectiveTargetType === 'agent' && effectiveAgentIds.length === 1) {
         onOpenDm?.(effectiveAgentIds[0]);
       }
     } catch (err) {
@@ -664,7 +701,62 @@ export function CollaborationFeed({
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
       {/* Top Chatroom Channel Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-white px-5 py-3 dark:bg-slate-900">
-        {dmAgent ? (
+        {group ? (
+          /* Group chat identity */
+          <div className="flex min-w-0 items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white dark:bg-indigo-500">
+              <Users className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  {group.name}
+                </span>
+                <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  {t('groupTag')}
+                </span>
+                {onEditGroup && (
+                  <button
+                    type="button"
+                    onClick={() => onEditGroup(group)}
+                    title={t('groupEditTitle')}
+                    className="rounded-md p-0.5 text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+              <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
+                <span>{t('groupMemberCount', { n: group.member_agent_ids.length })}</span>
+                {group.description && (
+                  <>
+                    <span>·</span>
+                    <span className="truncate">{group.description}</span>
+                  </>
+                )}
+                {groupMemberAgents.length > 0 && (
+                  <span className="ml-1 hidden items-center -space-x-1.5 sm:flex">
+                    {groupMemberAgents.slice(0, 6).map((agent) => (
+                      <span
+                        key={agent.id}
+                        title={agent.name}
+                        className="inline-flex rounded-full ring-2 ring-white dark:ring-slate-900"
+                      >
+                        <EntityAvatar
+                          id={agent.id}
+                          name={agent.name}
+                          role={agent.role}
+                          online={agent.online}
+                          size="xs"
+                        />
+                      </span>
+                    ))}
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : dmAgent ? (
           /* Direct message channel identity */
           <div className="flex min-w-0 items-center gap-2.5">
             <EntityAvatar
@@ -743,13 +835,17 @@ export function CollaborationFeed({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder={
-                dmAgent
+                group
                   ? isZh
-                    ? '搜索私聊...'
-                    : 'Search this chat...'
-                  : isZh
-                    ? '搜索消息...'
-                    : 'Search chat...'
+                    ? '搜索群消息...'
+                    : 'Search this group...'
+                  : dmAgent
+                    ? isZh
+                      ? '搜索私聊...'
+                      : 'Search this chat...'
+                    : isZh
+                      ? '搜索消息...'
+                      : 'Search chat...'
               }
               className="w-40 rounded-lg border border-transparent bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-transparent sm:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
@@ -821,7 +917,15 @@ export function CollaborationFeed({
 
         {chronologicalMessages.length === 0 && activeRuns.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-400 dark:text-slate-500">
-            {dmAgent ? (
+            {group ? (
+              <>
+                <Users className="mb-2 h-8 w-8 opacity-40" />
+                <p className="font-medium text-slate-600 dark:text-slate-300">
+                  {t('groupEmptyTitle')}
+                </p>
+                <p className="mt-1 max-w-xs">{t('groupEmptyHint')}</p>
+              </>
+            ) : dmAgent ? (
               <>
                 <EntityAvatar
                   id={dmAgent.id}
@@ -1335,6 +1439,13 @@ export function CollaborationFeed({
         {/* Compact Target & Options Bar (chatroom only; DMs always target the selected member) */}
         {!isDm && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+          {isGroup ? (
+            <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2 py-1 font-medium text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
+              <Users className="h-3 w-3" />
+              {t('groupSendScope')}
+            </span>
+          ) : (
+            <>
           <div className="inline-flex rounded-lg border border-transparent bg-slate-50 p-0.5 dark:border-transparent dark:bg-slate-800">
 
             <button
@@ -1518,6 +1629,8 @@ export function CollaborationFeed({
                 </option>
               ))}
             </select>
+          )}
+            </>
           )}
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
@@ -1711,15 +1824,17 @@ export function CollaborationFeed({
             onChange={(e) => handleBodyChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              dmAgent
-                ? t('dmPlaceholder', { name: dmAgent.name })
-                : isZh
-                  ? sendShortcut === 'ctrl_enter'
-                    ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
-                    : '输入消息，使用 @ 提及成员…'
-                  : sendShortcut === 'ctrl_enter'
-                    ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
-                    : 'Write a message, @mention members…'
+              group
+                ? t('groupPlaceholder', { name: group.name })
+                : dmAgent
+                  ? t('dmPlaceholder', { name: dmAgent.name })
+                  : isZh
+                    ? sendShortcut === 'ctrl_enter'
+                      ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
+                      : '输入消息，使用 @ 提及成员…'
+                    : sendShortcut === 'ctrl_enter'
+                      ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
+                      : 'Write a message, @mention members…'
             }
             className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
           />

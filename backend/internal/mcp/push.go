@@ -159,7 +159,7 @@ func (r *PushRouter) notifyApprovalWatchers(ap *domain.Approval) {
 	r.mu.RLock()
 	targets := make([]*sdkmcp.Server, 0, 4)
 	for _, rs := range r.servers {
-		if r.hub.CanViewApproval(rs.actor, ap) {
+		if r.hub.CanViewApproval(context.Background(), rs.actor, ap) {
 			targets = append(targets, rs.srv)
 		}
 	}

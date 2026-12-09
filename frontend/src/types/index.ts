@@ -47,6 +47,19 @@ export interface TeamRole {
   updated_at: string;
 }
 
+export interface ChatGroup {
+  id: string;
+  team_id: string;
+  name: string;
+  description: string;
+  member_agent_ids: string[];
+  created_by_type: string;
+  created_by_id: string;
+  created_by_name: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'acp' | 'custom_cmd';
 
 export interface Agent {
@@ -216,12 +229,13 @@ export interface Message {
   id: string;
   team_id: string;
   seq: number;
+  group_id?: string;
   project?: string;
   sender_type: 'human' | 'agent' | 'system';
   sender_id: string;
   sender_name: string;
   sender_role?: string;
-  target_type: 'agent' | 'role' | 'team' | 'human';
+  target_type: 'agent' | 'role' | 'team' | 'group' | 'human';
   target_agent_ids?: string[];
   target_role?: string;
   kind: string;

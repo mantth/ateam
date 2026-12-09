@@ -570,6 +570,13 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	fmt.Fprintf(&b, "- Message ID: `%s` (seq #%d)\n", item.Message.ID, item.Message.Seq)
 	fmt.Fprintf(&b, "- From: %s (%s)\n", item.Message.SenderName, item.Message.SenderType)
 	fmt.Fprintf(&b, "- Kind: %s\n", item.Message.Kind)
+	if item.Message.GroupID != "" {
+		groupLabel := item.Message.GroupID
+		if group, err := s.hub.Store().GetChatGroup(context.Background(), item.Message.TeamID, item.Message.GroupID); err == nil && group != nil {
+			groupLabel = fmt.Sprintf("%s (id: `%s`)", group.Name, group.ID)
+		}
+		fmt.Fprintf(&b, "- Chat Group: %s\n", groupLabel)
+	}
 	if item.Message.Title != "" {
 		fmt.Fprintf(&b, "- Title: %s\n", item.Message.Title)
 	}
@@ -585,6 +592,9 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	b.WriteString("\n### Collaboration Instructions\n")
 	b.WriteString("1. Complete the requested work in your workspace.\n")
 	fmt.Fprintf(&b, "2. Use your ATeam MCP tools to collaborate (e.g. `send_message`, `upload_file`, `submit_feedback`) and call `ack_message` with `delivery_id: %q` once done.\n", item.Delivery.ID)
+	if item.Message.GroupID != "" {
+		fmt.Fprintf(&b, "3. To reply inside this group conversation, call `send_message` with `group_id: %q`.\n", item.Message.GroupID)
+	}
 	return b.String()
 }
 
