@@ -675,6 +675,7 @@ export function AgentRoster({ team, agents, roles, onRefresh }: Props) {
                       name={agent.name}
                       online={agent.online}
                       size="md"
+                      className="mt-0.5"
                     />
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">

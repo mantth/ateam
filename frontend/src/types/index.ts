@@ -198,7 +198,7 @@ export interface Message {
   sender_id: string;
   sender_name: string;
   sender_role?: string;
-  target_type: 'agent' | 'role' | 'team';
+  target_type: 'agent' | 'role' | 'team' | 'human';
   target_agent_ids?: string[];
   target_role?: string;
   kind: string;

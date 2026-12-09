@@ -697,6 +697,71 @@ func TestFileDeletePermissionsAndCleanup(t *testing.T) {
 	}
 }
 
+func TestAgentReplyToHumanPrivate(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "human-dm.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "HumanDMTeam"})
+	alice, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "alice", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	bob, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "bob", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+
+	// Human sends a private message to Alice.
+	dm, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		Kind:           domain.MessageKindTask,
+		Title:          "Private question",
+		Body:           "How is the migration going?",
+	})
+	if err != nil {
+		t.Fatalf("send human DM: %v", err)
+	}
+
+	// Alice replies privately to the Human Commander.
+	reply, err := hub.SendMessage(ctx, agentActor(alice), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetHuman,
+		Kind:       domain.MessageKindUpdate,
+		Title:      "Re: Private question",
+		Body:       "Migration is on track.",
+		ParentID:   dm.ID,
+	})
+	if err != nil {
+		t.Fatalf("agent reply to human: %v", err)
+	}
+	if len(reply.Deliveries) != 0 {
+		t.Fatalf("expected no agent deliveries for human-targeted reply, got %d", len(reply.Deliveries))
+	}
+
+	// Human and author can read it; an unrelated agent cannot.
+	for _, a := range []domain.Actor{humanActor(), agentActor(alice)} {
+		if _, err := hub.GetMessage(ctx, a, team.ID, reply.ID); err != nil {
+			t.Fatalf("expected actor %s to read human-targeted reply, got %v", a.Name, err)
+		}
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(bob), team.ID, reply.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for bob reading human-targeted reply, got %v", err)
+	}
+	bobMsgs, err := hub.ListMessages(ctx, agentActor(bob), team.ID, service.ListMessagesInput{Limit: 50})
+	if err != nil {
+		t.Fatalf("bob list messages: %v", err)
+	}
+	for _, m := range bobMsgs {
+		if m.ID == reply.ID || m.ID == dm.ID {
+			t.Fatalf("bob should not see private human<->alice conversation, saw %s", m.ID)
+		}
+	}
+
+	// Humans cannot target themselves through target_type=human.
+	if _, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetHuman,
+		Body:       "self note",
+	}); !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("expected ErrBadRequest for human using target_type=human, got %v", err)
+	}
+}
+
 func TestDirectMessagePrivateVisibility(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "visibility.db")
@@ -1179,6 +1244,3 @@ func TestFIFOToggleChangesRequestedAndRequeue(t *testing.T) {
 		t.Fatalf("expected requeued m1 (v3) at head of FIFO, got %+v", gotRequeued)
 	}
 }
-
-
-

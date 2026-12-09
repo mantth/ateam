@@ -46,7 +46,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate.",
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message).",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -243,7 +243,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	// 3. send_message
 	type sendMessageArgs struct {
 		TeamID         string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
-		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, or team"`
+		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, team, or human (use human to reply privately to the Human Commander)"`
 		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
 		Project        string   `json:"project,omitempty" jsonschema:"Target project identifier (e.g. repo or workspace name) to scope FIFO ordering and prevent cross-project misconsumption"`
@@ -257,7 +257,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "send_message",
-		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, or the entire team, optionally attaching uploaded file IDs.",
+		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, or the entire team, optionally attaching uploaded file IDs. Use target_type=human to reply privately to the Human Commander.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in sendMessageArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)

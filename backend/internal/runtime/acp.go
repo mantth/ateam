@@ -455,7 +455,7 @@ func (a *ACPAdapter) acquireSession(
 	var systemPromptVal any
 	if initResp.AgentCapabilities.SupportsSystemPrompt() {
 		systemPromptVal = fmt.Sprintf(
-			"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates.",
+			"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply privately to the Human Commander, call send_message with target_type=human.",
 			req.Agent.Name, req.Agent.Role,
 		)
 	}

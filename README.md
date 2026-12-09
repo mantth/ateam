@@ -23,8 +23,9 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
    - **IDE MCP 配置一键写入**：支持自动检测并一键写入 **Cursor**、**Windsurf**、**Claude Desktop** 的本地 MCP 配置文件（自动备份原文件并保留其他 MCP Server）。
    - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 ATeam 后端。
-3. **实时聊天室主视图 + 渐进式加载**
+3. **实时聊天室主视图 + 成员私聊 + 渐进式加载**
    - 本地与远程模式共用三段式全高**聊天室主视图**：支持 `@` 成员自动补全、引用回复（自动串联 `parent_id`）、附件预览/下载、以及本地 Agent 执行时的实时「正在处理中」动态气泡。
+   - 侧边栏「协作消息」可展开为**聊天室**与**每个 Agent 的私聊频道**；私聊消息仅人类指挥官与目标成员可见，Agent 可通过 `target_type=human` 私聊回复指挥官。
    - 基于 `before_seq` 游标实现向上滚动**渐进式历史加载**（默认 30 条/页，可在设置中调整），自动保持滚动位置不跳动；支持浅色与中性纯黑 Obsidian 暗色主题、自定义发送快捷键（`Enter` / `Ctrl+Enter`）与指挥官显示名称（`X-Actor-Name`）。
 4. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。

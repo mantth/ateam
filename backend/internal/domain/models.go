@@ -119,6 +119,9 @@ const (
 	TargetAgent = "agent"
 	TargetRole  = "role"
 	TargetTeam  = "team"
+	// TargetHuman addresses the Human Commander directly. It is used by agents to
+	// reply privately; such messages are visible to the human and the sender only.
+	TargetHuman = "human"
 )
 
 // Message kinds.

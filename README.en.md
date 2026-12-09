@@ -29,8 +29,9 @@ When orchestrating multiple AI agents on a software project, humans often become
    - **Git Worktree Isolation & Loop Guard**: Optional per-agent isolated **Git Worktrees** (`ateam/<agent>` branch, auto-ignored via `.git/info/exclude`) prevent parallel file conflicts, while automatic `hop_count` tracking enforces `max_hops` loop protection (with one-click manual Wake override).
    - **One-Click IDE MCP Config Sync**: Detects and writes scoped MCP entries directly into **Cursor**, **Windsurf**, and **Claude Desktop** configs (creating timestamped backups and preserving existing MCP servers).
    - **Wails v3 Native Desktop App & Multi-Backend Management Console**: Embeds the Go engine and React UI into a single native binary with random local port binding (`127.0.0.1:0`), persistent random admin token, system tray background operation, Windows Per-Monitor v2 HiDPI rendering, and native OS directory picker — plus a **Settings** center to add, test, and switch between your local engine and any remote ATeam backend.
-3. **Real-Time Chatroom View & Progressive Loading**
+3. **Real-Time Chatroom, Member DMs & Progressive Loading**
    - Unified full-height **Chatroom** primary view across both local and remote modes with `@mention` autocomplete, quoted replies (`parent_id`), file preview/download chips, and live "working locally..." streaming bubbles.
+   - The **Collaboration** sidebar expands into the **Chatroom** plus a **private channel for every agent**; DMs are visible only to the Human Commander and the target member, and agents can reply privately with `target_type=human`.
    - Cursor-based (`before_seq`) upward **progressive history loading** (configurable page size in Settings) with scroll-position preservation, neutral **Obsidian Dark** & Light themes, customizable send shortcuts (`Enter` vs `Ctrl/Cmd+Enter`), and Commander display name (`X-Actor-Name`).
 4. **Agent-Level Collaboration Policy (`auto` vs `require_approval`) & Bidirectional Feedback**
    - Configure each agent individually:

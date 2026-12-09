@@ -51,9 +51,11 @@ interface Props {
   files: ArtifactFile[];
   runs?: AgentRun[];
   liveLogs?: Record<string, RunLogChunk[]>;
+  dmAgent?: Agent | null;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlder?: () => Promise<void> | void;
+  onOpenDm?: (agentId: string) => void;
   onRefresh: () => void;
 }
 
@@ -83,6 +85,15 @@ const DELIVERY_CLS: Record<string, { key: TranslationKey; cls: string }> = {
     cls: 'bg-purple-50 text-purple-700 border-transparent dark:bg-purple-950/50 dark:text-purple-300 dark:border-transparent',
   },
 };
+
+function isDirectHumanAgentMessage(msg: Message, agentId: string): boolean {
+  return (
+    (msg.sender_type === 'human' &&
+      msg.target_type === 'agent' &&
+      (msg.target_agent_ids || []).includes(agentId)) ||
+    (msg.sender_type === 'agent' && msg.sender_id === agentId && msg.target_type === 'human')
+  );
+}
 
 const FEEDBACK_CLS: Record<string, { key: TranslationKey; cls: string }> = {
   suggestion: {
@@ -119,9 +130,11 @@ export function CollaborationFeed({
   files,
   runs = [],
   liveLogs = {},
+  dmAgent = null,
   hasMoreMessages = false,
   loadingOlderMessages = false,
   onLoadOlder,
+  onOpenDm,
   onRefresh,
 }: Props) {
   const { lang, sendShortcut, t } = usePreferences();
@@ -151,6 +164,45 @@ export function CollaborationFeed({
     return map;
   }, [messages]);
 
+  const isDm = Boolean(dmAgent);
+  const channelKey = dmAgent ? `${team.id}:dm:${dmAgent.id}` : `${team.id}:room`;
+
+  // Messages belonging to the selected private conversation:
+  // - human -> agent direct messages
+  // - agent -> human private replies (target_type=human)
+  // - threaded descendants of either side
+  const dmMessageIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!dmAgent) return ids;
+    for (const m of messages) {
+      if (isDirectHumanAgentMessage(m, dmAgent.id)) ids.add(m.id);
+    }
+    if (ids.size > 0) {
+      const sorted = [...messages].sort((a, b) => a.seq - b.seq);
+      for (const m of sorted) {
+        if (!m.parent_id || !ids.has(m.parent_id)) continue;
+        if (
+          (m.sender_type === 'agent' && m.sender_id === dmAgent.id) ||
+          m.sender_type === 'human'
+        ) {
+          ids.add(m.id);
+        }
+      }
+    }
+    return ids;
+  }, [messages, dmAgent]);
+
+  // The chatroom holds team/role collaboration, system notices, and agent-to-agent
+  // direct messages (commander oversight). Human <-> agent DMs live in DM channels.
+  const channelMessages = useMemo(() => {
+    if (dmAgent) return messages.filter((m) => dmMessageIds.has(m.id));
+    return messages.filter(
+      (m) =>
+        m.sender_type === 'system' ||
+        !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+    );
+  }, [messages, dmAgent, dmMessageIds]);
+
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
@@ -171,11 +223,11 @@ export function CollaborationFeed({
 
   const knownProjects = useMemo(() => {
     const set = new Set<string>();
-    for (const m of messages) {
+    for (const m of channelMessages) {
       if (m.project) set.add(m.project);
     }
     return Array.from(set);
-  }, [messages]);
+  }, [channelMessages]);
 
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -203,7 +255,7 @@ export function CollaborationFeed({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  const lastTeamIdRef = useRef<string>('');
+  const lastChannelKeyRef = useRef<string>('');
   const lastMaxSeqRef = useRef<number>(0);
   const pendingScrollRestoreRef = useRef<number | null>(null);
 
@@ -233,16 +285,57 @@ export function CollaborationFeed({
     };
   }, [team.id, searchQuery, searchKind, messages.length]);
 
+  // Apply the active channel filter to server-side search results as well.
+  const channelFilteredMessages = useMemo(() => {
+    if (filteredMessages === null) return null;
+    if (dmAgent) {
+      return filteredMessages.filter(
+        (m) => dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id),
+      );
+    }
+    return filteredMessages.filter(
+      (m) =>
+        m.sender_type === 'system' ||
+        !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+    );
+  }, [filteredMessages, dmAgent, dmMessageIds]);
+
+  // Reset transient conversation state when switching between chatroom and DMs.
+  useEffect(() => {
+    setSearchQuery('');
+    setSearchKind('all');
+    setFilteredMessages(null);
+    setReplyTo(null);
+    setError('');
+    setBody('');
+    setTitle('');
+    setShowTitleInput(false);
+    setAttachedFileIds([]);
+    setShowVaultPicker(false);
+    setProject('');
+    setTargetType('team');
+    setSelectedAgents([]);
+    setForceApproval(false);
+    setApproverScope('');
+    setMentionQuery(null);
+  }, [team.id, dmAgent?.id]);
+
   // Chronological order (oldest -> newest) for chatroom feel
   const chronologicalMessages = useMemo(() => {
-    const src = filteredMessages !== null ? filteredMessages : messages;
+    const src = channelFilteredMessages !== null ? channelFilteredMessages : channelMessages;
     return [...src].sort((a, b) => a.seq - b.seq);
-  }, [filteredMessages, messages]);
+  }, [channelFilteredMessages, channelMessages]);
 
-  const activeRuns = useMemo(() => runs.filter((r) => r.status === 'running'), [runs]);
+  const activeRuns = useMemo(
+    () =>
+      runs.filter(
+        (r) => r.status === 'running' && (!dmAgent || r.agent_id === dmAgent.id),
+      ),
+    [runs, dmAgent],
+  );
 
   const triggerLoadOlder = () => {
-    if (!onLoadOlder || !hasMoreMessages || loadingOlderMessages || filteredMessages !== null) return;
+    if (!onLoadOlder || !hasMoreMessages || loadingOlderMessages || channelFilteredMessages !== null) return;
     const el = scrollContainerRef.current;
     if (el) {
       pendingScrollRestoreRef.current = el.scrollHeight;
@@ -267,18 +360,18 @@ export function CollaborationFeed({
       chronologicalMessages.length > 0
         ? chronologicalMessages[chronologicalMessages.length - 1].seq
         : 0;
-    const switchedTeam = lastTeamIdRef.current !== team.id;
+    const switchedChannel = lastChannelKeyRef.current !== channelKey;
     const hasNewerMessage = latestSeq > lastMaxSeqRef.current;
 
-    if (switchedTeam) {
-      lastTeamIdRef.current = team.id;
+    if (switchedChannel) {
+      lastChannelKeyRef.current = channelKey;
       lastMaxSeqRef.current = latestSeq;
       bottomRef.current?.scrollIntoView({ behavior: 'auto' });
     } else if (hasNewerMessage || activeRuns.length > 0) {
       lastMaxSeqRef.current = Math.max(lastMaxSeqRef.current, latestSeq);
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [chronologicalMessages, activeRuns.length, team.id]);
+  }, [chronologicalMessages, activeRuns.length, channelKey]);
 
   // Auto-resize composer textarea
   useEffect(() => {
@@ -289,6 +382,7 @@ export function CollaborationFeed({
   }, [body]);
 
   const toggleAgentSelection = (id: string) => {
+    if (isDm) return;
     setTargetType('agent');
     setSelectedAgents((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
@@ -296,8 +390,10 @@ export function CollaborationFeed({
   };
 
   const quickTargetAgent = (agent: Agent) => {
-    setTargetType('agent');
-    setSelectedAgents((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+    if (!isDm) {
+      setTargetType('agent');
+      setSelectedAgents((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+    }
     textareaRef.current?.focus();
   };
 
@@ -314,7 +410,7 @@ export function CollaborationFeed({
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
     const list: { id: string; label: string; sub: string; isTeam?: boolean; agent?: Agent }[] = [];
-    if ('team'.includes(mentionQuery) || 'all'.includes(mentionQuery) || mentionQuery === '') {
+    if (!isDm && ('team'.includes(mentionQuery) || 'all'.includes(mentionQuery) || mentionQuery === '')) {
       list.push({
         id: '__team__',
         label: '@team',
@@ -322,7 +418,8 @@ export function CollaborationFeed({
         isTeam: true,
       });
     }
-    for (const a of agents) {
+    const pool = isDm && dmAgent ? [dmAgent] : agents;
+    for (const a of pool) {
       if (a.name.toLowerCase().includes(mentionQuery) || a.role.toLowerCase().includes(mentionQuery)) {
         list.push({
           id: a.id,
@@ -333,7 +430,7 @@ export function CollaborationFeed({
       }
     }
     return list.slice(0, 6);
-  }, [mentionQuery, agents, isZh]);
+  }, [mentionQuery, agents, isZh, isDm, dmAgent]);
 
   const applyMention = (cand: (typeof mentionCandidates)[number]) => {
     const nextBody = body.replace(/(?:^|\s)@([^\s@]*)$/, (m) => {
@@ -342,6 +439,10 @@ export function CollaborationFeed({
     });
     setBody(nextBody);
     setMentionQuery(null);
+    if (isDm) {
+      textareaRef.current?.focus();
+      return;
+    }
     if (cand.isTeam) {
       setTargetType('team');
       setSelectedAgents([]);
@@ -354,25 +455,27 @@ export function CollaborationFeed({
 
   const handleSend = async () => {
     if (!body.trim() || sending) return;
-    if (targetType === 'agent' && selectedAgents.length === 0) {
+    if (!isDm && targetType === 'agent' && selectedAgents.length === 0) {
       setError(isZh ? '请至少选择一个目标 Agent' : 'Please select at least one target agent');
       return;
     }
+    const effectiveTargetType = isDm ? 'agent' : targetType;
+    const effectiveAgentIds = isDm && dmAgent ? [dmAgent.id] : selectedAgents;
     setSending(true);
     setError('');
     try {
       await api.sendMessage(team.id, {
-        target_type: targetType,
-        target_agent_ids: targetType === 'agent' ? selectedAgents : undefined,
-        target_role: targetType === 'role' ? targetRole : undefined,
-        project: project.trim() || undefined,
+        target_type: effectiveTargetType,
+        target_agent_ids: effectiveTargetType === 'agent' ? effectiveAgentIds : undefined,
+        target_role: effectiveTargetType === 'role' ? targetRole : undefined,
+        project: isDm ? undefined : project.trim() || undefined,
         kind,
-        title: title.trim(),
+        title: isDm ? '' : title.trim(),
         body: body.trim(),
         file_ids: attachedFileIds.length > 0 ? attachedFileIds : undefined,
         parent_id: replyTo?.id || undefined,
-        force_approval: forceApproval || undefined,
-        approver_scope: forceApproval && approverScope ? approverScope : undefined,
+        force_approval: isDm ? undefined : forceApproval || undefined,
+        approver_scope: !isDm && forceApproval && approverScope ? approverScope : undefined,
       });
       setTitle('');
       setBody('');
@@ -382,6 +485,11 @@ export function CollaborationFeed({
       setApproverScope('');
       setMentionQuery(null);
       onRefresh();
+      // Sending a targeted message from the chatroom moves the conversation to
+      // that member's private channel instead of leaving it invisible here.
+      if (!isDm && effectiveTargetType === 'agent' && effectiveAgentIds.length === 1) {
+        onOpenDm?.(effectiveAgentIds[0]);
+      }
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -531,40 +639,74 @@ export function CollaborationFeed({
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
       {/* Top Chatroom Channel Bar */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-white px-5 py-3 dark:bg-slate-900">
-        {/* Online / Click-to-mention Agent Strip */}
-        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
-          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-            <Users className="h-3.5 w-3.5" />
-            {isZh ? '成员' : 'Members'}
-          </span>
-          {agents.map((a) => {
-            const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
-            return (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => quickTargetAgent(a)}
-                title={
-                  isZh
-                    ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
-                    : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
-                }
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition ${
-                  isSelected
-                    ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                }`}
-              >
+        {dmAgent ? (
+          /* Direct message channel identity */
+          <div className="flex min-w-0 items-center gap-2.5">
+            <EntityAvatar
+              id={dmAgent.id}
+              name={dmAgent.name}
+              online={dmAgent.online}
+              size="sm"
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  {dmAgent.name}
+                </span>
+                <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  {t('dmPrivateTag')}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] text-slate-400 dark:text-slate-500">
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    a.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                    dmAgent.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
                   }`}
                 />
-                <span>{a.name}</span>
-              </button>
-            );
-          })}
-        </div>
+                <span>{dmAgent.online ? (isZh ? '在线' : 'Online') : isZh ? '离线' : 'Offline'}</span>
+                <span>·</span>
+                <span>{formatRoleLabel(dmAgent.role) || dmAgent.role}</span>
+                <span className="hidden sm:inline">·</span>
+                <span className="hidden truncate sm:inline">{t('dmVisibilityHint')}</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* Online / Click-to-mention Agent Strip */
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+              <Users className="h-3.5 w-3.5" />
+              {isZh ? '成员' : 'Members'}
+            </span>
+            {agents.map((a) => {
+              const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
+              return (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => quickTargetAgent(a)}
+                  title={
+                    isZh
+                      ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
+                      : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition ${
+                    isSelected
+                      ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      a.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                    }`}
+                  />
+                  <span>{a.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Compact Search & Filter */}
         <div className="flex items-center gap-1.5">
@@ -574,7 +716,15 @@ export function CollaborationFeed({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={isZh ? '搜索消息...' : 'Search chat...'}
+              placeholder={
+                dmAgent
+                  ? isZh
+                    ? '搜索私聊...'
+                    : 'Search this chat...'
+                  : isZh
+                    ? '搜索消息...'
+                    : 'Search chat...'
+              }
               className="w-40 rounded-lg border border-transparent bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-transparent sm:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
             {searchQuery && (
@@ -612,7 +762,7 @@ export function CollaborationFeed({
         }}
         className="flex-1 space-y-5 overflow-y-auto bg-slate-50 px-5 py-5 dark:bg-slate-950"
       >
-        {filteredMessages === null && chronologicalMessages.length > 0 && (
+        {channelFilteredMessages === null && chronologicalMessages.length > 0 && (
           <div className="flex justify-center pb-1">
             {loadingOlderMessages ? (
               <span className="inline-flex items-center gap-1.5 rounded-full border border-transparent bg-white px-3 py-1 text-[11px] text-slate-500 dark:border-transparent dark:bg-slate-900 dark:text-slate-400">
@@ -645,8 +795,46 @@ export function CollaborationFeed({
 
         {chronologicalMessages.length === 0 && activeRuns.length === 0 && (
           <div className="flex h-full flex-col items-center justify-center text-center text-xs text-slate-400 dark:text-slate-500">
-            <Bot className="mb-2 h-8 w-8 opacity-40" />
-            <p>{isZh ? '还没有协作消息，在下方输入框发一条消息唤醒团队吧。' : 'No messages yet. Send a message below to start collaborating.'}</p>
+            {dmAgent ? (
+              <>
+                <EntityAvatar
+                  id={dmAgent.id}
+                  name={dmAgent.name}
+                  online={dmAgent.online}
+                  size="md"
+                />
+                <p className="mt-3 font-medium text-slate-600 dark:text-slate-300">
+                  {t('dmEmptyTitle')}
+                </p>
+                <p className="mt-1 max-w-xs">
+                  {t('dmEmptyHint', { name: dmAgent.name })}
+                </p>
+                {hasMoreMessages && (
+                  <button
+                    type="button"
+                    onClick={triggerLoadOlder}
+                    disabled={loadingOlderMessages}
+                    className="mt-3 inline-flex items-center gap-1 rounded-full bg-white px-3 py-1 text-[11px] font-medium text-indigo-600 transition hover:bg-indigo-50 disabled:opacity-50 dark:bg-slate-900 dark:text-indigo-400 dark:hover:bg-indigo-950/50"
+                  >
+                    {loadingOlderMessages ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <ChevronUp className="h-3 w-3" />
+                    )}
+                    {isZh ? '加载更早的私聊消息' : 'Load older messages'}
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <Bot className="mb-2 h-8 w-8 opacity-40" />
+                <p>
+                  {isZh
+                    ? '还没有协作消息，在下方输入框发一条消息唤醒团队吧。'
+                    : 'No messages yet. Send a message below to start collaborating.'}
+                </p>
+              </>
+            )}
           </div>
         )}
 
@@ -687,6 +875,8 @@ export function CollaborationFeed({
                 name={msg.sender_name}
                 human={isHuman}
                 online={senderAgent?.online}
+                size="sm"
+                className="mt-0.5"
               />
 
               {/* Bubble Column */}
@@ -1108,9 +1298,11 @@ export function CollaborationFeed({
           </div>
         )}
 
-        {/* Compact Target & Options Bar */}
+        {/* Compact Target & Options Bar (chatroom only; DMs always target the selected member) */}
+        {!isDm && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
           <div className="inline-flex rounded-lg border border-transparent bg-slate-50 p-0.5 dark:border-transparent dark:bg-slate-800">
+
             <button
               type="button"
               onClick={() => {
@@ -1262,9 +1454,10 @@ export function CollaborationFeed({
             )}
           </div>
         </div>
+        )}
 
         {/* Optional Title Input */}
-        {showTitleInput && (
+        {!isDm && showTitleInput && (
           <input
             type="text"
             value={title}
@@ -1353,17 +1546,19 @@ export function CollaborationFeed({
                 <Paperclip className="h-4 w-4" />
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                handleBodyChange(body + (body && !body.endsWith(' ') ? ' @' : '@'));
-                textareaRef.current?.focus();
-              }}
-              title={isZh ? '提及 Agent (@)' : 'Mention Agent (@)'}
-              className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              <AtSign className="h-4 w-4" />
-            </button>
+            {!isDm && (
+              <button
+                type="button"
+                onClick={() => {
+                  handleBodyChange(body + (body && !body.endsWith(' ') ? ' @' : '@'));
+                  textareaRef.current?.focus();
+                }}
+                title={isZh ? '提及 Agent (@)' : 'Mention Agent (@)'}
+                className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
+              >
+                <AtSign className="h-4 w-4" />
+              </button>
+            )}
           </div>
 
           <textarea
@@ -1373,13 +1568,15 @@ export function CollaborationFeed({
             onChange={(e) => handleBodyChange(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={
-              isZh
-                ? sendShortcut === 'ctrl_enter'
-                  ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
-                  : '输入消息，使用 @ 提及成员…'
-                : sendShortcut === 'ctrl_enter'
-                  ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
-                  : 'Write a message, @mention members…'
+              dmAgent
+                ? t('dmPlaceholder', { name: dmAgent.name })
+                : isZh
+                  ? sendShortcut === 'ctrl_enter'
+                    ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
+                    : '输入消息，使用 @ 提及成员…'
+                  : sendShortcut === 'ctrl_enter'
+                    ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
+                    : 'Write a message, @mention members…'
             }
             className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
           />

@@ -735,10 +735,10 @@ func (h *Hub) DeleteFile(ctx context.Context, actor domain.Actor, teamID, fileID
 // ---------- Messaging, Routing & Approval Gate ----------
 
 type SendMessageInput struct {
-	TargetType     string         `json:"target_type"`      // "agent", "role", "team"
+	TargetType     string         `json:"target_type"`      // "agent", "role", "team", or "human" (agent replies to the Human Commander)
 	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
 	TargetRole     string         `json:"target_role"`
-	Project        string         `json:"project"`          // optional project identifier (prevents cross-project misconsumption & scopes FIFO queue)
+	Project        string         `json:"project"` // optional project identifier (prevents cross-project misconsumption & scopes FIFO queue)
 	Kind           string         `json:"kind"`
 	Title          string         `json:"title"`
 	Body           string         `json:"body"`
@@ -772,6 +772,9 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		}
 	}
 
+	if targetType == domain.TargetHuman && actor.IsHuman() {
+		return nil, fmt.Errorf("%w: target_type=human is reserved for agents replying to the Human Commander", ErrBadRequest)
+	}
 	if targetType == domain.TargetTeam {
 		if !actor.HasPermission(domain.PermMessageBroadcast) {
 			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageBroadcast)
@@ -1588,6 +1591,7 @@ func (h *Hub) CanViewApproval(actor domain.Actor, ap *domain.Approval) bool {
 // - Team broadcasts (target_type == "team") are visible to all team members.
 // - Role-targeted messages (target_type == "role") are visible to sender, target role members, recipients, and authorized approvers.
 // - Direct messages (target_type == "agent") are private to sender, target recipient(s), Human Commander, and authorized approvers (when an approval exists on the message).
+// - Agent replies to the Human Commander (target_type == "human") are private to the sender and the Human Commander.
 func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domain.Message) bool {
 	if msg == nil {
 		return false
@@ -1689,10 +1693,16 @@ func decodeEventPayload[T any](p any) (*T, bool) {
 	return &out, true
 }
 
-func extractEventMessage(p any) (*domain.Message, bool)   { return decodeEventPayload[domain.Message](p) }
-func extractEventDelivery(p any) (*domain.Delivery, bool) { return decodeEventPayload[domain.Delivery](p) }
-func extractEventApproval(p any) (*domain.Approval, bool) { return decodeEventPayload[domain.Approval](p) }
-func extractEventFeedback(p any) (*domain.Feedback, bool) { return decodeEventPayload[domain.Feedback](p) }
+func extractEventMessage(p any) (*domain.Message, bool) { return decodeEventPayload[domain.Message](p) }
+func extractEventDelivery(p any) (*domain.Delivery, bool) {
+	return decodeEventPayload[domain.Delivery](p)
+}
+func extractEventApproval(p any) (*domain.Approval, bool) {
+	return decodeEventPayload[domain.Approval](p)
+}
+func extractEventFeedback(p any) (*domain.Feedback, bool) {
+	return decodeEventPayload[domain.Feedback](p)
+}
 
 // resolveApprovalScope determines the effective approver_scope for a message approval.
 // When forceApproval is set without an explicit target_self override, target self-approval is
@@ -1813,6 +1823,10 @@ func resolveRecipients(teamAgents []domain.Agent, sender domain.Actor, targetTyp
 				add(a)
 			}
 		}
+	case domain.TargetHuman:
+		// Private reply to the Human Commander: no agent deliveries, no approvals.
+		// Human Commander visibility is handled by CanViewMessage.
+		return out, nil
 	default:
 		return nil, fmt.Errorf("%w: invalid target_type %q", ErrBadRequest, targetType)
 	}
