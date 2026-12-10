@@ -106,6 +106,62 @@ func (s *Server) handleDeleteTeam(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// ---------- Projects ----------
+
+func (s *Server) handleListProjects(c *gin.Context) {
+	projects, err := s.hub.ListProjects(c.Request.Context(), actorFromGin(c), c.Param("teamID"))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"projects": projects})
+}
+
+func (s *Server) handleGetProject(c *gin.Context) {
+	project, err := s.hub.GetProject(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("projectID"))
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, project)
+}
+
+func (s *Server) handleCreateProject(c *gin.Context) {
+	var in service.CreateProjectInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	project, err := s.hub.CreateProject(c.Request.Context(), actorFromGin(c), c.Param("teamID"), in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, project)
+}
+
+func (s *Server) handleUpdateProject(c *gin.Context) {
+	var in service.UpdateProjectInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	project, err := s.hub.UpdateProject(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("projectID"), in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, project)
+}
+
+func (s *Server) handleDeleteProject(c *gin.Context) {
+	if err := s.hub.DeleteProject(c.Request.Context(), actorFromGin(c), c.Param("teamID"), c.Param("projectID")); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // ---------- Team Custom Roles ----------
 
 func (s *Server) handleListTeamRoles(c *gin.Context) {

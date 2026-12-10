@@ -24,6 +24,7 @@ import {
   AtSign,
   Users,
   ShieldAlert,
+  FolderKanban,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -34,6 +35,7 @@ import {
   type ChatGroup,
   type Delivery,
   type Message,
+  type Project,
   type RunLogChunk,
   type Team,
   type TeamRole,
@@ -57,6 +59,9 @@ interface Props {
   liveLogs?: Record<string, RunLogChunk[]>;
   dmAgent?: Agent | null;
   group?: ChatGroup | null;
+  projects?: Project[];
+  activeProject?: Project | null;
+  onSelectProject?: (project: Project) => void;
   hasMoreMessages?: boolean;
   loadingOlderMessages?: boolean;
   onLoadOlder?: () => Promise<void> | void;
@@ -138,6 +143,9 @@ export function CollaborationFeed({
   liveLogs = {},
   dmAgent = null,
   group = null,
+  projects = [],
+  activeProject = null,
+  onSelectProject,
   hasMoreMessages = false,
   loadingOlderMessages = false,
   onLoadOlder,
@@ -166,6 +174,16 @@ export function CollaborationFeed({
     for (const a of agents) map.set(a.id, a);
     return map;
   }, [agents]);
+  const activeProjectKey = activeProject?.key || '';
+  const projectNameByKey = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const project of projects) map.set(project.key, project.name);
+    return map;
+  }, [projects]);
+  const projectAgents = useMemo(
+    () => (activeProjectKey ? agents.filter((a) => a.project === activeProjectKey) : agents),
+    [agents, activeProjectKey],
+  );
 
   const messageById = useMemo(() => {
     const map = new Map<string, Message>();
@@ -231,17 +249,23 @@ export function CollaborationFeed({
   // The chatroom holds team/role collaboration, system notices, and agent-to-agent
   // direct messages (commander oversight). Human <-> agent DMs live in DM channels.
   const channelMessages = useMemo(() => {
+    const inProject = (m: Message) => !activeProjectKey || m.project === activeProjectKey;
     if (group) {
-      return messages.filter((m) => m.group_id === group.id || m.sender_type === 'system' && !m.group_id);
+      return messages.filter(
+        (m) =>
+          inProject(m) &&
+          (m.group_id === group.id || (m.sender_type === 'system' && !m.group_id)),
+      );
     }
-    if (dmAgent) return messages.filter((m) => dmMessageIds.has(m.id));
+    if (dmAgent) return messages.filter((m) => inProject(m) && dmMessageIds.has(m.id));
     return messages.filter(
       (m) =>
+        inProject(m) &&
         !m.group_id &&
         (m.sender_type === 'system' ||
           !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [messages, dmAgent, dmMessageIds, group]);
+  }, [messages, dmAgent, dmMessageIds, group, activeProjectKey]);
 
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
@@ -250,7 +274,6 @@ export function CollaborationFeed({
   const [memberQuery, setMemberQuery] = useState('');
   const [targetRole, setTargetRole] = useState('developer');
   const [kind, setKind] = useState('task');
-  const [project, setProject] = useState('');
   const [title, setTitle] = useState('');
   const [showTitleInput, setShowTitleInput] = useState(false);
   const [body, setBody] = useState('');
@@ -273,14 +296,6 @@ export function CollaborationFeed({
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [memberPickerOpen]);
-
-  const knownProjects = useMemo(() => {
-    const set = new Set<string>();
-    for (const m of channelMessages) {
-      if (m.project) set.add(m.project);
-    }
-    return Array.from(set);
-  }, [channelMessages]);
 
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -330,6 +345,7 @@ export function CollaborationFeed({
           kind: searchKind,
           limit: 100,
           group_id: group?.id,
+          project: activeProjectKey || undefined,
         });
         if (!cancelled) setFilteredMessages(res);
       } catch (err) {
@@ -342,26 +358,28 @@ export function CollaborationFeed({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [team.id, searchQuery, searchKind, messages.length, group?.id]);
+  }, [team.id, searchQuery, searchKind, messages.length, group?.id, activeProjectKey]);
 
   // Apply the active channel filter to server-side search results as well.
   const channelFilteredMessages = useMemo(() => {
     if (filteredMessages === null) return null;
+    const inProject = (m: Message) => !activeProjectKey || m.project === activeProjectKey;
     if (group) {
-      return filteredMessages.filter((m) => m.group_id === group.id);
+      return filteredMessages.filter((m) => inProject(m) && m.group_id === group.id);
     }
     if (dmAgent) {
       return filteredMessages.filter(
-        (m) => dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id),
+        (m) => inProject(m) && (dmMessageIds.has(m.id) || isDirectHumanAgentMessage(m, dmAgent.id)),
       );
     }
     return filteredMessages.filter(
       (m) =>
+        inProject(m) &&
         !m.group_id &&
         (m.sender_type === 'system' ||
           !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
     );
-  }, [filteredMessages, dmAgent, dmMessageIds, group]);
+  }, [filteredMessages, dmAgent, dmMessageIds, group, activeProjectKey]);
 
   // Reset transient conversation state when switching between chatroom and DMs.
   useEffect(() => {
@@ -375,13 +393,17 @@ export function CollaborationFeed({
     setShowTitleInput(false);
     setAttachedFileIds([]);
     setShowVaultPicker(false);
-    setProject('');
     setTargetType('team');
     setSelectedAgents([]);
     setForceApproval(false);
     setApproverScope('');
     setMentionQuery(null);
   }, [team.id, dmAgent?.id, group?.id]);
+
+  useEffect(() => {
+    if (!activeProjectKey) return;
+    setSelectedAgents((prev) => prev.filter((id) => agentById.get(id)?.project === activeProjectKey));
+  }, [activeProjectKey, agentById]);
 
   // Chronological order (oldest -> newest) for chatroom feel
   const chronologicalMessages = useMemo(() => {
@@ -480,11 +502,11 @@ export function CollaborationFeed({
       list.push({
         id: '__team__',
         label: '@team',
-        sub: isZh ? '全团队广播' : 'Broadcast to team',
+        sub: isZh ? '项目广播' : 'Broadcast to project',
         isTeam: true,
       });
     }
-    const pool = isDm && dmAgent ? [dmAgent] : isGroup ? groupMemberAgents : agents;
+    const pool = isDm && dmAgent ? [dmAgent] : isGroup ? groupMemberAgents : projectAgents;
     for (const a of pool) {
       if (a.name.toLowerCase().includes(mentionQuery) || a.role.toLowerCase().includes(mentionQuery)) {
         list.push({
@@ -539,7 +561,7 @@ export function CollaborationFeed({
         target_agent_ids: effectiveTargetType === 'agent' ? effectiveAgentIds : undefined,
         target_role: effectiveTargetType === 'role' ? targetRole : undefined,
         group_id: isGroup && group ? group.id : undefined,
-        project: isDm ? undefined : project.trim() || undefined,
+        project: activeProject?.key,
         kind,
         title: isDm ? '' : title.trim(),
         body: body.trim(),
@@ -682,13 +704,13 @@ export function CollaborationFeed({
 
   const memberQueryNormalized = memberQuery.trim().toLowerCase();
   const memberMatches = memberQueryNormalized
-    ? agents.filter(
+    ? projectAgents.filter(
         (a) =>
           a.name.toLowerCase().includes(memberQueryNormalized) ||
           a.role.toLowerCase().includes(memberQueryNormalized) ||
           formatRoleLabel(a.role).toLowerCase().includes(memberQueryNormalized),
       )
-    : agents;
+    : projectAgents;
 
   const formatKindLabel = (k?: string) => {
     if (!k) return '';
@@ -1082,7 +1104,7 @@ export function CollaborationFeed({
                   )}
                   {msg.project && (
                     <span className="rounded bg-emerald-50 px-1.5 py-0.2 text-[10px] font-medium text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                      {msg.project}
+                      {projectNameByKey.get(msg.project) || msg.project}
                     </span>
                   )}
                   <span className="text-[10px] opacity-65">
@@ -1555,7 +1577,7 @@ export function CollaborationFeed({
                   : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
               }`}
             >
-              {isZh ? '全团队' : 'Everyone'}
+              {isZh ? '全项目' : 'Project'}
             </button>
             <button
               type="button"
@@ -1728,21 +1750,25 @@ export function CollaborationFeed({
           )}
 
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <input
-              type="text"
-              list="ateam-project-list"
-              value={project}
-              onChange={(e) => setProject(e.target.value)}
-              placeholder={isZh ? '项目' : 'Project'}
-              title={isZh ? '指定所属项目，防止跨项目误消费并按项目串行排队' : 'Tag message with a project for scoped FIFO delivery'}
-              className="w-28 rounded-lg border border-transparent bg-slate-50 px-2 py-0.5 text-[11px] text-slate-700 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-            />
-            {knownProjects.length > 0 && (
-              <datalist id="ateam-project-list">
-                {knownProjects.map((p) => (
-                  <option key={p} value={p} />
-                ))}
-              </datalist>
+            {projects.length > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:border-transparent dark:bg-emerald-950/40 dark:text-emerald-300">
+                <FolderKanban className="h-3 w-3" />
+                <select
+                  value={activeProject?.key || ''}
+                  onChange={(event) => {
+                    const project = projects.find((p) => p.key === event.target.value);
+                    if (project) onSelectProject?.(project);
+                  }}
+                  title={t('projectSelectTip')}
+                  className="max-w-[9rem] bg-transparent font-medium outline-none"
+                >
+                  {projects.map((project) => (
+                    <option key={project.id} value={project.key}>
+                      {project.name}
+                    </option>
+                  ))}
+                </select>
+              </span>
             )}
 
             <select

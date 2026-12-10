@@ -36,7 +36,19 @@ func (s *Store) CreateTeam(ctx context.Context, t *domain.Team) error {
 			TeamID:  t.ID,
 			LastSeq: 0,
 		}
-		return tx.Create(&seq).Error
+		if err := tx.Create(&seq).Error; err != nil {
+			return err
+		}
+		now := t.CreatedAt.UTC()
+		project := ProjectModel{
+			ID:        "prj_" + shortID(),
+			TeamID:    t.ID,
+			Name:      "Default Project",
+			Key:       "default",
+			CreatedAt: now,
+			UpdatedAt: now,
+		}
+		return tx.Create(&project).Error
 	})
 }
 
@@ -367,6 +379,7 @@ func (s *Store) CreateAgent(ctx context.Context, a *domain.Agent) error {
 	m := AgentModel{
 		ID:               a.ID,
 		TeamID:           a.TeamID,
+		Project:          a.Project,
 		Name:             a.Name,
 		Role:             a.Role,
 		PermissionsJSON:  string(permsJSON),
@@ -421,6 +434,7 @@ func (s *Store) UpdateAgent(ctx context.Context, a *domain.Agent) error {
 		Updates(map[string]any{
 			"name":               a.Name,
 			"role":               a.Role,
+			"project":            a.Project,
 			"permissions_json":   string(permsJSON),
 			"description":        a.Description,
 			"approval_mode":      a.ApprovalMode,
@@ -810,6 +824,7 @@ type MessageFilter struct {
 	ParentID      string
 	ViewerAgentID string // when non-empty, pre-filters private DMs at SQL level for pagination accuracy
 	ViewerRole    string
+	ViewerProject string // when non-empty, hides team/role broadcasts from other projects
 }
 
 func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Message, error) {
@@ -839,6 +854,16 @@ func (s *Store) ListMessages(ctx context.Context, f MessageFilter) ([]domain.Mes
 			groupMemberSub,
 			approvalSub,
 		)
+		if proj := strings.TrimSpace(f.ViewerProject); proj != "" {
+			q = q.Where(
+				"project = ? OR project = '' OR (sender_type = ? AND sender_id = ?) OR (target_type = ? AND target_agent_ids_json LIKE ?) OR (group_id <> '' AND group_id IN (?)) OR id IN (?)",
+				proj,
+				domain.ActorAgent, f.ViewerAgentID,
+				domain.TargetAgent, quotedID,
+				groupMemberSub,
+				approvalSub,
+			)
+		}
 	}
 	if kw := strings.TrimSpace(strings.ToLower(f.Query)); kw != "" {
 		like := "%" + kw + "%"

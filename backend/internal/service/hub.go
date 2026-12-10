@@ -128,6 +128,279 @@ func (h *Hub) DeleteTeam(ctx context.Context, actor domain.Actor, teamID string)
 	return h.store.DeleteTeam(ctx, teamID)
 }
 
+// ---------- Projects ----------
+
+type CreateProjectInput struct {
+	Name        string `json:"name"`
+	Key         string `json:"key"`
+	Description string `json:"description"`
+	WorkingDir  string `json:"working_dir"`
+}
+
+type UpdateProjectInput struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	WorkingDir  *string `json:"working_dir"`
+}
+
+func (h *Hub) ListProjects(ctx context.Context, actor domain.Actor, teamID string) ([]domain.Project, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.ListProjects(ctx, teamID)
+}
+
+func (h *Hub) GetProject(ctx context.Context, actor domain.Actor, teamID, projectID string) (*domain.Project, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	return h.store.GetProject(ctx, teamID, projectID)
+}
+
+func (h *Hub) CreateProject(ctx context.Context, actor domain.Actor, teamID string, in CreateProjectInput) (*domain.Project, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermProjectManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermProjectManage)
+	}
+	if _, err := h.store.GetTeam(ctx, teamID); err != nil {
+		return nil, err
+	}
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return nil, fmt.Errorf("%w: project name is required", ErrBadRequest)
+	}
+	exists, err := h.store.ProjectNameExists(ctx, teamID, name, "")
+	if err != nil {
+		return nil, err
+	}
+	if exists {
+		return nil, fmt.Errorf("%w: a project named %q already exists", ErrConflict, name)
+	}
+	key, err := h.uniqueProjectKey(ctx, teamID, in.Key, name, "")
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UTC()
+	project := &domain.Project{
+		ID:          "prj_" + shortUUID(),
+		TeamID:      teamID,
+		Name:        name,
+		Key:         key,
+		Description: strings.TrimSpace(in.Description),
+		WorkingDir:  strings.TrimSpace(in.WorkingDir),
+		CreatedAt:   now,
+		UpdatedAt:   now,
+	}
+	if err := h.store.CreateProject(ctx, project); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	h.broker.Publish(domain.Event{Type: "project.created", TeamID: teamID, Payload: project})
+	return project, nil
+}
+
+func (h *Hub) UpdateProject(ctx context.Context, actor domain.Actor, teamID, projectID string, in UpdateProjectInput) (*domain.Project, error) {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return nil, err
+	}
+	if !actor.HasPermission(domain.PermProjectManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermProjectManage)
+	}
+	project, err := h.store.GetProject(ctx, teamID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: project name cannot be empty", ErrBadRequest)
+		}
+		exists, err := h.store.ProjectNameExists(ctx, teamID, name, project.ID)
+		if err != nil {
+			return nil, err
+		}
+		if exists {
+			return nil, fmt.Errorf("%w: a project named %q already exists", ErrConflict, name)
+		}
+		project.Name = name
+	}
+	if in.Description != nil {
+		project.Description = strings.TrimSpace(*in.Description)
+	}
+	if in.WorkingDir != nil {
+		project.WorkingDir = strings.TrimSpace(*in.WorkingDir)
+	}
+	project.UpdatedAt = time.Now().UTC()
+	if err := h.store.UpdateProject(ctx, project); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{Type: "project.updated", TeamID: teamID, Payload: project})
+	return project, nil
+}
+
+func (h *Hub) DeleteProject(ctx context.Context, actor domain.Actor, teamID, projectID string) error {
+	if err := h.AssertTeamAccess(actor, teamID); err != nil {
+		return err
+	}
+	if !actor.HasPermission(domain.PermProjectManage) {
+		return fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermProjectManage)
+	}
+	project, err := h.store.GetProject(ctx, teamID, projectID)
+	if err != nil {
+		return err
+	}
+	count, err := h.store.CountProjects(ctx, teamID)
+	if err != nil {
+		return err
+	}
+	if count <= 1 {
+		return fmt.Errorf("%w: a team must keep at least one project", ErrBadRequest)
+	}
+	messages, err := h.store.CountProjectMessages(ctx, teamID, project.Key)
+	if err != nil {
+		return err
+	}
+	if messages > 0 {
+		return fmt.Errorf("%w: project %q still has collaboration messages", ErrConflict, project.Name)
+	}
+	agents, err := h.store.CountProjectAgents(ctx, teamID, project.Key)
+	if err != nil {
+		return err
+	}
+	if agents > 0 {
+		return fmt.Errorf("%w: reassign %d agent(s) before deleting project %q", ErrConflict, agents, project.Name)
+	}
+	if err := h.store.DeleteProject(ctx, teamID, projectID); err != nil {
+		return err
+	}
+	h.broker.Publish(domain.Event{Type: "project.deleted", TeamID: teamID, Payload: map[string]string{"id": projectID}})
+	return nil
+}
+
+// defaultProjectKey returns the team's first project key. Teams are guaranteed
+// to have at least one project by Store.CreateTeam and the startup migration.
+func (h *Hub) defaultProjectKey(ctx context.Context, teamID string) (string, error) {
+	project, err := h.store.GetDefaultProject(ctx, teamID)
+	if err != nil {
+		return "", fmt.Errorf("%w: team %s has no project", ErrBadRequest, teamID)
+	}
+	return project.Key, nil
+}
+
+func (h *Hub) normalizeProjectRef(ctx context.Context, teamID, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return "", nil
+	}
+	project, err := h.store.GetProjectByRef(ctx, teamID, ref)
+	if err != nil {
+		return "", fmt.Errorf("%w: project %q not found in team", ErrBadRequest, ref)
+	}
+	return project.Key, nil
+}
+
+func (h *Hub) resolveAgentProject(ctx context.Context, teamID, ref string) (string, error) {
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		return h.defaultProjectKey(ctx, teamID)
+	}
+	project, err := h.store.GetProjectByRef(ctx, teamID, ref)
+	if err != nil {
+		return "", fmt.Errorf("%w: project %q not found in team", ErrBadRequest, ref)
+	}
+	return project.Key, nil
+}
+
+func (h *Hub) resolveSendProject(
+	ctx context.Context,
+	teamID string,
+	actor domain.Actor,
+	explicit string,
+	metadata map[string]any,
+	parent *domain.Message,
+) (*domain.Project, error) {
+	ref := strings.TrimSpace(explicit)
+	if ref == "" && metadata != nil {
+		if raw, ok := metadata["project"].(string); ok {
+			ref = strings.TrimSpace(raw)
+		}
+	}
+	if ref == "" && parent != nil {
+		ref = parent.Project
+	}
+	if ref == "" {
+		if !actor.IsHuman() {
+			home, err := h.agentHomeProject(ctx, teamID, actor)
+			if err != nil {
+				return nil, err
+			}
+			ref = home
+		} else {
+			defaultKey, err := h.defaultProjectKey(ctx, teamID)
+			if err != nil {
+				return nil, err
+			}
+			ref = defaultKey
+		}
+	}
+	project, err := h.store.GetProjectByRef(ctx, teamID, ref)
+	if err != nil {
+		return nil, fmt.Errorf("%w: project %q not found; create it in Projects first", ErrBadRequest, ref)
+	}
+	return project, nil
+}
+
+func (h *Hub) agentHomeProject(ctx context.Context, teamID string, actor domain.Actor) (string, error) {
+	if actor.Agent != nil && strings.TrimSpace(actor.Agent.Project) != "" {
+		return actor.Agent.Project, nil
+	}
+	if !actor.IsHuman() {
+		if agent, err := h.store.GetAgent(ctx, teamID, actor.ID); err == nil && strings.TrimSpace(agent.Project) != "" {
+			return agent.Project, nil
+		}
+	}
+	return h.defaultProjectKey(ctx, teamID)
+}
+
+func effectiveProject(project, defaultKey string) string {
+	if strings.TrimSpace(project) != "" {
+		return project
+	}
+	return defaultKey
+}
+
+func filterAgentsByProject(agents []domain.Agent, projectKey, defaultKey string) []domain.Agent {
+	out := make([]domain.Agent, 0, len(agents))
+	for _, agent := range agents {
+		if effectiveProject(agent.Project, defaultKey) == projectKey {
+			out = append(out, agent)
+		}
+	}
+	return out
+}
+
+func (h *Hub) uniqueProjectKey(ctx context.Context, teamID, requested, name, excludeID string) (string, error) {
+	key := domain.NormalizeProjectKey(requested)
+	if key == "" {
+		key = domain.NormalizeProjectKey(name)
+	}
+	if key == "" {
+		key = "project-" + shortUUID()[:6]
+	}
+	base := key
+	for suffix := 2; ; suffix++ {
+		exists, err := h.store.ProjectKeyExists(ctx, teamID, key, excludeID)
+		if err != nil {
+			return "", err
+		}
+		if !exists {
+			return key, nil
+		}
+		key = fmt.Sprintf("%s-%d", base, suffix)
+	}
+}
+
 // ---------- Team Custom Roles ----------
 
 type UpsertTeamRoleInput struct {
@@ -384,6 +657,7 @@ func (h *Hub) resolveGroupMembers(ctx context.Context, teamID string, keys []str
 
 type CreateAgentInput struct {
 	Name            string            `json:"name"`
+	Project         string            `json:"project"`
 	Role            string            `json:"role"`
 	Permissions     []string          `json:"permissions"`
 	Description     string            `json:"description"`
@@ -408,12 +682,19 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	if !actor.HasPermission(domain.PermAgentManage) {
 		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
 	}
+	if strings.TrimSpace(in.Project) != "" && !actor.HasPermission(domain.PermProjectManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermProjectManage)
+	}
 	if _, err := h.store.GetTeam(ctx, teamID); err != nil {
 		return nil, err
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return nil, fmt.Errorf("%w: agent name is required", ErrBadRequest)
+	}
+	projectKey, err := h.resolveAgentProject(ctx, teamID, in.Project)
+	if err != nil {
+		return nil, err
 	}
 	role := strings.TrimSpace(in.Role)
 	if role == "" {
@@ -461,6 +742,7 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 	a := &domain.Agent{
 		ID:              "agt_" + shortUUID(),
 		TeamID:          teamID,
+		Project:         projectKey,
 		Name:            name,
 		Role:            role,
 		Permissions:     perms,
@@ -490,6 +772,7 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 
 type UpdateAgentInput struct {
 	Name            *string           `json:"name"`
+	Project         *string           `json:"project"`
 	Role            *string           `json:"role"`
 	Permissions     []string          `json:"permissions"`
 	Description     *string           `json:"description"`
@@ -520,14 +803,25 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	isSelf := !actor.IsHuman() && actor.ID == existing.ID
 	if !actor.HasPermission(domain.PermAgentManage) {
 		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil ||
+			in.Project != nil ||
 			in.RuntimeType != nil || in.BinaryPath != nil || in.TerminalCommand != nil || in.WorkingDir != nil ||
 			in.WorktreeEnabled != nil || in.AutoDispatch != nil || in.ExtraArgs != nil || in.EnvOverrides != nil {
 			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
 		}
 	}
+	if in.Project != nil && !actor.HasPermission(domain.PermProjectManage) {
+		return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermProjectManage)
+	}
 
 	if in.Name != nil && strings.TrimSpace(*in.Name) != "" {
 		existing.Name = strings.TrimSpace(*in.Name)
+	}
+	if in.Project != nil {
+		projectKey, err := h.resolveAgentProject(ctx, teamID, *in.Project)
+		if err != nil {
+			return nil, err
+		}
+		existing.Project = projectKey
 	}
 	if in.Role != nil && strings.TrimSpace(*in.Role) != "" {
 		existing.Role = strings.TrimSpace(*in.Role)
@@ -937,7 +1231,7 @@ type SendMessageInput struct {
 	TargetAgentIDs []string       `json:"target_agent_ids"` // IDs or names within team
 	TargetRole     string         `json:"target_role"`
 	GroupID        string         `json:"group_id"`
-	Project        string         `json:"project"` // optional project identifier (prevents cross-project misconsumption & scopes FIFO queue)
+	Project        string         `json:"project"` // optional project ID, key, or name; defaults to the actor's home project
 	Kind           string         `json:"kind"`
 	Title          string         `json:"title"`
 	Body           string         `json:"body"`
@@ -1025,6 +1319,31 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		}
 	}
 
+	// Resolve the collaboration project before routing. Messages always belong
+	// to a project; agents default to their home project, humans to the team's
+	// default project, and replies inherit the parent message's project.
+	project, err := h.resolveSendProject(ctx, teamID, actor, in.Project, in.Metadata, parentMsg)
+	if err != nil {
+		return nil, err
+	}
+	defaultProject, err := h.defaultProjectKey(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	crossProjectReply := parentMsg != nil && strings.TrimSpace(parentMsg.Project) == project.Key
+	if !actor.IsHuman() && !crossProjectReply {
+		home, err := h.agentHomeProject(ctx, teamID, actor)
+		if err != nil {
+			return nil, err
+		}
+		if home != project.Key && !actor.HasPermission(domain.PermProjectCross) {
+			return nil, fmt.Errorf(
+				"%w: cross-project collaboration with %q requires permission %s",
+				ErrForbidden, project.Name, domain.PermProjectCross,
+			)
+		}
+	}
+
 	// Verify all attached files belong to this team (prevent cross-team file leaks).
 	for _, fid := range in.FileIDs {
 		if _, err := h.store.GetFile(ctx, teamID, fid); err != nil {
@@ -1037,7 +1356,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		return nil, err
 	}
 	var recipients []domain.Agent
-	approvalAgents := teamAgents
+	approvalAgents := filterAgentsByProject(teamAgents, project.Key, defaultProject)
 	if group != nil {
 		recipients = groupRecipients(teamAgents, actor, group)
 		approvalAgents = groupMemberAgents(teamAgents, group)
@@ -1045,6 +1364,36 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		recipients, err = resolveRecipients(teamAgents, actor, targetType, in.TargetAgentIDs, in.TargetRole)
 		if err != nil {
 			return nil, err
+		}
+	}
+
+	// Broadcasts and role targets stay inside the project. Direct targets may
+	// cross projects only when the sender holds project.cross, unless this is an
+	// existing cross-project thread.
+	if (targetType == domain.TargetTeam || targetType == domain.TargetRole) && !crossProjectReply {
+		recipients = filterAgentsByProject(recipients, project.Key, defaultProject)
+		if len(recipients) == 0 {
+			return nil, fmt.Errorf("%w: no %s recipients in project %q", ErrBadRequest, targetType, project.Name)
+		}
+	}
+	if targetType == domain.TargetAgent && !crossProjectReply && !actor.IsHuman() {
+		for _, recipient := range recipients {
+			if effectiveProject(recipient.Project, defaultProject) != project.Key && !actor.HasPermission(domain.PermProjectCross) {
+				return nil, fmt.Errorf(
+					"%w: messaging agent %q in another project requires permission %s",
+					ErrForbidden, recipient.Name, domain.PermProjectCross,
+				)
+			}
+		}
+	}
+	if group != nil && !crossProjectReply && !actor.IsHuman() && !actor.HasPermission(domain.PermProjectCross) {
+		for _, recipient := range recipients {
+			if effectiveProject(recipient.Project, defaultProject) != project.Key {
+				return nil, fmt.Errorf(
+					"%w: this group spans multiple projects; permission %s is required",
+					ErrForbidden, domain.PermProjectCross,
+				)
+			}
 		}
 	}
 
@@ -1069,20 +1418,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	for k, v := range in.Metadata {
 		meta[k] = v
 	}
-
-	// Resolve project identifier: explicit field -> metadata.project -> parent message's project.
-	project := strings.TrimSpace(in.Project)
-	if project == "" {
-		if rawProj, ok := meta["project"].(string); ok {
-			project = strings.TrimSpace(rawProj)
-		}
-	}
-	if project == "" && parentMsg != nil {
-		project = parentMsg.Project
-	}
-	if project != "" {
-		meta["project"] = project
-	}
+	meta["project"] = project.Key
 
 	if _, hasHop := meta["hop_count"]; !hasHop {
 		if actor.IsHuman() {
@@ -1109,7 +1445,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 		ID:             "msg_" + shortUUID(),
 		TeamID:         teamID,
 		GroupID:        groupID,
-		Project:        project,
+		Project:        project.Key,
 		SenderType:     actor.Type,
 		SenderID:       actor.ID,
 		SenderName:     actor.Name,
@@ -1167,7 +1503,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 			ID:               delID,
 			TeamID:           teamID,
 			MessageID:        msg.ID,
-			Project:          project,
+			Project:          project.Key,
 			RecipientAgentID: rec.ID,
 			RecipientName:    rec.Name,
 			Status:           status,
@@ -1221,11 +1557,15 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 	if err := h.AssertTeamAccess(actor, teamID); err != nil {
 		return nil, err
 	}
+	projectKey, err := h.normalizeProjectRef(ctx, teamID, in.Project)
+	if err != nil {
+		return nil, err
+	}
 	filter := store.MessageFilter{
 		TeamID:      teamID,
 		GroupID:     in.GroupID,
 		GeneralOnly: in.GeneralOnly,
-		Project:     in.Project,
+		Project:     projectKey,
 		Query:       in.Query,
 		Kind:        in.Kind,
 		Sender:      in.Sender,
@@ -1237,6 +1577,11 @@ func (h *Hub) ListMessages(ctx context.Context, actor domain.Actor, teamID strin
 	if !actor.IsHuman() {
 		filter.ViewerAgentID = actor.ID
 		filter.ViewerRole = actor.Role
+		if !actor.HasPermission(domain.PermProjectCross) {
+			if home, err := h.agentHomeProject(ctx, teamID, actor); err == nil {
+				filter.ViewerProject = home
+			}
+		}
 	}
 	msgs, err := h.store.ListMessages(ctx, filter)
 	if err != nil {
@@ -1406,6 +1751,10 @@ func (h *Hub) PollInboxFiltered(
 	if agentID == "" {
 		return nil, fmt.Errorf("%w: agent_id is required", ErrBadRequest)
 	}
+	projectKey, err := h.normalizeProjectRef(ctx, teamID, project)
+	if err != nil {
+		return nil, err
+	}
 
 	strictFIFO := true
 	if ag, err := h.store.GetAgent(ctx, teamID, agentID); err == nil && ag != nil {
@@ -1415,7 +1764,7 @@ func (h *Hub) PollInboxFiltered(
 	return h.store.PollInbox(ctx, store.InboxQuery{
 		TeamID:        teamID,
 		AgentID:       agentID,
-		Project:       strings.TrimSpace(project),
+		Project:       projectKey,
 		SinceSeq:      sinceSeq,
 		IncludeAcked:  includeAcked,
 		IncludeLeased: includeLeased,
@@ -1512,7 +1861,7 @@ func (h *Hub) ReviewApproval(ctx context.Context, actor domain.Actor, teamID, ap
 			return nil, fmt.Errorf("%w: only group members can review approvals from this chat group", ErrForbidden)
 		}
 	}
-	if !canReviewApproval(actor, ap) {
+	if !h.canReviewApprovalInProject(ctx, actor, ap) {
 		return nil, fmt.Errorf("%w: caller is not authorized to review this approval (scope=%s)", ErrForbidden, ap.ApproverScope)
 	}
 	if in.Decision != domain.ApprovalApproved &&
@@ -1895,7 +2244,7 @@ func (h *Hub) CanViewApproval(ctx context.Context, actor domain.Actor, ap *domai
 	if actor.ID == ap.TargetAgentID {
 		return true
 	}
-	return canReviewApproval(actor, ap)
+	return h.canReviewApprovalInProject(ctx, actor, ap)
 }
 
 // CanViewMessage enforces Option A visibility:
@@ -1914,6 +2263,14 @@ func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domai
 	if actor.TeamID != msg.TeamID {
 		return false
 	}
+	sameProject := true
+	if project := strings.TrimSpace(msg.Project); project != "" {
+		home, err := h.agentHomeProject(ctx, msg.TeamID, actor)
+		if err != nil {
+			return false
+		}
+		sameProject = home == project || actor.HasPermission(domain.PermProjectCross)
+	}
 	if msg.GroupID != "" {
 		if msg.SenderType == domain.ActorAgent && actor.ID == msg.SenderID {
 			return true
@@ -1922,13 +2279,13 @@ func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domai
 		return err == nil && member
 	}
 	if msg.TargetType == domain.TargetTeam {
-		return true
+		return sameProject
 	}
 	if msg.SenderType == domain.ActorAgent && actor.ID == msg.SenderID {
 		return true
 	}
 	if msg.TargetType == domain.TargetRole && msg.TargetRole != "" && strings.EqualFold(actor.Role, msg.TargetRole) {
-		return true
+		return sameProject
 	}
 	for _, tid := range msg.TargetAgentIDs {
 		if tid == actor.ID {
@@ -1944,7 +2301,7 @@ func (h *Hub) CanViewMessage(ctx context.Context, actor domain.Actor, msg *domai
 	for _, d := range msg.Deliveries {
 		if d.ApprovalID != "" {
 			if ap, err := h.store.GetApproval(ctx, msg.TeamID, d.ApprovalID); err == nil {
-				if canReviewApproval(actor, ap) {
+				if h.canReviewApprovalInProject(ctx, actor, ap) {
 					return true
 				}
 			}
@@ -2075,6 +2432,26 @@ func hasOtherEligibleAgentApprover(teamAgents []domain.Agent, sender domain.Acto
 		}
 	}
 	return false
+}
+
+// canReviewApprovalInProject layers project boundaries on top of the agent's
+// role/scope eligibility. Cross-project reviewers need project.cross; targets
+// and senders keep access to approvals for their own deliveries.
+func (h *Hub) canReviewApprovalInProject(ctx context.Context, actor domain.Actor, ap *domain.Approval) bool {
+	if !canReviewApproval(actor, ap) {
+		return false
+	}
+	if actor.IsHuman() || ap.Message == nil || strings.TrimSpace(ap.Message.Project) == "" {
+		return true
+	}
+	if actor.ID == ap.TargetAgentID || (ap.SenderType == domain.ActorAgent && actor.ID == ap.SenderID) {
+		return true
+	}
+	home, err := h.agentHomeProject(ctx, ap.TeamID, actor)
+	if err != nil {
+		return false
+	}
+	return home == ap.Message.Project || actor.HasPermission(domain.PermProjectCross)
 }
 
 // canReviewApproval evaluates flexible per-agent approval scope rules.

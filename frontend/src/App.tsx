@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Bot,
   Check,
   ChevronDown,
   FolderGit2,
+  FolderKanban,
   Hash,
-  MessageSquare,
   Plus,
   RefreshCw,
   ShieldCheck,
@@ -29,7 +29,7 @@ import {
   initDesktopBridge,
   setStoredToken,
 } from './api/client';
-import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, HealthInfo, Message, RunLogChunk, Team, TeamRole } from './types';
+import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
 import { EntityAvatar } from './components/EntityAvatar';
@@ -39,13 +39,37 @@ import { FileVault } from './components/FileVault';
 import { AgentRunsPanel } from './components/AgentRunsPanel';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ChatGroupModal } from './components/ChatGroupModal';
+import { ProjectModal } from './components/ProjectModal';
+import { ProjectsPanel } from './components/ProjectsPanel';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { defaultSidebarPanelId } from './sidebar/registry';
 import type { SidebarPanelParams } from './sidebar/types';
 
-type Tab = 'feed' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
+type Tab = 'feed' | 'projects' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
 
 const RUN_PAGE_SIZE = 20;
+
+function Collapsible({
+  open,
+  className = '',
+  children,
+}: {
+  open: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div
+      className={`grid transition-all duration-200 ease-out ${
+        open ? 'grid-rows-[1fr] opacity-100' : 'pointer-events-none grid-rows-[0fr] opacity-0'
+      } ${className}`}
+      aria-hidden={!open}
+      inert={!open}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
 
 export default function App() {
   const {
@@ -102,6 +126,10 @@ export default function App() {
 
   const [agents, setAgents] = useState<Agent[]>([]);
   const [roles, setRoles] = useState<TeamRole[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [activeProjectKey, setActiveProjectKey] = useState('');
+  const [projectModalOpen, setProjectModalOpen] = useState(false);
+  const [editingProject, setEditingProject] = useState<Project | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [hasMoreMessages, setHasMoreMessages] = useState(false);
   const [loadingOlderMessages, setLoadingOlderMessages] = useState(false);
@@ -131,15 +159,21 @@ export default function App() {
   const selectedGroup = activeGroupId
     ? chatGroups.find((g) => g.id === activeGroupId) || null
     : null;
-  const pendingApprovalCount = approvals.filter((a) => a.status === 'pending').length;
   const runningCount = runs.filter((r) => r.status === 'running').length;
   const activeGroup = chatGroups.find((g) => g.id === activeGroupId) ?? null;
   const activeDmAgent = agents.find((a) => a.id === dmAgentId) ?? null;
-  const activeChannelName = activeGroup
-    ? activeGroup.name
-    : activeDmAgent
-      ? activeDmAgent.name
-      : t('navChatroom');
+  const activeProject = projects.find((p) => p.key === activeProjectKey) ?? projects[0] ?? null;
+  const activeProjectAgents = activeProjectKey
+    ? agents.filter((a) => a.project === activeProjectKey)
+    : agents;
+  const activeProjectAgentIds = new Set(activeProjectAgents.map((a) => a.id));
+  const projectGroups = activeProjectKey
+    ? chatGroups.filter((g) => g.member_agent_ids.some((id) => activeProjectAgentIds.has(id)))
+    : chatGroups;
+  const projectApprovals = activeProjectKey
+    ? approvals.filter((a) => !a.message?.project || a.message.project === activeProjectKey)
+    : approvals;
+  const pendingApprovalCount = projectApprovals.filter((a) => a.status === 'pending').length;
   const fullHeightTab = activeTab === 'feed';
   const activeProfile = getActiveServerProfile();
   const activeChannelRef = useRef<string | null>(null);
@@ -232,6 +266,7 @@ export default function App() {
     setSelectedTeamId(teamId);
     setDmAgentId(null);
     setActiveGroupId(null);
+    setActiveProjectKey('');
     setSidebarParams(null);
     setExpandedTeamId(teamId);
     setFeedExpanded(true);
@@ -257,6 +292,13 @@ export default function App() {
         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
     }`;
 
+  const projectNavItemClass = (active: boolean) =>
+    `flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+      active
+        ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
+        : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
+    }`;
+
   const quickChannelItemClass = (active: boolean) =>
     `flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
       active
@@ -264,11 +306,40 @@ export default function App() {
         : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
     }`;
 
+  const selectProject = (
+    project: Project,
+    opts: { openFeed?: boolean; preserveChannel?: boolean } = {},
+  ) => {
+    setActiveProjectKey(project.key);
+    try {
+      localStorage.setItem(`ateam.activeProject.${project.team_id}`, project.key);
+    } catch {
+      // storage may be unavailable
+    }
+    if (!opts.preserveChannel) {
+      setDmAgentId(null);
+      setActiveGroupId(null);
+    }
+    if (opts.openFeed) {
+      setActiveTab('feed');
+    }
+    setFeedExpanded(true);
+  };
+
+  const openProjectChat = (project: Project) => {
+    selectProject(project, { openFeed: true });
+  };
+
   const openChatChannel = (agentId: string | null) => {
     setActiveTab('feed');
     setDmAgentId(agentId);
     setActiveGroupId(null);
     setFeedExpanded(true);
+    if (agentId) {
+      const agent = agents.find((a) => a.id === agentId);
+      const project = agent?.project ? projects.find((p) => p.key === agent.project) : null;
+      if (project) selectProject(project, { preserveChannel: true });
+    }
   };
 
   const openGroupChannel = (groupId: string) => {
@@ -309,11 +380,12 @@ export default function App() {
     setChatRoomMessageCount(
       messages.filter(
         (m) =>
-          m.sender_type === 'system' ||
-          !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent')),
+          (!activeProjectKey || m.project === activeProjectKey) &&
+          (m.sender_type === 'system' ||
+            !(m.target_type === 'human' || (m.sender_type === 'human' && m.target_type === 'agent'))),
       ).length,
     );
-  }, [messages, activeGroupId]);
+  }, [messages, activeGroupId, activeProjectKey]);
 
   const loadTeams = useCallback(async () => {
     try {
@@ -334,10 +406,11 @@ export default function App() {
     if (!teamId) return;
     setLoading(true);
     try {
-      const [ag, rl, groups, ap, fl, rn] = await Promise.all([
+      const [ag, rl, groups, ps, ap, fl, rn] = await Promise.all([
         api.listAgents(teamId),
         api.listRoles(teamId).catch(() => []),
         api.listChatGroups(teamId).catch(() => []),
+        api.listProjects(teamId).catch(() => []),
         api.listApprovals(teamId, 'all'),
         api.listFiles(teamId),
         api.listAgentRuns(teamId, { limit: RUN_PAGE_SIZE }).catch(() => []),
@@ -345,6 +418,17 @@ export default function App() {
       setAgents(ag);
       setRoles(rl);
       setChatGroups(groups);
+      setProjects(ps);
+      setActiveProjectKey((prev) => {
+        if (prev && ps.some((p) => p.key === prev)) return prev;
+        try {
+          const saved = localStorage.getItem(`ateam.activeProject.${teamId}`);
+          if (saved && ps.some((p) => p.key === saved)) return saved;
+        } catch {
+          // storage may be unavailable
+        }
+        return ps[0]?.key || '';
+      });
       setApprovals(ap);
       setFiles(fl);
       setRuns(rn);
@@ -364,6 +448,7 @@ export default function App() {
         const ms = await api.listMessages(teamId, {
           limit: messagePageSize,
           group_id: groupId || undefined,
+          project: activeProjectKey || undefined,
         });
         setMessages((prev) => {
           if (reset || prev.length === 0) {
@@ -381,8 +466,10 @@ export default function App() {
         setError((err as Error).message);
       }
     },
-    [messagePageSize],
+    [messagePageSize, activeProjectKey],
   );
+  const loadChannelMessagesRef = useRef(loadChannelMessages);
+  loadChannelMessagesRef.current = loadChannelMessages;
 
   const loadOlderMessages = useCallback(async () => {
     if (!selectedTeamId || loadingOlderMessages || !hasMoreMessages) return;
@@ -397,6 +484,7 @@ export default function App() {
         before_seq: oldestSeq,
         limit: messagePageSize,
         group_id: activeGroupId || undefined,
+        project: activeProjectKey || undefined,
       });
       setHasMoreMessages(older.length >= messagePageSize);
       if (older.length > 0) {
@@ -412,7 +500,7 @@ export default function App() {
     } finally {
       setLoadingOlderMessages(false);
     }
-  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize, activeGroupId]);
+  }, [selectedTeamId, loadingOlderMessages, hasMoreMessages, messages, messagePageSize, activeGroupId, activeProjectKey]);
 
   const loadMoreRuns = useCallback(async () => {
     if (!selectedTeamId || loadingMoreRuns || !runsHasMore) return;
@@ -440,6 +528,10 @@ export default function App() {
     setAgents([]);
     setRoles([]);
     setChatGroups([]);
+    setProjects([]);
+    setActiveProjectKey('');
+    setProjectModalOpen(false);
+    setEditingProject(null);
     setActiveGroupId(null);
     setChatRoomMessageCount(0);
     setGroupModalOpen(false);
@@ -485,7 +577,7 @@ export default function App() {
           return;
         }
         loadTeamData(selectedTeamId);
-        void loadChannelMessages(selectedTeamId, activeChannelRef.current);
+        void loadChannelMessagesRef.current(selectedTeamId, activeChannelRef.current);
         loadTeams();
       });
       ws.onopen = () => setWsConnected(true);
@@ -506,7 +598,7 @@ export default function App() {
       if (reconnectTimer) window.clearTimeout(reconnectTimer);
       if (ws) ws.close();
     };
-  }, [selectedTeamId, loadTeamData, loadChannelMessages, loadTeams, connectionVersion]);
+  }, [selectedTeamId, loadTeamData, loadTeams, connectionVersion]);
 
   useEffect(() => {
     if (!selectedTeamId) return;
@@ -571,6 +663,35 @@ export default function App() {
     setEditingGroup(null);
   };
 
+  const handleProjectSaved = (project: Project) => {
+    const wasEditing = Boolean(editingProject);
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === project.id);
+      if (!exists) return [...prev, project];
+      return prev.map((p) =>
+        p.id === project.id
+          ? { ...project, agent_count: p.agent_count, message_count: p.message_count }
+          : p,
+      );
+    });
+    setProjectModalOpen(false);
+    setEditingProject(null);
+    selectProject(project, { openFeed: !wasEditing });
+  };
+
+  const handleProjectDeleted = async (project: Project) => {
+    try {
+      await api.deleteProject(project.team_id, project.id);
+      setProjects((prev) => prev.filter((p) => p.id !== project.id));
+      if (activeProjectKey === project.key) {
+        const remaining = projects.filter((p) => p.id !== project.id);
+        if (remaining[0]) selectProject(remaining[0]);
+      }
+    } catch (err) {
+      setError((err as Error).message);
+    }
+  };
+
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors dark:bg-slate-950 dark:text-slate-100">
       {/* Left Sidebar */}
@@ -593,88 +714,82 @@ export default function App() {
               </span>
             </button>
             <div className="mb-1 h-px w-6 bg-slate-200 dark:bg-slate-800" />
-            {[
-              { tab: 'feed' as Tab, icon: MessageSquare, label: t('navFeed') },
-              { tab: 'approvals' as Tab, icon: ShieldCheck, label: t('navApprovals') },
-              { tab: 'agents' as Tab, icon: Bot, label: t('navAgents') },
-              {
-                tab: 'runs' as Tab,
-                icon: Terminal,
-                label: lang === 'zh' ? '运行记录' : 'Run History',
-              },
-              { tab: 'files' as Tab, icon: FolderGit2, label: t('navFiles') },
-            ].map((item) => {
-              const active = activeTab === item.tab;
-              const isFeed = item.tab === 'feed';
-              const badge =
-                item.tab === 'approvals'
-                  ? pendingApprovalCount
-                  : item.tab === 'runs'
-                    ? runningCount
-                    : 0;
-              return (
-                <div
-                  key={item.tab}
-                  ref={isFeed ? quickChannelSwitcherRef : undefined}
-                  className="relative"
-                >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (isFeed) {
-                        setActiveTab('feed');
-                        setFeedExpanded(true);
-                        setQuickChannelSwitcherOpen((open) => !open);
-                      } else {
-                        setActiveTab(item.tab);
-                      }
-                    }}
-                    title={
-                      isFeed
-                        ? `${activeChannelName} · ${t('quickSwitchChannelTip')}`
-                        : item.label
-                    }
-                    aria-expanded={isFeed ? quickChannelSwitcherOpen : undefined}
-                    aria-haspopup={isFeed ? 'menu' : undefined}
-                    className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
-                      active
-                        ? 'bg-indigo-600 text-white dark:bg-indigo-500'
-                        : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
-                    }`}
-                  >
-                    <item.icon className="h-4 w-4" />
-                    {badge > 0 && (
-                      <span
-                        className={`absolute right-1 top-1 min-w-[14px] rounded-full px-1 text-center text-[9px] font-bold leading-[14px] text-white ${
-                          item.tab === 'approvals' ? 'bg-amber-500' : 'bg-indigo-500'
-                        }`}
-                      >
-                        {badge > 99 ? '99+' : badge}
-                      </span>
-                    )}
-                    {isFeed && (
-                      <ChevronDown
-                        className={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 transition-transform ${
-                          quickChannelSwitcherOpen ? 'rotate-180' : ''
-                        }`}
-                      />
-                    )}
-                  </button>
+            <div ref={quickChannelSwitcherRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setQuickChannelSwitcherOpen((open) => !open)}
+                title={`${activeProject?.name || t('navProjects')} · ${t('quickSwitchChannelTip')}`}
+                aria-expanded={quickChannelSwitcherOpen}
+                aria-haspopup="menu"
+                className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  activeTab === 'feed' || activeTab === 'projects' || quickChannelSwitcherOpen
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <FolderKanban className="h-4 w-4" />
+                <ChevronDown
+                  className={`absolute bottom-0.5 right-0.5 h-2.5 w-2.5 transition-transform ${
+                    quickChannelSwitcherOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
 
-                  {isFeed && quickChannelSwitcherOpen && (
-                    <div
-                      role="menu"
-                      className="absolute left-full top-0 z-50 ml-2 w-64 overflow-hidden rounded-2xl bg-white p-1.5 shadow-[0_18px_50px_-20px_rgba(0,0,0,0.3)] dark:bg-slate-900"
+              {quickChannelSwitcherOpen && (
+                <div
+                  role="menu"
+                  className="absolute left-full top-0 z-50 ml-2 w-64 overflow-hidden rounded-2xl bg-white p-1.5 shadow-[0_18px_50px_-20px_rgba(0,0,0,0.3)] dark:bg-slate-900"
+                >
+                  <div className="flex items-center justify-between gap-2 px-2 py-1">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                      {t('navProjects')}
+                    </span>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setActiveTab('projects');
+                        setQuickChannelSwitcherOpen(false);
+                      }}
+                      className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
                     >
-                      <div className="flex items-center justify-between gap-2 px-2 py-1">
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                          {t('quickSwitchChannel')}
-                        </span>
-                        <span className="max-w-[8rem] truncate text-[10px] font-medium text-slate-500 dark:text-slate-400">
-                          {activeChannelName}
-                        </span>
+                      {t('manageProjects')}
+                    </button>
+                  </div>
+                  <div className="max-h-[min(70vh,28rem)] overflow-y-auto pr-0.5">
+                    {projects.map((project) => {
+                      const projectActive = project.key === activeProject?.key;
+                      return (
+                        <button
+                          key={project.id}
+                          type="button"
+                          role="menuitem"
+                          onClick={() => {
+                            openProjectChat(project);
+                            setQuickChannelSwitcherOpen(false);
+                          }}
+                          className={quickChannelItemClass(projectActive)}
+                        >
+                          <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate">{project.name}</span>
+                          <span className="font-mono text-[10px] opacity-60">
+                            {project.agent_count ?? 0}
+                          </span>
+                          {projectActive && <Check className="h-3 w-3 shrink-0" />}
+                        </button>
+                      );
+                    })}
+                    {projects.length === 0 && (
+                      <div className="px-2 py-2 text-[11px] text-slate-400 dark:text-slate-500">
+                        {t('noProjectsYet')}
                       </div>
-                      <div className="max-h-[min(70vh,28rem)] space-y-0.5 overflow-y-auto pr-0.5">
+                    )}
+
+                    {activeProject && (
+                      <div className="mt-1 border-t border-slate-100 pt-1 dark:border-slate-800">
+                        <div className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                          {activeProject.name}
+                        </div>
                         <button
                           type="button"
                           role="menuitem"
@@ -696,14 +811,13 @@ export default function App() {
                           )}
                         </button>
 
-                        {chatGroups.length > 0 && (
+                        {projectGroups.length > 0 && (
                           <>
                             <div className="px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                               {t('navGroups')}
                             </div>
-                            {chatGroups.map((group) => {
-                              const groupActive =
-                                activeTab === 'feed' && activeGroupId === group.id;
+                            {projectGroups.map((group) => {
+                              const groupActive = activeTab === 'feed' && activeGroupId === group.id;
                               return (
                                 <button
                                   key={group.id}
@@ -727,12 +841,12 @@ export default function App() {
                           </>
                         )}
 
-                        {agents.length > 0 && (
+                        {activeProjectAgents.length > 0 && (
                           <>
                             <div className="px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                               {t('navDirectMessages')}
                             </div>
-                            {agents.map((agent) => {
+                            {activeProjectAgents.map((agent) => {
                               const dmActive = activeTab === 'feed' && dmAgentId === agent.id;
                               return (
                                 <button
@@ -760,11 +874,51 @@ export default function App() {
                           </>
                         )}
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              );
-            })}
+              )}
+            </div>
+
+            {[
+              {
+                tab: 'approvals' as Tab,
+                icon: ShieldCheck,
+                label: t('navApprovals'),
+                badge: pendingApprovalCount,
+              },
+              { tab: 'agents' as Tab, icon: Bot, label: t('navAgents'), badge: 0 },
+              {
+                tab: 'runs' as Tab,
+                icon: Terminal,
+                label: lang === 'zh' ? '运行记录' : 'Run History',
+                badge: runningCount,
+              },
+              { tab: 'files' as Tab, icon: FolderGit2, label: t('navFiles'), badge: 0 },
+            ].map((item) => (
+              <button
+                key={item.tab}
+                type="button"
+                onClick={() => setActiveTab(item.tab)}
+                title={item.label}
+                className={`relative flex h-10 w-10 items-center justify-center rounded-xl transition ${
+                  activeTab === item.tab
+                    ? 'bg-indigo-600 text-white dark:bg-indigo-500'
+                    : 'text-slate-500 hover:bg-slate-100 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-200'
+                }`}
+              >
+                <item.icon className="h-4 w-4" />
+                {item.badge > 0 && (
+                  <span
+                    className={`absolute right-1 top-1 min-w-[14px] rounded-full px-1 text-center text-[9px] font-bold leading-[14px] text-white ${
+                      item.tab === 'approvals' ? 'bg-amber-500' : 'bg-indigo-500'
+                    }`}
+                  >
+                    {item.badge > 99 ? '99+' : item.badge}
+                  </span>
+                )}
+              </button>
+            ))}
             <div className="flex-1" />
             <button
               type="button"
@@ -888,148 +1042,201 @@ export default function App() {
                         </div>
                       </div>
 
-                      {expanded && (
-                        <div className="ml-3 mt-1 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
-                          <button
-                            type="button"
-                            aria-expanded={feedExpanded}
-                            onClick={() => {
-                              if (activeTab !== 'feed') {
-                                setActiveTab('feed');
-                                setFeedExpanded(true);
-                              } else if (!dmAgentId) {
-                                setFeedExpanded((v) => !v);
-                              } else {
-                                openChatChannel(null);
-                              }
-                            }}
-                            className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
-                              activeTab === 'feed'
-                                ? 'text-indigo-600 dark:text-indigo-400'
-                                : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
-                            }`}
-                          >
-                            <span className="flex items-center gap-2">
-                              <MessageSquare className="h-3.5 w-3.5" />
-                              {t('navFeed')}
-                            </span>
-                            <span className="flex items-center gap-1.5">
-                              <span className="font-mono text-[10px] opacity-70">
-                                {chatRoomMessageCount}
-                              </span>
-                              <ChevronDown
-                                className={`h-3 w-3 transition-transform ${
-                                  feedExpanded ? 'rotate-180' : ''
-                                }`}
-                              />
-                            </span>
-                          </button>
+                      <Collapsible open={expanded} className="ml-3 mt-1">
+                        <div className="space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                          <div className="flex items-center justify-between px-2.5 pb-0.5 pt-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setActiveTab('projects')}
+                              className={`text-[10px] font-semibold uppercase tracking-wider transition ${
+                                activeTab === 'projects'
+                                  ? 'text-indigo-600 dark:text-indigo-400'
+                                  : 'text-slate-400 hover:text-indigo-600 dark:text-slate-500 dark:hover:text-indigo-400'
+                              }`}
+                            >
+                              {t('navProjects')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingProject(null);
+                                setProjectModalOpen(true);
+                              }}
+                              title={t('newProjectBtn')}
+                              className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                            >
+                              <Plus className="h-3 w-3" />
+                            </button>
+                          </div>
 
-                          {feedExpanded && (
-                            <div className="ml-2 space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
-                              <button
-                                type="button"
-                                onClick={() => openChatChannel(null)}
-                                className={teamNavItemClass(
-                                  activeTab === 'feed' && !dmAgentId && !activeGroupId,
-                                )}
-                              >
-                                <span className="flex items-center gap-2">
-                                  <Hash className="h-3 w-3" />
-                                  {t('navChatroom')}
-                                </span>
-                                <span className="font-mono text-[10px] opacity-70">
-                                  {chatRoomMessageCount}
-                                </span>
-                              </button>
-
-                              <div className="flex items-center justify-between px-2.5 pb-0.5 pt-1.5">
-                                <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                                  {t('navGroups')}
-                                </span>
+                          {projects.map((project) => {
+                            const projectActive = project.key === activeProject?.key;
+                            const rowAgents = agents.filter((a) => a.project === project.key);
+                            const rowAgentIds = new Set(rowAgents.map((a) => a.id));
+                            const rowGroups = chatGroups.filter((g) =>
+                              g.member_agent_ids.some((id) => rowAgentIds.has(id)),
+                            );
+                            return (
+                              <div key={project.id}>
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setEditingGroup(null);
-                                    setGroupModalOpen(true);
+                                    if (projectActive) {
+                                      setFeedExpanded((v) => !v);
+                                    } else {
+                                      openProjectChat(project);
+                                    }
                                   }}
-                                  title={t('navNewGroup')}
-                                  className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                                  title={project.key}
+                                  className={projectNavItemClass(projectActive)}
                                 >
-                                  <Plus className="h-3 w-3" />
+                                  <span className="flex min-w-0 items-center gap-2">
+                                    <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                                    <span className="truncate">{project.name}</span>
+                                  </span>
+                                  <span className="flex items-center gap-1.5">
+                                    <span className="font-mono text-[10px] opacity-70">
+                                      {project.agent_count ?? 0}
+                                    </span>
+                                    {projectActive && (
+                                      <ChevronDown
+                                        className={`h-3 w-3 transition-transform ${
+                                          feedExpanded ? 'rotate-180' : ''
+                                        }`}
+                                      />
+                                    )}
+                                  </span>
                                 </button>
+
+                                <Collapsible
+                                  open={projectActive && feedExpanded}
+                                  className="ml-2 mt-1"
+                                >
+                                  <div className="space-y-0.5 border-l border-slate-200 pl-2 dark:border-slate-800">
+                                    <button
+                                      type="button"
+                                      onClick={() => openProjectChat(project)}
+                                      className={teamNavItemClass(
+                                        activeTab === 'feed' &&
+                                          projectActive &&
+                                          !dmAgentId &&
+                                          !activeGroupId,
+                                      )}
+                                    >
+                                      <span className="flex items-center gap-2">
+                                        <Hash className="h-3 w-3" />
+                                        {t('navChatroom')}
+                                      </span>
+                                      <span className="font-mono text-[10px] opacity-70">
+                                        {projectActive
+                                          ? chatRoomMessageCount
+                                          : project.message_count ?? 0}
+                                      </span>
+                                    </button>
+
+                                    <div className="flex items-center justify-between px-2.5 pb-0.5 pt-1.5">
+                                      <span className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                        {t('navGroups')}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setEditingGroup(null);
+                                          setGroupModalOpen(true);
+                                        }}
+                                        title={t('navNewGroup')}
+                                        className="inline-flex h-4 w-4 items-center justify-center rounded text-slate-400 transition hover:bg-white hover:text-indigo-600 dark:hover:bg-slate-800 dark:hover:text-indigo-400"
+                                      >
+                                        <Plus className="h-3 w-3" />
+                                      </button>
+                                    </div>
+
+                                    {rowGroups.map((group) => (
+                                      <button
+                                        key={group.id}
+                                        type="button"
+                                        onClick={() => {
+                                          if (!projectActive) {
+                                            selectProject(project, { preserveChannel: true });
+                                          }
+                                          openGroupChannel(group.id);
+                                        }}
+                                        title={
+                                          lang === 'zh'
+                                            ? `打开群聊 ${group.name}`
+                                            : `Open group chat ${group.name}`
+                                        }
+                                        className={teamNavItemClass(
+                                          activeTab === 'feed' &&
+                                            projectActive &&
+                                            activeGroupId === group.id,
+                                        )}
+                                      >
+                                        <span className="flex min-w-0 items-center gap-2">
+                                          <Users className="h-3 w-3 shrink-0" />
+                                          <span className="truncate">{group.name}</span>
+                                        </span>
+                                        <span className="font-mono text-[10px] opacity-70">
+                                          {group.member_agent_ids.length}
+                                        </span>
+                                      </button>
+                                    ))}
+
+                                    {rowGroups.length === 0 && (
+                                      <>
+                                        <div className="px-2.5 py-1 text-[10px] text-slate-400 dark:text-slate-500">
+                                          {t('navNoGroupsHint')}
+                                        </div>
+                                        <div className="mx-2 mt-1 border-t border-slate-200/70 dark:border-slate-800" />
+                                      </>
+                                    )}
+
+                                    {rowAgents.length > 0 && (
+                                      <>
+                                        <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
+                                          {t('navDirectMessages')}
+                                        </div>
+                                        {rowAgents.map((agent) => (
+                                          <button
+                                            key={agent.id}
+                                            type="button"
+                                            onClick={() => openChatChannel(agent.id)}
+                                            title={
+                                              lang === 'zh'
+                                                ? `与 ${agent.name} 私聊（${agent.online ? '在线' : '离线'}）`
+                                                : `Chat privately with ${agent.name} (${
+                                                    agent.online ? 'online' : 'offline'
+                                                  })`
+                                            }
+                                            className={teamNavItemClass(
+                                              activeTab === 'feed' &&
+                                                projectActive &&
+                                                dmAgentId === agent.id,
+                                            )}
+                                          >
+                                            <span className="flex min-w-0 items-center gap-2">
+                                              <EntityAvatar
+                                                id={agent.id}
+                                                name={agent.name}
+                                                role={agent.role}
+                                                online={agent.online}
+                                                size="xs"
+                                              />
+                                              <span className="truncate">{agent.name}</span>
+                                            </span>
+                                          </button>
+                                        ))}
+                                      </>
+                                    )}
+                                  </div>
+                                </Collapsible>
                               </div>
+                            );
+                          })}
 
-                              {chatGroups.map((group) => (
-                                <button
-                                  key={group.id}
-                                  type="button"
-                                  onClick={() => openGroupChannel(group.id)}
-                                  title={
-                                    lang === 'zh'
-                                      ? `打开群聊 ${group.name}`
-                                      : `Open group chat ${group.name}`
-                                  }
-                                  className={teamNavItemClass(
-                                    activeTab === 'feed' && activeGroupId === group.id,
-                                  )}
-                                >
-                                  <span className="flex min-w-0 items-center gap-2">
-                                    <Users className="h-3 w-3 shrink-0" />
-                                    <span className="truncate">{group.name}</span>
-                                  </span>
-                                  <span className="font-mono text-[10px] opacity-70">
-                                    {group.member_agent_ids.length}
-                                  </span>
-                                </button>
-                              ))}
-
-                              {chatGroups.length === 0 && (
-                                <div className="px-2.5 py-1 text-[10px] text-slate-400 dark:text-slate-500">
-                                  {lang === 'zh' ? '还没有群聊' : 'No group chats yet'}
-                                </div>
-                              )}
-
-                              {agents.length > 0 && (
-                                <div className="px-2.5 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                                  {t('navDirectMessages')}
-                                </div>
-                              )}
-
-                              {agents.map((a) => (
-                                <button
-                                  key={a.id}
-                                  type="button"
-                                  onClick={() => openChatChannel(a.id)}
-                                  title={
-                                    lang === 'zh'
-                                      ? `与 ${a.name} 私聊（${a.online ? '在线' : '离线'}）`
-                                      : `Chat privately with ${a.name} (${
-                                          a.online ? 'online' : 'offline'
-                                        })`
-                                  }
-                                  className={teamNavItemClass(
-                                    activeTab === 'feed' && dmAgentId === a.id,
-                                  )}
-                                >
-                                  <span className="flex min-w-0 items-center gap-2">
-                                    <EntityAvatar
-                                      id={a.id}
-                                      name={a.name}
-                                      role={a.role}
-                                      online={a.online}
-                                      size="xs"
-                                    />
-                                    <span className="truncate">{a.name}</span>
-                                  </span>
-                                </button>
-                              ))}
-
-                              {agents.length === 0 && (
-                                <div className="px-2.5 py-1.5 text-[11px] text-slate-400 dark:text-slate-500">
-                                  {t('noSelectableAgents')}
-                                </div>
-                              )}
+                          {projects.length === 0 && (
+                            <div className="px-2.5 py-1 text-[10px] text-slate-400 dark:text-slate-500">
+                              {t('noProjectsYet')}
                             </div>
                           )}
 
@@ -1097,7 +1304,7 @@ export default function App() {
                             </span>
                           </button>
                         </div>
-                      )}
+                      </Collapsible>
                     </div>
                   );
                 })}
@@ -1170,6 +1377,26 @@ export default function App() {
               <h1 className="min-w-0 truncate text-base font-bold text-slate-900 dark:text-slate-50">
                 {selectedTeam ? selectedTeam.name : t('selectOrCreateTeam')}
               </h1>
+              {selectedTeam && projects.length > 0 && (
+                <div className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-slate-50 px-2 py-1 dark:bg-slate-800">
+                  <FolderKanban className="h-3 w-3 text-slate-400" />
+                  <select
+                    value={activeProject?.key || ''}
+                    onChange={(event) => {
+                      const project = projects.find((p) => p.key === event.target.value);
+                      if (project) selectProject(project);
+                    }}
+                    title={t('projectSelectTip')}
+                    className="max-w-[10rem] bg-transparent text-[11px] font-medium text-slate-700 outline-none dark:text-slate-200"
+                  >
+                    {projects.map((project) => (
+                      <option key={project.id} value={project.key}>
+                        {project.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {navCollapsed && teams.length > 0 && (
                 <div ref={quickTeamSwitcherRef} className="relative shrink-0">
                   <button
@@ -1321,6 +1548,9 @@ export default function App() {
                         liveLogs={liveLogs}
                         dmAgent={dmAgent}
                         group={selectedGroup}
+                        projects={projects}
+                        activeProject={activeProject}
+                        onSelectProject={openProjectChat}
                         hasMoreMessages={hasMoreMessages}
                         loadingOlderMessages={loadingOlderMessages}
                         onLoadOlder={loadOlderMessages}
@@ -1342,10 +1572,27 @@ export default function App() {
                     />
                   </div>
                 )}
+                {activeTab === 'projects' && (
+                  <ProjectsPanel
+                    team={selectedTeam}
+                    projects={projects}
+                    activeProjectKey={activeProject?.key || ''}
+                    onOpenProject={openProjectChat}
+                    onCreate={() => {
+                      setEditingProject(null);
+                      setProjectModalOpen(true);
+                    }}
+                    onEdit={(project) => {
+                      setEditingProject(project);
+                      setProjectModalOpen(true);
+                    }}
+                    onDelete={handleProjectDeleted}
+                  />
+                )}
                 {activeTab === 'approvals' && (
                   <ApprovalQueue
                     team={selectedTeam}
-                    approvals={approvals}
+                    approvals={projectApprovals}
                     groups={chatGroups}
                     onRefresh={refreshAll}
                   />
@@ -1355,6 +1602,7 @@ export default function App() {
                     team={selectedTeam}
                     agents={agents}
                     roles={roles}
+                    projects={projects}
                     onRefresh={refreshAll}
                     onOpenDiff={(agentId) => {
                       setActiveTab('feed');
@@ -1505,6 +1753,19 @@ export default function App() {
           }}
           onSaved={handleGroupSaved}
           onDeleted={handleGroupDeleted}
+        />
+      )}
+
+      {projectModalOpen && selectedTeam && (
+        <ProjectModal
+          key={editingProject?.id || 'new-project'}
+          team={selectedTeam}
+          project={editingProject}
+          onClose={() => {
+            setProjectModalOpen(false);
+            setEditingProject(null);
+          }}
+          onSaved={handleProjectSaved}
         />
       )}
     </div>

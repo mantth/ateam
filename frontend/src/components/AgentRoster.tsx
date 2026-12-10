@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   KeyRound,
   Plug,
@@ -19,6 +19,7 @@ import {
   FileDiff,
   Search,
   Users,
+  FolderKanban,
 } from 'lucide-react';
 import { api } from '../api/client';
 import {
@@ -28,6 +29,7 @@ import {
   type Agent,
   type ApprovalMode,
   type ApproverScope,
+  type Project,
   type Team,
   type TeamRole,
 } from '../types';
@@ -45,11 +47,12 @@ interface Props {
   team: Team;
   agents: Agent[];
   roles: TeamRole[];
+  projects: Project[];
   onRefresh: () => void;
   onOpenDiff?: (agentId: string) => void;
 }
 
-export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Props) {
+export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDiff }: Props) {
   const { lang, t } = usePreferences();
   const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
@@ -82,6 +85,7 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
 
   // Create Agent form
   const [name, setName] = useState('');
+  const [projectKey, setProjectKey] = useState(projects[0]?.key || '');
   const [roleChoice, setRoleChoice] = useState('developer');
   const [customRoleName, setCustomRoleName] = useState('');
   const [perms, setPerms] = useState<string[]>(ROLE_PRESETS.developer.permissions);
@@ -131,6 +135,16 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
     }
   };
 
+  useEffect(() => {
+    if (!projectKey && projects[0]) {
+      setProjectKey(projects[0].key);
+      return;
+    }
+    if (projectKey && projects.length > 0 && !projects.some((p) => p.key === projectKey)) {
+      setProjectKey(projects[0].key);
+    }
+  }, [projects, projectKey]);
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
@@ -143,6 +157,7 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
     try {
       const created = await api.createAgent(team.id, {
         name: name.trim(),
+        project: projectKey || undefined,
         role: finalRole,
         permissions: perms,
         description: description.trim(),
@@ -642,7 +657,23 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div>
+              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+                {t('agentProjectLabel')}
+              </label>
+              <select
+                value={projectKey}
+                onChange={(e) => setProjectKey(e.target.value)}
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+              >
+                {projects.map((project) => (
+                  <option key={project.id} value={project.key}>
+                    {project.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('agentDescLabel')}
@@ -900,6 +931,40 @@ export function AgentRoster({ team, agents, roles, onRefresh, onOpenDiff }: Prop
                               <X className="h-3 w-3" />
                             </button>
                           </div>
+                        )}
+                        {projects.length > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                            <FolderKanban className="h-3 w-3 text-slate-400" />
+                            <select
+                              value={
+                                projects.some((p) => p.key === agent.project)
+                                  ? agent.project
+                                  : projects[0].key
+                              }
+                              disabled={busyId === agent.id}
+                              onChange={async (event) => {
+                                const nextProject = event.target.value;
+                                setBusyId(agent.id);
+                                setError('');
+                                try {
+                                  await api.updateAgent(team.id, agent.id, { project: nextProject });
+                                  onRefresh();
+                                } catch (err) {
+                                  setError((err as Error).message);
+                                } finally {
+                                  setBusyId(null);
+                                }
+                              }}
+                              title={t('agentProjectTip')}
+                              className="max-w-[8rem] bg-transparent outline-none"
+                            >
+                              {projects.map((project) => (
+                                <option key={project.id} value={project.key}>
+                                  {project.name}
+                                </option>
+                              ))}
+                            </select>
+                          </span>
                         )}
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${

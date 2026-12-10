@@ -97,6 +97,8 @@ func main() {
 		err = c.cmdWhoami()
 	case "teams":
 		err = c.cmdTeams(subArgs)
+	case "projects":
+		err = c.cmdProjects(subArgs)
 	case "agents":
 		err = c.cmdAgents(subArgs)
 	case "wake":
@@ -149,14 +151,15 @@ Commands:
   mcp            Run stdio MCP server (JSON-RPC 2.0 over stdin/stdout)
   whoami         Show authenticated identity and permissions
   teams          Manage teams (list | create)
+  projects       Manage projects (list | create)
   agents         Manage team agents (list | create | policy)
   wake           Wake a member to process pending inbox (requires agent.wake)
-  send           Send collaboration message/handoff with optional file upload
-  search         Search persisted team messages (--q, --kind, --sender)
+  send           Send collaboration message/handoff with optional file upload [--project KEY]
+  search         Search persisted team messages (--q, --kind, --sender, --project)
   edit           Edit an existing message (author/human/lead)
   delete         Delete a message (author/human/lead)
-  inbox          Pull persistent inbox (supports offline recovery & replay)
-  watch          Continuously watch for incoming messages with heartbeat
+  inbox          Pull persistent inbox (supports offline recovery & replay, --project)
+  watch          Continuously watch for incoming messages with heartbeat (--project)
   ack            Acknowledge a delivery as processed
   nack           Return a delivery to pending queue for redelivery
   files          Manage team collaboration files (list | upload | download | delete)
@@ -345,6 +348,39 @@ func (c *cliClient) cmdTeams(args []string) error {
 	return fmt.Errorf("usage: ateam teams [list|create]")
 }
 
+func (c *cliClient) cmdProjects(args []string) error {
+	teamID, err := c.resolveTeamID()
+	if err != nil {
+		return err
+	}
+	if len(args) == 0 || args[0] == "list" {
+		raw, err := c.doJSON(http.MethodGet, "/api/v1/teams/"+teamID+"/projects", nil)
+		if err != nil {
+			return err
+		}
+		return c.printRaw(raw)
+	}
+	if args[0] == "create" {
+		fs := flag.NewFlagSet("projects create", flag.ExitOnError)
+		name := fs.String("name", "", "Project name")
+		key := fs.String("key", "", "Stable project key (optional)")
+		desc := fs.String("desc", "", "Project description")
+		dir := fs.String("dir", "", "Project working directory (optional)")
+		_ = fs.Parse(args[1:])
+		raw, err := c.doJSON(http.MethodPost, "/api/v1/teams/"+teamID+"/projects", map[string]any{
+			"name":        *name,
+			"key":         *key,
+			"description": *desc,
+			"working_dir": *dir,
+		})
+		if err != nil {
+			return err
+		}
+		return c.printRaw(raw)
+	}
+	return fmt.Errorf("usage: ateam projects [list|create]")
+}
+
 func (c *cliClient) cmdAgents(args []string) error {
 	teamID, err := c.resolveTeamID()
 	if err != nil {
@@ -361,6 +397,7 @@ func (c *cliClient) cmdAgents(args []string) error {
 	case "create":
 		fs := flag.NewFlagSet("agents create", flag.ExitOnError)
 		name := fs.String("name", "", "Agent name")
+		project := fs.String("project", "", "Project key, ID, or name (defaults to the team's default project)")
 		role := fs.String("role", "developer", "Role (lead|developer|reviewer|observer)")
 		desc := fs.String("desc", "", "Description")
 		approval := fs.String("approval", "auto", "Approval mode (auto|require_approval)")
@@ -368,6 +405,7 @@ func (c *cliClient) cmdAgents(args []string) error {
 		_ = fs.Parse(args[1:])
 		raw, err := c.doJSON(http.MethodPost, "/api/v1/teams/"+teamID+"/agents", map[string]any{
 			"name":           *name,
+			"project":        *project,
 			"role":           *role,
 			"description":    *desc,
 			"approval_mode":  *approval,
@@ -429,6 +467,7 @@ func (c *cliClient) cmdSend(args []string) error {
 	}
 	fs := flag.NewFlagSet("send", flag.ExitOnError)
 	to := fs.String("to", "@team", "Target: agent names/IDs (comma-separated), @role:<role>, or @team")
+	project := fs.String("project", "", "Project key, ID, or name (defaults to your home project)")
 	kind := fs.String("kind", "handoff", "Message kind (task|handoff|doc_sync|question|update)")
 	title := fs.String("title", "", "Message title")
 	body := fs.String("body", "", "Message body (Markdown)")
@@ -453,6 +492,9 @@ func (c *cliClient) cmdSend(args []string) error {
 		"file_ids":       fileIDs,
 		"parent_id":      *parentID,
 		"force_approval": *forceApp,
+	}
+	if strings.TrimSpace(*project) != "" {
+		payload["project"] = strings.TrimSpace(*project)
 	}
 
 	switch {
@@ -487,6 +529,7 @@ func (c *cliClient) cmdSearch(args []string) error {
 	}
 	fs := flag.NewFlagSet("search", flag.ExitOnError)
 	query := fs.String("q", "", "Search keyword")
+	project := fs.String("project", "", "Filter by project key, ID, or name")
 	kind := fs.String("kind", "", "Filter by message kind")
 	sender := fs.String("sender", "", "Filter by sender name or ID")
 	limit := fs.Int("limit", 30, "Max results")
@@ -495,6 +538,9 @@ func (c *cliClient) cmdSearch(args []string) error {
 	q := url.Values{}
 	if *query != "" {
 		q.Set("q", *query)
+	}
+	if strings.TrimSpace(*project) != "" {
+		q.Set("project", strings.TrimSpace(*project))
 	}
 	if *kind != "" {
 		q.Set("kind", *kind)
@@ -566,6 +612,7 @@ func (c *cliClient) cmdInbox(args []string) error {
 	}
 	fs := flag.NewFlagSet("inbox", flag.ExitOnError)
 	sinceSeq := fs.Int64("since-seq", 0, "Only return messages with seq > since-seq")
+	project := fs.String("project", "", "Filter by project key, ID, or name")
 	replay := fs.Bool("replay", false, "Replay already-acked messages after since-seq")
 	peek := fs.Bool("peek", false, "Peek without marking delivered")
 	limit := fs.Int("limit", 30, "Max items")
@@ -574,6 +621,9 @@ func (c *cliClient) cmdInbox(args []string) error {
 	q := url.Values{}
 	q.Set("since_seq", fmt.Sprintf("%d", *sinceSeq))
 	q.Set("limit", fmt.Sprintf("%d", *limit))
+	if strings.TrimSpace(*project) != "" {
+		q.Set("project", strings.TrimSpace(*project))
+	}
 	if *replay {
 		q.Set("replay", "true")
 	}
@@ -594,13 +644,22 @@ func (c *cliClient) cmdWatch(args []string) error {
 	}
 	fs := flag.NewFlagSet("watch", flag.ExitOnError)
 	interval := fs.Int("interval", 3, "Poll interval in seconds")
+	project := fs.String("project", "", "Only watch a specific project key, ID, or name")
 	_ = fs.Parse(args)
+
+	watchQuery := url.Values{}
+	watchQuery.Set("include_leased", "true")
+	watchQuery.Set("limit", "50")
+	if strings.TrimSpace(*project) != "" {
+		watchQuery.Set("project", strings.TrimSpace(*project))
+	}
+	watchURL := "/api/v1/teams/" + teamID + "/inbox?" + watchQuery.Encode()
 
 	seen := map[string]bool{}
 	fmt.Fprintf(os.Stderr, "[ateam watch] connected to team %s (recovering offline inbox & watching)...\n", teamID)
 
 	for {
-		raw, err := c.doJSON(http.MethodGet, "/api/v1/teams/"+teamID+"/inbox?include_leased=true&limit=50", nil)
+		raw, err := c.doJSON(http.MethodGet, watchURL, nil)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "[ateam watch] poll error: %v\n", err)
 		} else {

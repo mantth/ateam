@@ -59,7 +59,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Collaboration is project-scoped: every message belongs to a project, and send_message defaults to your home project. Use list_projects to inspect available projects; collaborating in another project requires the project.cross permission. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -304,6 +304,26 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		return jsonTextResult(map[string]any{"team_id": teamID, "groups": groups})
 	})
 
+	// 2d. list_projects
+	type listProjectsArgs struct {
+		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "list_projects",
+		Description: "List the projects in your team. Every collaboration message belongs to a project; your home project is used by default when sending.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in listProjectsArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		projects, err := hub.ListProjects(ctx, actor, teamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{"team_id": teamID, "projects": projects})
+	})
+
 	// 3. send_message
 	type sendMessageArgs struct {
 		TeamID         string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
@@ -311,7 +331,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
 		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
 		GroupID        string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership and targets all group members"`
-		Project        string   `json:"project,omitempty" jsonschema:"Target project identifier (e.g. repo or workspace name) to scope FIFO ordering and prevent cross-project misconsumption"`
+		Project        string   `json:"project,omitempty" jsonschema:"Project ID, key, or name. Defaults to your home project; collaborating in another project requires the project.cross permission"`
 		Kind           string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
 		Title          string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
 		Body           string   `json:"body" jsonschema:"Markdown collaboration message body"`
@@ -322,7 +342,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "send_message",
-		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, the entire team, or a chat group, optionally attaching uploaded file IDs. Use target_type=human to reply privately to the Human Commander, or group_id to reply inside a group conversation.",
+		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, the entire project, or a chat group, optionally attaching uploaded file IDs. Messages default to your home project; use the project field to collaborate elsewhere when you have project.cross. Use target_type=human to reply privately to the Human Commander, or group_id to reply inside a group conversation.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in sendMessageArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
@@ -353,7 +373,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 	type pollInboxArgs struct {
 		TeamID        string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
 		AgentID       string `json:"agent_id,omitempty" jsonschema:"Optional target agent ID (human commander only)"`
-		Project       string `json:"project,omitempty" jsonschema:"Optional project filter: only return messages matching this project (per-project strict FIFO)"`
+		Project       string `json:"project,omitempty" jsonschema:"Optional project filter: project ID, key, or name (per-project strict FIFO)"`
 		SinceSeq      int64  `json:"since_seq,omitempty" jsonschema:"Only return messages with seq > since_seq"`
 		Replay        bool   `json:"replay,omitempty" jsonschema:"Include already-acked messages after since_seq for replay"`
 		IncludeLeased *bool  `json:"include_leased,omitempty" jsonschema:"Redeliver unacked previously fetched messages (default true)"`
@@ -658,7 +678,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 	type searchMessagesArgs struct {
 		TeamID   string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
 		GroupID  string `json:"group_id,omitempty" jsonschema:"Optional chat group ID to search only inside that group"`
-		Project  string `json:"project,omitempty" jsonschema:"Optional project identifier filter"`
+		Project  string `json:"project,omitempty" jsonschema:"Optional project filter: project ID, key, or name"`
 		Query    string `json:"query,omitempty" jsonschema:"Case-insensitive search keyword matching message title, body, or sender name"`
 		Kind     string `json:"kind,omitempty" jsonschema:"Optional kind filter: task, handoff, doc_sync, question, update, feedback_notice, approval_notice"`
 		Sender   string `json:"sender,omitempty" jsonschema:"Optional sender name or ID filter"`

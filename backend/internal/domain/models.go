@@ -12,6 +12,8 @@ const (
 	PermFeedbackCreate   = "feedback.create"
 	PermAgentManage      = "agent.manage"
 	PermAgentWake        = "agent.wake"
+	PermProjectManage    = "project.manage"
+	PermProjectCross     = "project.cross"
 )
 
 var AllPermissions = []string{
@@ -23,6 +25,8 @@ var AllPermissions = []string{
 	PermFeedbackCreate,
 	PermAgentManage,
 	PermAgentWake,
+	PermProjectManage,
+	PermProjectCross,
 }
 
 // Role presets.
@@ -177,6 +181,21 @@ type Team struct {
 	UpdatedAt   time.Time `json:"updated_at"`
 }
 
+// Project is a team-scoped collaboration container. Messages, deliveries, and
+// agents are assigned to exactly one project by its stable key.
+type Project struct {
+	ID           string    `json:"id"`
+	TeamID       string    `json:"team_id"`
+	Name         string    `json:"name"`
+	Key          string    `json:"key"`
+	Description  string    `json:"description"`
+	WorkingDir   string    `json:"working_dir,omitempty"`
+	AgentCount   int       `json:"agent_count,omitempty"`
+	MessageCount int       `json:"message_count,omitempty"`
+	CreatedAt    time.Time `json:"created_at"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
 type TeamRole struct {
 	ID          string    `json:"id"`
 	TeamID      string    `json:"team_id"`
@@ -217,6 +236,7 @@ const (
 type Agent struct {
 	ID                    string            `json:"id"`
 	TeamID                string            `json:"team_id"`
+	Project               string            `json:"project,omitempty"`
 	Name                  string            `json:"name"`
 	Role                  string            `json:"role"`
 	Permissions           []string          `json:"permissions"`

@@ -123,6 +123,10 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 		_ = st.Close()
 		return nil, fmt.Errorf("apply agent.wake permission migration: %w", err)
 	}
+	if err := st.EnsureProjects(context.Background()); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("ensure projects: %w", err)
+	}
 
 	br := broker.New(opts.RedisURL, opts.OnlineTTL)
 

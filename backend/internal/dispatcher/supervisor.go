@@ -556,6 +556,13 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	fmt.Fprintf(&b, "- Message ID: `%s` (seq #%d)\n", item.Message.ID, item.Message.Seq)
 	fmt.Fprintf(&b, "- From: %s (%s)\n", item.Message.SenderName, item.Message.SenderType)
 	fmt.Fprintf(&b, "- Kind: %s\n", item.Message.Kind)
+	if item.Message.Project != "" {
+		projectLabel := item.Message.Project
+		if project, err := s.hub.Store().GetProjectByKey(context.Background(), item.Message.TeamID, item.Message.Project); err == nil && project != nil {
+			projectLabel = fmt.Sprintf("%s (key: `%s`)", project.Name, project.Key)
+		}
+		fmt.Fprintf(&b, "- Project: %s\n", projectLabel)
+	}
 	if item.Message.GroupID != "" {
 		groupLabel := item.Message.GroupID
 		if group, err := s.hub.Store().GetChatGroup(context.Background(), item.Message.TeamID, item.Message.GroupID); err == nil && group != nil {
@@ -578,8 +585,9 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	b.WriteString("\n### Collaboration Instructions\n")
 	b.WriteString("1. Complete the requested work in your workspace.\n")
 	fmt.Fprintf(&b, "2. Use your ATeam MCP tools to collaborate (e.g. `send_message`, `upload_file`, `submit_feedback`) and call `ack_message` with `delivery_id: %q` once done.\n", item.Delivery.ID)
+	b.WriteString("3. Replies inherit the message's project automatically. To collaborate in a different project, pass its key to `send_message`; this requires the `project.cross` permission.\n")
 	if item.Message.GroupID != "" {
-		fmt.Fprintf(&b, "3. To reply inside this group conversation, call `send_message` with `group_id: %q`.\n", item.Message.GroupID)
+		fmt.Fprintf(&b, "4. To reply inside this group conversation, call `send_message` with `group_id: %q`.\n", item.Message.GroupID)
 	}
 	return b.String()
 }

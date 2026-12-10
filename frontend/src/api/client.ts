@@ -14,6 +14,7 @@ import type {
   IDEClientInfo,
   IDESyncResult,
   Message,
+  Project,
   RuntimeType,
   Team,
   TeamRole,
@@ -281,6 +282,28 @@ export const api = {
   deleteTeam: (teamId: string) =>
     request<void>(`/api/v1/teams/${teamId}`, { method: 'DELETE' }),
 
+  listProjects: (teamId: string) =>
+    request<{ projects: Project[] }>(`/api/v1/teams/${teamId}/projects`).then((r) => r.projects || []),
+  createProject: (
+    teamId: string,
+    payload: { name: string; key?: string; description?: string; working_dir?: string },
+  ) =>
+    request<Project>(`/api/v1/teams/${teamId}/projects`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateProject: (
+    teamId: string,
+    projectId: string,
+    payload: Partial<{ name: string; description: string; working_dir: string }>,
+  ) =>
+    request<Project>(`/api/v1/teams/${teamId}/projects/${projectId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteProject: (teamId: string, projectId: string) =>
+    request<void>(`/api/v1/teams/${teamId}/projects/${projectId}`, { method: 'DELETE' }),
+
   listRoles: (teamId: string) =>
     request<{ roles: TeamRole[] }>(`/api/v1/teams/${teamId}/roles`).then((r) => r.roles || []),
   createRole: (teamId: string, payload: { name: string; description?: string; permissions: string[] }) =>
@@ -325,6 +348,7 @@ export const api = {
     teamId: string,
     payload: {
       name: string;
+      project?: string;
       role: string;
       permissions?: string[];
       description?: string;
@@ -346,6 +370,7 @@ export const api = {
     agentId: string,
     payload: Partial<{
       name: string;
+      project: string;
       role: string;
       permissions: string[];
       description: string;
@@ -408,6 +433,7 @@ export const api = {
       q?: string;
       kind?: string;
       sender?: string;
+      project?: string;
       limit?: number;
       before_seq?: number;
       since_seq?: number;
@@ -419,6 +445,7 @@ export const api = {
     if (params.q) sp.set('q', params.q);
     if (params.kind && params.kind !== 'all') sp.set('kind', params.kind);
     if (params.sender) sp.set('sender', params.sender);
+    if (params.project) sp.set('project', params.project);
     if (params.before_seq && params.before_seq > 0) sp.set('before_seq', String(params.before_seq));
     if (params.since_seq && params.since_seq > 0) sp.set('since_seq', String(params.since_seq));
     if (params.group_id) sp.set('group_id', params.group_id);

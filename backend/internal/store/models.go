@@ -18,6 +18,22 @@ type TeamModel struct {
 
 func (TeamModel) TableName() string { return "teams" }
 
+// ProjectModel is a team-scoped collaboration container. Key is stable and
+// immutable so messages can reference it without a second lookup.
+type ProjectModel struct {
+	ID          string    `gorm:"primaryKey;type:text"`
+	TeamID      string    `gorm:"type:text;not null;index:idx_projects_team;uniqueIndex:idx_project_team_key"`
+	Key         string    `gorm:"type:text;not null;uniqueIndex:idx_project_team_key"`
+	Name        string    `gorm:"type:text;not null"`
+	Description string    `gorm:"type:text;not null;default:''"`
+	WorkingDir  string    `gorm:"type:text;not null;default:''"`
+	CreatedAt   time.Time `gorm:"not null"`
+	UpdatedAt   time.Time `gorm:"not null"`
+	Team        TeamModel `gorm:"foreignKey:TeamID;references:ID;constraint:OnDelete:CASCADE"`
+}
+
+func (ProjectModel) TableName() string { return "projects" }
+
 // SettingModel stores one-off migration markers and internal settings.
 type SettingModel struct {
 	Key       string    `gorm:"primaryKey;type:text"`
@@ -77,6 +93,7 @@ func (ChatGroupMemberModel) TableName() string { return "chat_group_members" }
 type AgentModel struct {
 	ID               string `gorm:"primaryKey;type:text"`
 	TeamID           string `gorm:"type:text;not null;index:idx_agents_team;uniqueIndex:idx_agent_team_name"`
+	Project          string `gorm:"type:text;not null;default:'';index:idx_agents_project"`
 	Name             string `gorm:"type:text;not null;uniqueIndex:idx_agent_team_name"`
 	Role             string `gorm:"type:text;not null"`
 	PermissionsJSON  string `gorm:"column:permissions_json;type:text;not null;default:'[]'"`
@@ -317,6 +334,7 @@ func (m AgentModel) toDomain(pendingCount, awaitingCount int) domain.Agent {
 	return domain.Agent{
 		ID:                    m.ID,
 		TeamID:                m.TeamID,
+		Project:               m.Project,
 		Name:                  m.Name,
 		Role:                  m.Role,
 		Permissions:           perms,

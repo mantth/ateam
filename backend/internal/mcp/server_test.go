@@ -76,14 +76,20 @@ func TestWakeMemberToolUsesWaker(t *testing.T) {
 		t.Fatalf("tools/list: %v", err)
 	}
 	found := false
+	listProjectsFound := false
 	for _, tool := range tools.Tools {
 		if tool.Name == "wake_member" {
 			found = true
-			break
+		}
+		if tool.Name == "list_projects" {
+			listProjectsFound = true
 		}
 	}
 	if !found {
 		t.Fatal("wake_member tool is not registered")
+	}
+	if !listProjectsFound {
+		t.Fatal("list_projects tool is not registered")
 	}
 
 	if _, err := clientSession.CallTool(ctx, &sdkmcp.CallToolParams{

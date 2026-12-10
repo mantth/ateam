@@ -1145,6 +1145,11 @@ func TestPerProjectStrictFIFOAndApprovalBlocking(t *testing.T) {
 	defer cleanup()
 
 	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "FIFOTeam"})
+	for _, key := range []string{"proj-a", "proj-b"} {
+		if _, err := hub.CreateProject(ctx, humanActor(), team.ID, service.CreateProjectInput{Name: key, Key: key}); err != nil {
+			t.Fatalf("create project %s: %v", key, err)
+		}
+	}
 	worker, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
 		Name:         "multi-proj-worker",
 		Role:         domain.RoleDeveloper,
@@ -1266,6 +1271,11 @@ func TestFIFOToggleChangesRequestedAndRequeue(t *testing.T) {
 	defer cleanup()
 
 	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "RequeueTeam"})
+	for _, key := range []string{"proj-x", "proj-y"} {
+		if _, err := hub.CreateProject(ctx, humanActor(), team.ID, service.CreateProjectInput{Name: key, Key: key}); err != nil {
+			t.Fatalf("create project %s: %v", key, err)
+		}
+	}
 	strictWorker, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
 		Name:         "strict-worker",
 		Role:         domain.RoleDeveloper,
@@ -1621,5 +1631,135 @@ func TestChatGroupMessagingAndVisibility(t *testing.T) {
 	groups, _ := hub.ListChatGroups(ctx, humanActor(), team.ID)
 	if len(groups) != 0 {
 		t.Fatalf("expected no groups after deletion, got %+v", groups)
+	}
+}
+
+func TestProjectsDriveDefaultAndCrossProjectCollaboration(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "projects.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "ProjectTeam"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	defaultProject, err := hub.Store().GetDefaultProject(ctx, team.ID)
+	if err != nil {
+		t.Fatalf("default project: %v", err)
+	}
+	if defaultProject.Key != "default" {
+		t.Fatalf("expected default project key, got %q", defaultProject.Key)
+	}
+
+	alpha, err := hub.CreateProject(ctx, humanActor(), team.ID, service.CreateProjectInput{Name: "Alpha", Key: "alpha"})
+	if err != nil {
+		t.Fatalf("create alpha: %v", err)
+	}
+	beta, err := hub.CreateProject(ctx, humanActor(), team.ID, service.CreateProjectInput{Name: "Beta", Key: "beta"})
+	if err != nil {
+		t.Fatalf("create beta: %v", err)
+	}
+
+	alphaDev, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alpha-dev",
+		Project:      alpha.Key,
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create alpha dev: %v", err)
+	}
+	betaDev, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "beta-dev",
+		Project:      beta.Key,
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create beta dev: %v", err)
+	}
+	alphaLead, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "alpha-lead",
+		Project:      alpha.Key,
+		Role:         domain.RoleLead,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create alpha lead: %v", err)
+	}
+
+	// Sending without an explicit project uses the agent's home project.
+	msg, err := hub.SendMessage(ctx, agentActor(alphaDev), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "Alpha project broadcast",
+	})
+	if err != nil {
+		t.Fatalf("send alpha broadcast: %v", err)
+	}
+	if msg.Project != alpha.Key {
+		t.Fatalf("expected alpha project, got %q", msg.Project)
+	}
+	if len(msg.Deliveries) != 1 || msg.Deliveries[0].RecipientAgentID != alphaLead.ID {
+		t.Fatalf("expected only alpha members to receive the broadcast, got %+v", msg.Deliveries)
+	}
+	betaMessages, err := hub.ListMessages(ctx, agentActor(betaDev), team.ID, service.ListMessagesInput{Limit: 50})
+	if err != nil {
+		t.Fatalf("list beta messages: %v", err)
+	}
+	for _, m := range betaMessages {
+		if m.ID == msg.ID {
+			t.Fatal("beta project must not see the alpha project broadcast")
+		}
+	}
+
+	// Cross-project direct collaboration requires project.cross.
+	if _, err := hub.SendMessage(ctx, agentActor(alphaDev), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{betaDev.ID},
+		Project:        beta.Key,
+		Body:           "Cross-project request",
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected cross-project send to be forbidden, got %v", err)
+	}
+	crossMsg, err := hub.SendMessage(ctx, agentActor(alphaLead), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{betaDev.ID},
+		Project:        beta.Key,
+		Body:           "Cross-project request from lead",
+	})
+	if err != nil {
+		t.Fatalf("expected lead cross-project send to succeed, got %v", err)
+	}
+	betaMessages, err = hub.ListMessages(ctx, agentActor(betaDev), team.ID, service.ListMessagesInput{Limit: 50})
+	if err != nil {
+		t.Fatalf("list beta messages after cross send: %v", err)
+	}
+	foundCross := false
+	for _, m := range betaMessages {
+		if m.ID == crossMsg.ID {
+			foundCross = true
+		}
+	}
+	if !foundCross {
+		t.Fatal("cross-project target must see the direct message")
+	}
+
+	// Project management also requires project.manage.
+	if _, err := hub.CreateProject(ctx, agentActor(alphaDev), team.ID, service.CreateProjectInput{Name: "Nope"}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected project creation to be forbidden, got %v", err)
+	}
+	if _, err := hub.CreateProject(ctx, agentActor(alphaLead), team.ID, service.CreateProjectInput{Name: "Gamma"}); err != nil {
+		t.Fatalf("expected lead project creation to succeed, got %v", err)
+	}
+
+	// Unknown projects fail instead of silently creating free-form tags.
+	if _, err := hub.SendMessage(ctx, agentActor(alphaDev), team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alphaLead.ID},
+		Project:        "missing-project",
+		Body:           "Unknown project",
+	}); !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("expected unknown project to be rejected, got %v", err)
 	}
 }

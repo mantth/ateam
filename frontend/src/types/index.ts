@@ -37,6 +37,19 @@ export interface Team {
   updated_at: string;
 }
 
+export interface Project {
+  id: string;
+  team_id: string;
+  name: string;
+  key: string;
+  description: string;
+  working_dir?: string;
+  agent_count?: number;
+  message_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface TeamRole {
   id: string;
   team_id: string;
@@ -65,6 +78,7 @@ export type RuntimeType = 'external' | 'claude_code' | 'codex' | 'acp' | 'custom
 export interface Agent {
   id: string;
   team_id: string;
+  project?: string;
   name: string;
   role: Role;
   permissions: string[];
@@ -330,13 +344,15 @@ export interface HealthInfo {
 
 export const ALL_PERMISSIONS = [
   { key: 'message.send', label: '发送定向/角色消息' },
-  { key: 'message.broadcast', label: '全团队广播' },
+  { key: 'message.broadcast', label: '项目广播' },
   { key: 'file.upload', label: '上传协作文件' },
   { key: 'file.read', label: '读取/下载文件' },
   { key: 'approval.review', label: '审批协作请求' },
   { key: 'feedback.create', label: '提出反馈/建议' },
   { key: 'agent.manage', label: '管理团队 Agent' },
   { key: 'agent.wake', label: '唤醒协作成员' },
+  { key: 'project.manage', label: '管理项目' },
+  { key: 'project.cross', label: '跨项目协作' },
 ] as const;
 
 export const ROLE_PRESETS: Record<string, { label: string; permissions: string[] }> = {

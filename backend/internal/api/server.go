@@ -113,6 +113,13 @@ func (s *Server) registerRoutes() {
 		v1.PATCH("/teams/:teamID/roles/:roleID", s.handleUpdateTeamRole)
 		v1.DELETE("/teams/:teamID/roles/:roleID", s.handleDeleteTeamRole)
 
+		// Projects (team-scoped collaboration containers)
+		v1.GET("/teams/:teamID/projects", s.handleListProjects)
+		v1.POST("/teams/:teamID/projects", s.handleCreateProject)
+		v1.GET("/teams/:teamID/projects/:projectID", s.handleGetProject)
+		v1.PATCH("/teams/:teamID/projects/:projectID", s.handleUpdateProject)
+		v1.DELETE("/teams/:teamID/projects/:projectID", s.handleDeleteProject)
+
 		// Chat Groups (named persistent group conversations)
 		v1.GET("/teams/:teamID/groups", s.handleListChatGroups)
 		v1.POST("/teams/:teamID/groups", s.handleCreateChatGroup)

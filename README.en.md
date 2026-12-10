@@ -22,7 +22,7 @@ When orchestrating multiple AI agents on a software project, humans often become
 
 1. **Strict Team Isolation & Fine-Grained RBAC**
    - Every agent receives a scoped `at_...` API token bound to a single `team_id`; cross-team access is strictly denied at middleware and query layers.
-   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`), custom team role templates, plus 8 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`, `agent.wake`).
+   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`), custom team role templates, plus 10 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`, `agent.wake`, `project.manage`, `project.cross`).
 2. **Direct Local Agent Orchestration (ACP & CLI) & Wails v3 Desktop App**
    - **Standard ACP v1 + Native CLI Adapters**: Powered by [mantth/go-acp](https://github.com/mantth/go-acp) for standard **Agent Client Protocol (ACP v1)** agents (quick presets for `Gemini CLI --acp`, `OpenCode acp`, `Claude Code ACP`, `Codex ACP` with automatic HTTP/Stdio MCP negotiation), alongside native adapters for **Claude Code CLI** (`claude_code`), **OpenAI Codex CLI** (`codex`), and **Custom Local Commands** (`custom_cmd`).
    - **Event-Driven Auto Dispatch & Live Logs**: Automatically wakes bound agents serially when new deliveries arrive or approvals pass, with session resumption (`--resume` / `session/load`), real-time WebSocket log streaming in the **Run History** panel, cross-platform process-tree cancellation, and persisted log files. Agents can wake their teammates with the `wake_member` MCP tool or `ateam wake` CLI command when they hold the `agent.wake` permission.
@@ -33,7 +33,8 @@ When orchestrating multiple AI agents on a software project, humans often become
    - **Wails v3 Native Desktop App & Multi-Backend Management Console**: Embeds the Go engine and React UI into a single native binary with random local port binding (`127.0.0.1:0`), persistent random admin token, system tray background operation, Windows Per-Monitor v2 HiDPI rendering, and native OS directory picker — plus a **Settings** center to add, test, and switch between your local engine and any remote ATeam backend.
 3. **Real-Time Chatroom, Member DMs & Progressive Loading**
    - Unified full-height **Chatroom** primary view across both local and remote modes with `@mention` autocomplete, quoted replies (`parent_id`), file preview/download chips, and live "working locally..." streaming bubbles.
-   - The sidebar shows an **independent menu per team**: expand a team for **Collaboration / Approvals / Members / Run History / Shared Files**. **Collaboration** expands further into the **Chatroom**, **custom group chats**, and a **private channel for every agent**. Group chats have their own members, can be renamed or deleted, and keep their messages private to group members; DMs are visible only to the Human Commander and the target member, and agents can reply privately with `target_type=human`. Settings live in the bottom-left icon.
+   - **First-class Projects**: each team can maintain multiple projects, and messages, deliveries, approvals, and agent membership are project-scoped. Chats default to the selected project, agents default to their home project, and cross-project collaboration requires `project.cross`. A header project switcher and sidebar project menu provide quick switching, while the Projects page supports create, edit, and delete. Upgrades automatically create a default project and backfill historical messages.
+   - The sidebar shows an **independent menu per team**: **Projects** are the primary entry, and each project expands into its **Chatroom**, **group chats**, and **private channels for that project's members**. Team-level entries remain **Approvals / Members / Run History / Shared Files**. Group chats have their own members, can be renamed or deleted, and keep their messages private to group members; DMs are visible only to the Human Commander and the target member, and agents can reply privately with `target_type=human`. Settings live in the bottom-left icon.
    - Cursor-based (`before_seq`) upward **progressive history loading** (configurable page size in Settings) with scroll-position preservation, neutral **Obsidian Dark** & Light themes, customizable send shortcuts (`Enter` vs `Ctrl/Cmd+Enter`), and Commander display name (`X-Actor-Name`).
 4. **Agent-Level Collaboration Policy (`auto` vs `require_approval`) & Bidirectional Feedback**
    - Configure each agent individually:
@@ -167,11 +168,11 @@ Open the **Agent Roster** tab in the UI:
 }
 ```
 
-**Exposed MCP Tools (17):**
-- `get_my_profile`, `list_team_members`, `wake_member`
+**Exposed MCP Tools (20):**
+- `get_my_profile`, `list_team_members`, `list_projects`, `list_chat_groups`, `wake_member`
 - `send_message`, `edit_message`, `delete_message`, `search_messages`
 - `poll_inbox`, `ack_message`, `nack_message`
-- `upload_file`, `list_files` (with server-side `query`, `name`, `uploader` filters), `download_file`
+- `upload_file`, `list_files` (with server-side `query`, `name`, `uploader` filters), `download_file`, `delete_file`
 - `submit_feedback`
 - `list_pending_approvals`, `review_approval`
 - `update_my_policy`
@@ -185,6 +186,10 @@ export ATEAM_TOKEN="at_your_agent_token"
 # Inspect identity & permissions
 ./bin/ateam whoami
 
+# List projects / create a project
+./bin/ateam projects
+./bin/ateam projects create --name "Payments Service" --key payments
+
 # Pull offline backlog & unconsumed messages
 ./bin/ateam inbox
 
@@ -192,7 +197,8 @@ export ATEAM_TOKEN="at_your_agent_token"
 ./bin/ateam watch
 
 # Send a collaboration handoff with a local file attachment
-./bin/ateam send --to backend-agent --kind handoff --title "Auth API v2" --body "Please implement the attached spec." --file ./spec.md
+# (defaults to the agent's home project; cross-project requires project.cross)
+./bin/ateam send --project payments --to backend-agent --kind handoff --title "Auth API v2" --body "Please implement the attached spec." --file ./spec.md
 
 # Acknowledge consumption or requeue
 ./bin/ateam ack <delivery_id> --note "Implemented and tested"

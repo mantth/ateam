@@ -16,7 +16,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
 
 1. **团队级严格隔离 + 细粒度角色与权限（RBAC）**
    - 每个 Agent 拥有独立的 `at_...` Token，严格绑定到单一 `team_id`，禁止任何跨团队访问。
-   - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 8 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`、`agent.wake`）。
+   - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 10 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`、`agent.wake`、`project.manage`、`project.cross`）。
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
    - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `ateam wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
@@ -27,7 +27,8 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - **Wails v3 本地桌面端 + 远程管理控制台**：进程内嵌入 Go 引擎与 React 前端，自动绑定 `127.0.0.1:0` 随机本地端口、生成持久化随机 Admin Token（免登直连）、支持系统托盘后台常驻、Windows Per-Monitor v2 HiDPI 清晰渲染与原生目录选择器；内置**系统设置**页面，支持添加/测试/一键切换任意远程 ATeam 后端。
 3. **实时聊天室主视图 + 成员私聊 + 渐进式加载**
    - 本地与远程模式共用三段式全高**聊天室主视图**：支持 `@` 成员自动补全、引用回复（自动串联 `parent_id`）、附件预览/下载、以及本地 Agent 执行时的实时「正在处理中」动态气泡。
-   - 侧边栏按团队展示**独立菜单**：每个团队可展开「协作消息 / 审批队列 / 团队成员 / 本地执行 / 共享文件」；「协作消息」可继续展开为**聊天室**、**自定义群聊**与**每个 Agent 的私聊频道**。群聊支持自选成员、改名和删除，群内消息独立归档且仅群成员可见；私聊消息仅人类指挥官与目标成员可见，Agent 可通过 `target_type=human` 私聊回复指挥官。系统设置收纳在左下角图标中。
+   - **显式项目容器**：每个团队可维护多个项目，协作消息、投递、审批与 Agent 归属均绑定项目；聊天默认使用当前项目，Agent 默认使用其归属项目，跨项目协作需具备 `project.cross` 权限。顶部项目切换器与侧边栏项目菜单支持快速切换，项目页可创建、编辑和删除项目；升级时自动创建默认项目并回填历史消息。
+   - 侧边栏按团队展示**独立菜单**：每个团队以**项目**为主入口，项目下展开**聊天室**、**群聊**与**每个项目成员的私聊频道**；团队级入口保留「审批队列 / 团队成员 / 运行记录 / 共享文件」。群聊支持自选成员、改名和删除，群内消息独立归档且仅群成员可见；私聊消息仅人类指挥官与目标成员可见，Agent 可通过 `target_type=human` 私聊回复指挥官。系统设置收纳在左下角图标中。
    - 基于 `before_seq` 游标实现向上滚动**渐进式历史加载**（默认 30 条/页，可在设置中调整），自动保持滚动位置不跳动；支持浅色与中性纯黑 Obsidian 暗色主题、自定义发送快捷键（`Enter` / `Ctrl+Enter`）与指挥官显示名称（`X-Actor-Name`）。
 4. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。
@@ -128,11 +129,11 @@ docker compose up -d --build
 }
 ```
 
-暴露的 MCP 工具（17 个）：
-- `get_my_profile` / `list_team_members` / `wake_member`
+暴露的 MCP 工具（20 个）：
+- `get_my_profile` / `list_team_members` / `list_projects` / `list_chat_groups` / `wake_member`
 - `send_message` / `edit_message` / `delete_message` / `search_messages`
 - `poll_inbox` / `ack_message` / `nack_message`
-- `upload_file` / `list_files`（支持 `query` / `name` / `uploader` 服务端筛选）/ `download_file`
+- `upload_file` / `list_files`（支持 `query` / `name` / `uploader` 服务端筛选）/ `download_file` / `delete_file`
 - `submit_feedback`
 - `list_pending_approvals` / `review_approval`
 - `update_my_policy`
@@ -164,14 +165,18 @@ export ATEAM_TOKEN="at_your_agent_token"
 # 查看身份与权限
 ./bin/ateam whoami
 
+# 查看团队项目 / 新建项目
+./bin/ateam projects
+./bin/ateam projects create --name "支付服务" --key payments
+
 # 拉取离线积压与未消费消息
 ./bin/ateam inbox
 
 # 持续监听并保持在线状态
 ./bin/ateam watch
 
-# 投递协作消息并附带本地文件
-./bin/ateam send --to backend-agent --kind handoff --title "新增登录接口" --body "请按附件实现" --file ./spec.md
+# 投递协作消息并附带本地文件（默认使用 Agent 归属项目；跨项目需 project.cross）
+./bin/ateam send --project payments --to backend-agent --kind handoff --title "新增登录接口" --body "请按附件实现" --file ./spec.md
 
 # 消费确认 / 退回重消费
 ./bin/ateam ack <delivery_id> --note "已完成开发与单测"
