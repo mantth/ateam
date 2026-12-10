@@ -210,24 +210,66 @@ func (s *Supervisor) CancelRun(ctx context.Context, actor domain.Actor, teamID, 
 }
 
 func (s *Supervisor) ReadRunLogs(ctx context.Context, actor domain.Actor, teamID, runID string) (string, error) {
+	logs, _, err := s.ReadRunLogBundle(ctx, actor, teamID, runID)
+	return logs, err
+}
+
+// ReadRunLogBundle returns both the human-readable raw log file and structured
+// entries used by the timeline view. Legacy log files are parsed on the fly.
+func (s *Supervisor) ReadRunLogBundle(ctx context.Context, actor domain.Actor, teamID, runID string) (string, []domain.RunLogChunk, error) {
 	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	run, err := s.hub.Store().GetAgentRun(ctx, teamID, runID)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if run.LogPath == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	data, err := os.ReadFile(run.LogPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return "", nil
+			return "", nil, nil
 		}
-		return "", err
+		return "", nil, err
 	}
-	return string(data), nil
+	entries := readRunLogEntries(run.LogPath, data)
+	for i := range entries {
+		if entries[i].RunID == "" {
+			entries[i].RunID = run.ID
+		}
+		if entries[i].AgentID == "" {
+			entries[i].AgentID = run.AgentID
+		}
+		if entries[i].AgentName == "" {
+			entries[i].AgentName = run.AgentName
+		}
+		// Legacy ACP logs did not mark streamed message chunks as deltas.
+		// Mark them here so historical runs render as coherent replies.
+		if run.RuntimeType == domain.RuntimeACP &&
+			entries[i].Kind == domain.RunLogKindMessage &&
+			entries[i].Stream == "stdout" &&
+			!runLogMetaBool(entries[i].Meta, "delta") {
+			if entries[i].Meta == nil {
+				entries[i].Meta = map[string]any{}
+			}
+			entries[i].Meta["delta"] = true
+		}
+	}
+	if run.Status == domain.RunStatusRunning {
+		return string(data), entries, nil
+	}
+	return string(data), compactRunLogEntries(entries), nil
+}
+
+func readRunLogEntries(logPath string, raw []byte) []domain.RunLogChunk {
+	if entriesPath := runLogEntriesPath(logPath); entriesPath != "" {
+		if data, err := os.ReadFile(entriesPath); err == nil && len(strings.TrimSpace(string(data))) > 0 {
+			return parseStructuredRunLogEntries(string(data))
+		}
+	}
+	return parseLegacyRunLogEntries(string(raw))
 }
 
 func (s *Supervisor) enqueue(parentCtx context.Context, teamID, agentID string, manual bool) {
@@ -422,28 +464,41 @@ func (s *Supervisor) executeItem(
 	defer s.hub.DisconnectAgentStream(agentActor, "local_run_finished")
 
 	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	entriesFile, _ := os.OpenFile(runLogEntriesPath(logPath), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	var logMu sync.Mutex
 	writeLog := func(chunk runtime.LogChunk) {
+		kind := domain.NormalizeRunLogKind(chunk.Stream, chunk.Kind)
+		entry := domain.RunLogChunk{
+			RunID:     runID,
+			AgentID:   agent.ID,
+			AgentName: agent.Name,
+			Stream:    chunk.Stream,
+			Kind:      kind,
+			Text:      chunk.Text,
+			Meta:      chunk.Meta,
+			Timestamp: chunk.Timestamp,
+		}
 		logMu.Lock()
 		if logFile != nil {
-			_, _ = fmt.Fprintf(logFile, "[%s][%s] %s\n", chunk.Timestamp.Format(time.RFC3339), chunk.Stream, chunk.Text)
+			_, _ = fmt.Fprint(logFile, formatRunLogLine(kind, chunk.Stream, chunk.Text, chunk.Meta, chunk.Timestamp))
+		}
+		if entriesFile != nil {
+			if raw, err := json.Marshal(entry); err == nil {
+				_, _ = entriesFile.Write(append(raw, '\n'))
+			}
 		}
 		logMu.Unlock()
 		s.hub.Broker().Publish(domain.Event{
-			Type:   "agent.run.log",
-			TeamID: agent.TeamID,
-			Payload: domain.RunLogChunk{
-				RunID:     runID,
-				AgentID:   agent.ID,
-				AgentName: agent.Name,
-				Stream:    chunk.Stream,
-				Text:      chunk.Text,
-				Timestamp: chunk.Timestamp,
-			},
+			Type:    "agent.run.log",
+			TeamID:  agent.TeamID,
+			Payload: entry,
 		})
 	}
 	if logFile != nil {
 		defer logFile.Close()
+	}
+	if entriesFile != nil {
+		defer entriesFile.Close()
 	}
 
 	serverURL := s.ServerURL()

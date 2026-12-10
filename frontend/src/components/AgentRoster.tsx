@@ -40,6 +40,9 @@ import { ConnectModal } from './ConnectModal';
 import { LocalRuntimeModal } from './LocalRuntimeModal';
 import { EntityAvatar } from './EntityAvatar';
 import { RoleIcon } from './RoleIcon';
+import { PopupSelect } from './PopupSelect';
+import { MobileSheet } from './MobileSheet';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 const CUSTOM_ROLE_SENTINEL = '__custom__';
 
@@ -56,11 +59,16 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
   const { lang, t } = usePreferences();
   const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
+  const isMobile = useMediaQuery('(max-width: 767px)');
 
   const [showCreate, setShowCreate] = useState(false);
   const [showRolesPanel, setShowRolesPanel] = useState(false);
   const [connectAgent, setConnectAgent] = useState<Agent | null>(null);
   const [runtimeAgent, setRuntimeAgent] = useState<Agent | null>(null);
+  const [configAgentId, setConfigAgentId] = useState<string | null>(null);
+  const configAgent = configAgentId
+    ? agents.find((agent) => agent.id === configAgentId) || null
+    : null;
   const [editingPermsId, setEditingPermsId] = useState<string | null>(null);
   const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null);
   const [agentQuery, setAgentQuery] = useState('');
@@ -374,6 +382,228 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
       )
     : agents;
 
+  const renderAgentConfig = (agent: Agent) => {
+    const isAuto = agent.approval_mode === 'auto';
+    const isExpanded = editingPermsId === agent.id;
+    return (
+      <>
+                {/* Local Runtime Binding Bar */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Cpu className="h-4 w-4 shrink-0 text-slate-400" />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                        <span>{isZh ? '运行方式' : 'Runtime'}</span>
+                        <span className="rounded bg-indigo-100/80 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
+                          {agent.runtime_type === 'claude_code'
+                            ? 'Claude Code'
+                            : agent.runtime_type === 'codex'
+                              ? 'Codex'
+                              : agent.runtime_type === 'acp'
+                                ? isZh
+                                  ? 'ACP 协议'
+                                  : 'ACP'
+                                : agent.runtime_type === 'custom_cmd'
+                                  ? isZh
+                                    ? '自定义命令'
+                                    : 'Custom'
+                                  : isZh
+                                    ? '外部接入'
+                                    : 'External'}
+                        </span>
+                        {agent.runtime_type && agent.runtime_type !== 'external' && agent.auto_dispatch && (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
+                            {isZh ? '自动唤醒' : 'Auto'}
+                          </span>
+                        )}
+                      </div>
+                      {agent.working_dir && (
+                        <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                          {agent.working_dir}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {agent.runtime_type && agent.runtime_type !== 'external' && (
+                      <button
+                        disabled={busyId === agent.id}
+                        onClick={() => handleDispatch(agent)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                      >
+                        <Play className="h-3 w-3" />
+                        {isZh ? '唤醒' : 'Wake'}
+                      </button>
+                    )}
+                    {agent.working_dir && onOpenDiff && (
+                      <button
+                        onClick={() => onOpenDiff(agent.id)}
+                        title={t('rosterOpenDiffTip')}
+                        className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                      >
+                        <FileDiff className="h-3 w-3" />
+                        {t('rosterOpenDiff')}
+                      </button>
+                    )}
+                    <button
+                  onClick={() => {
+                    setRuntimeAgent(agent);
+                    setConfigAgentId(null);
+                  }}
+                      className="rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                    >
+                      {isZh ? '配置' : 'Configure'}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Agent-level Collaboration Policy Switch */}
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2.5 dark:border-transparent dark:bg-slate-800/40">
+                  <div className="flex items-center gap-2">
+                    {isAuto ? (
+                      <Zap className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <ShieldCheck className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+                    )}
+                    <div>
+                      <div className="text-xs font-medium text-slate-800 dark:text-slate-100">
+                        {isAuto ? t('policyAutoTitle') : t('policyRequireTitle')}
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {isAuto ? t('policyAutoDesc') : scopeDesc(agent.approver_scope)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {!isAuto && (
+                      <PopupSelect
+                        disabled={busyId === agent.id}
+                        value={agent.approver_scope}
+                        options={APPROVER_SCOPE_OPTIONS.map((option) => ({
+                          value: option.value,
+                          label: scopeLabel(option.value),
+                        }))}
+                        onChange={(value) =>
+                          handleChangeScope(agent, value as ApproverScope)
+                        }
+                        ariaLabel={t('approverScopeLabel')}
+                        className="rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] text-slate-700 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
+                      />
+                    )}
+                    <button
+                      disabled={busyId === agent.id}
+                      onClick={() => handleTogglePolicy(agent)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                        isAuto
+                          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:hover:bg-amber-900/70'
+                          : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70'
+                      }`}
+                    >
+                      {isAuto ? t('switchToRequire') : t('switchToAuto')}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Per-Project Strict FIFO Toggle & Risk Notice */}
+                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
+                      <span>{isZh ? '项目顺序处理' : 'Project ordering'}</span>
+                      <span
+                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
+                          agent.strict_fifo !== false
+                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
+                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {agent.strict_fifo !== false
+                          ? isZh
+                            ? '已开启'
+                            : 'Enabled'
+                          : isZh
+                            ? '已关闭'
+                            : 'Disabled'}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                      {agent.strict_fifo !== false
+                        ? isZh
+                          ? '同一项目的消息逐条处理'
+                          : 'Process messages one at a time within each project'
+                        : isZh
+                          ? '允许同项目消息并发处理'
+                          : 'Allow concurrent processing within each project'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyId === agent.id}
+                    onClick={() => handleToggleFIFO(agent)}
+                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      agent.strict_fifo !== false
+                        ? 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
+                        : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
+                    }`}
+                  >
+                    {agent.strict_fifo !== false
+                      ? isZh
+                        ? '关闭 FIFO'
+                        : 'Disable FIFO'
+                      : isZh
+                        ? '开启 FIFO'
+                        : 'Enable FIFO'}
+                  </button>
+                </div>
+
+                {/* Permissions */}
+                <div className="mt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <Shield className="h-3 w-3" />
+                      {t('permsCountLabel')}
+                    </span>
+                    <button
+                      onClick={() => setEditingPermsId(isExpanded ? null : agent.id)}
+                      className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
+                    >
+                      <SlidersHorizontal className="h-3 w-3" />
+                      {isExpanded ? t('collapsePerms') : t('editPerms')}
+                    </button>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    {isExpanded
+                      ? ALL_PERMISSIONS.map((p) => {
+                          const has = agent.permissions.includes(p.key);
+                          return (
+                            <button
+                              key={p.key}
+                              disabled={busyId === agent.id}
+                              onClick={() => handleToggleAgentPerm(agent, p.key)}
+                              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
+                                has
+                                  ? 'border-transparent bg-indigo-50 font-medium text-indigo-700 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300'
+                                  : 'border-transparent bg-white text-slate-400 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
+                              }`}
+                            >
+                              {has ? '✓ ' : '+ '}
+                              {permLabel(p.key)}
+                            </button>
+                          );
+                        })
+                      : agent.permissions.map((p) => (
+                          <span
+                            key={p}
+                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                          >
+                            {permLabel(p)}
+                          </span>
+                        ))}
+                  </div>
+                </div>
+      </>
+    );
+  };
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -406,12 +636,12 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
       {/* Team Custom Role Templates Manager */}
       {showRolesPanel && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setShowRolesPanel(false);
           }}
         >
-        <div className="max-h-[90vh] w-full max-w-4xl overflow-y-auto rounded-2xl border border-transparent bg-white p-5 space-y-4 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
+        <div className="max-h-[92vh] w-full max-w-4xl space-y-4 overflow-y-auto rounded-t-2xl border border-transparent bg-white p-4 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl sm:p-5 dark:border-transparent dark:bg-slate-900">
           <div className="flex items-center justify-between">
             <div>
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -566,14 +796,14 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
       {/* Register Agent Form */}
       {showCreate && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+          className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
           onMouseDown={(e) => {
             if (e.target === e.currentTarget) setShowCreate(false);
           }}
         >
         <form
           onSubmit={handleCreate}
-          className="max-h-[90vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-transparent bg-white p-5 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
+          className="max-h-[92vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-t-2xl border border-transparent bg-white p-4 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl sm:p-5 dark:border-transparent dark:bg-slate-900"
         >
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-50">
@@ -608,30 +838,25 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                 />
                 {t('rolePresetLabel')}
               </label>
-              <select
+              <PopupSelect
                 value={roleChoice}
-                onChange={(e) => handleRoleChoiceChange(e.target.value)}
-                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              >
-                <optgroup label={t('builtinGroup')}>
-                  {Object.keys(ROLE_PRESETS).map((k) => (
-                    <option key={k} value={k}>
-                      {roleLabel(k)}
-                    </option>
-                  ))}
-                </optgroup>
-                {roles.length > 0 && (
-                  <optgroup label={t('customGroup')}>
-                    {roles.map((r) => (
-                      <option key={r.id} value={r.name}>
-                        {r.name}
-                        {r.description ? ` · ${r.description}` : ''}
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                <option value={CUSTOM_ROLE_SENTINEL}>{t('customFreeOption')}</option>
-              </select>
+                options={[
+                  ...Object.keys(ROLE_PRESETS).map((key) => ({
+                    value: key,
+                    label: roleLabel(key),
+                    group: t('builtinGroup'),
+                  })),
+                  ...roles.map((role) => ({
+                    value: role.name,
+                    label: `${role.name}${role.description ? ` · ${role.description}` : ''}`,
+                    group: t('customGroup'),
+                  })),
+                  { value: CUSTOM_ROLE_SENTINEL, label: t('customFreeOption') },
+                ]}
+                onChange={handleRoleChoiceChange}
+                ariaLabel={t('rolePresetLabel')}
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+              />
               {roleChoice === CUSTOM_ROLE_SENTINEL && (
                 <input
                   required
@@ -646,14 +871,16 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('approvalModeLabel')}
               </label>
-              <select
+              <PopupSelect
                 value={approvalMode}
-                onChange={(e) => setApprovalMode(e.target.value as ApprovalMode)}
-                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="auto">{t('modeAutoOption')}</option>
-                <option value="require_approval">{t('modeRequireOption')}</option>
-              </select>
+                options={[
+                  { value: 'auto', label: t('modeAutoOption') },
+                  { value: 'require_approval', label: t('modeRequireOption') },
+                ]}
+                onChange={(value) => setApprovalMode(value as ApprovalMode)}
+                ariaLabel={t('approvalModeLabel')}
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+              />
             </div>
           </div>
 
@@ -662,17 +889,16 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('agentProjectLabel')}
               </label>
-              <select
+              <PopupSelect
                 value={projectKey}
-                onChange={(e) => setProjectKey(e.target.value)}
-                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              >
-                {projects.map((project) => (
-                  <option key={project.id} value={project.key}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
+                options={projects.map((project) => ({
+                  value: project.key,
+                  label: project.name,
+                }))}
+                onChange={setProjectKey}
+                ariaLabel={t('agentProjectLabel')}
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+              />
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -689,17 +915,16 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {t('approverScopeLabel')}
               </label>
-              <select
+              <PopupSelect
                 value={approverScope}
-                onChange={(e) => setApproverScope(e.target.value as ApproverScope)}
-                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              >
-                {APPROVER_SCOPE_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {scopeLabel(opt.value)}
-                  </option>
-                ))}
-              </select>
+                options={APPROVER_SCOPE_OPTIONS.map((option) => ({
+                  value: option.value,
+                  label: scopeLabel(option.value),
+                }))}
+                onChange={(value) => setApproverScope(value as ApproverScope)}
+                ariaLabel={t('approverScopeLabel')}
+                className="w-full rounded-lg border border-transparent bg-white px-3 py-2 text-xs dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+              />
             </div>
           </div>
 
@@ -767,7 +992,7 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
               />
             </div>
 
-            <div className="max-h-[62vh] space-y-1 overflow-y-auto pr-0.5">
+            <div className="max-h-[40vh] space-y-1 overflow-y-auto pr-0.5 xl:max-h-[62vh]">
               {visibleAgents.map((agent) => {
                 const active = selectedAgent?.id === agent.id;
                 return (
@@ -839,8 +1064,6 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
           <div className="grid grid-cols-1 gap-4">
         {agents.map((agent) => {
           if (agent.id !== selectedAgent?.id) return null;
-          const isAuto = agent.approval_mode === 'auto';
-          const isExpanded = editingPermsId === agent.id;
           const isEditingRole = editingRoleId === agent.id;
           return (
             <div
@@ -884,29 +1107,28 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                               }
                               className="h-3 w-3 text-slate-400"
                             />
-                            <select
+                            <PopupSelect
                               value={editAgentRoleVal}
-                              onChange={(e) => setEditAgentRoleVal(e.target.value)}
-                              className="rounded-md border border-transparent bg-white px-1.5 py-0.5 text-[11px] outline-none dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-                            >
-                              <optgroup label={t('builtinGroup')}>
-                                {Object.keys(ROLE_PRESETS).map((k) => (
-                                  <option key={k} value={k}>
-                                    {roleLabel(k)}
-                                  </option>
-                                ))}
-                              </optgroup>
-                              {roles.length > 0 && (
-                                <optgroup label={t('customGroup')}>
-                                  {roles.map((r) => (
-                                    <option key={r.id} value={r.name}>
-                                      {r.name}
-                                    </option>
-                                  ))}
-                                </optgroup>
-                              )}
-                              <option value={CUSTOM_ROLE_SENTINEL}>{t('customFreeOption')}</option>
-                            </select>
+                              options={[
+                                ...Object.keys(ROLE_PRESETS).map((key) => ({
+                                  value: key,
+                                  label: roleLabel(key),
+                                  group: t('builtinGroup'),
+                                })),
+                                ...roles.map((role) => ({
+                                  value: role.name,
+                                  label: role.name,
+                                  group: t('customGroup'),
+                                })),
+                                {
+                                  value: CUSTOM_ROLE_SENTINEL,
+                                  label: t('customFreeOption'),
+                                },
+                              ]}
+                              onChange={setEditAgentRoleVal}
+                              ariaLabel={t('rolePresetLabel')}
+                              className="rounded-md border border-transparent bg-white px-1.5 py-0.5 text-[11px] dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+                            />
                             {editAgentRoleVal === CUSTOM_ROLE_SENTINEL && (
                               <input
                                 value={editAgentRoleCustom}
@@ -935,15 +1157,18 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                         {projects.length > 0 && (
                           <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                             <FolderKanban className="h-3 w-3 text-slate-400" />
-                            <select
+                            <PopupSelect
                               value={
                                 projects.some((p) => p.key === agent.project)
-                                  ? agent.project
+                                  ? agent.project || ''
                                   : projects[0].key
                               }
+                              options={projects.map((project) => ({
+                                value: project.key,
+                                label: project.name,
+                              }))}
                               disabled={busyId === agent.id}
-                              onChange={async (event) => {
-                                const nextProject = event.target.value;
+                              onChange={async (nextProject) => {
                                 setBusyId(agent.id);
                                 setError('');
                                 try {
@@ -955,15 +1180,10 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                                   setBusyId(null);
                                 }
                               }}
+                              ariaLabel={t('agentProjectLabel')}
                               title={t('agentProjectTip')}
-                              className="max-w-[8rem] bg-transparent outline-none"
-                            >
-                              {projects.map((project) => (
-                                <option key={project.id} value={project.key}>
-                                  {project.name}
-                                </option>
-                              ))}
-                            </select>
+                              className="max-w-[8rem] bg-transparent p-0"
+                            />
                           </span>
                         )}
                         <span
@@ -981,14 +1201,28 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                       </p>
                     </div>
                   </div>
-                  <button
-                    onClick={() => setConnectAgent(agent)}
-                    title={t('connectMcpCliTip')}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2.5 py-1.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
-                  >
-                    <Plug className="h-3.5 w-3.5" />
-                    {t('connectMcpCli')}
-                  </button>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfigAgentId(agent.id);
+                        setEditingPermsId(agent.id);
+                      }}
+                      title={isZh ? '成员配置' : 'Member configuration'}
+                      aria-label={isZh ? '成员配置' : 'Member configuration'}
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-slate-100 text-slate-600 transition hover:bg-slate-200 md:hidden dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    >
+                      <SlidersHorizontal className="h-4 w-4" />
+                    </button>
+                    <button
+                      onClick={() => setConnectAgent(agent)}
+                      title={t('connectMcpCliTip')}
+                      className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300 dark:hover:bg-indigo-900/60"
+                    >
+                      <Plug className="h-3.5 w-3.5" />
+                      {t('connectMcpCli')}
+                    </button>
+                  </div>
                 </div>
 
                 {/* Live Durable Queue Metrics */}
@@ -1013,215 +1247,7 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                   </div>
                 </div>
 
-                {/* Local Runtime Binding Bar */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Cpu className="h-4 w-4 shrink-0 text-slate-400" />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
-                        <span>{isZh ? '运行方式' : 'Runtime'}</span>
-                        <span className="rounded bg-indigo-100/80 px-1.5 py-0.2 text-[10px] font-semibold text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300">
-                          {agent.runtime_type === 'claude_code'
-                            ? 'Claude Code'
-                            : agent.runtime_type === 'codex'
-                              ? 'Codex'
-                              : agent.runtime_type === 'acp'
-                                ? isZh
-                                  ? 'ACP 协议'
-                                  : 'ACP'
-                                : agent.runtime_type === 'custom_cmd'
-                                  ? isZh
-                                    ? '自定义命令'
-                                    : 'Custom'
-                                  : isZh
-                                    ? '外部接入'
-                                    : 'External'}
-                        </span>
-                        {agent.runtime_type && agent.runtime_type !== 'external' && agent.auto_dispatch && (
-                          <span className="rounded bg-emerald-100 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300">
-                            {isZh ? '自动唤醒' : 'Auto'}
-                          </span>
-                        )}
-                      </div>
-                      {agent.working_dir && (
-                        <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                          {agent.working_dir}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    {agent.runtime_type && agent.runtime_type !== 'external' && (
-                      <button
-                        disabled={busyId === agent.id}
-                        onClick={() => handleDispatch(agent)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2 py-1 text-[11px] font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                      >
-                        <Play className="h-3 w-3" />
-                        {isZh ? '唤醒' : 'Wake'}
-                      </button>
-                    )}
-                    {agent.working_dir && onOpenDiff && (
-                      <button
-                        onClick={() => onOpenDiff(agent.id)}
-                        title={t('rosterOpenDiffTip')}
-                        className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                      >
-                        <FileDiff className="h-3 w-3" />
-                        {t('rosterOpenDiff')}
-                      </button>
-                    )}
-                    <button
-                      onClick={() => setRuntimeAgent(agent)}
-                      className="rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
-                    >
-                      {isZh ? '配置' : 'Configure'}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Agent-level Collaboration Policy Switch */}
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2.5 dark:border-transparent dark:bg-slate-800/40">
-                  <div className="flex items-center gap-2">
-                    {isAuto ? (
-                      <Zap className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <ShieldCheck className="h-4 w-4 text-amber-600 dark:text-amber-400" />
-                    )}
-                    <div>
-                      <div className="text-xs font-medium text-slate-800 dark:text-slate-100">
-                        {isAuto ? t('policyAutoTitle') : t('policyRequireTitle')}
-                      </div>
-                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {isAuto ? t('policyAutoDesc') : scopeDesc(agent.approver_scope)}
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {!isAuto && (
-                      <select
-                        disabled={busyId === agent.id}
-                        value={agent.approver_scope}
-                        onChange={(e) => handleChangeScope(agent, e.target.value as ApproverScope)}
-                        className="rounded-lg border border-transparent bg-white px-2 py-1 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
-                      >
-                        {APPROVER_SCOPE_OPTIONS.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {scopeLabel(opt.value)}
-                          </option>
-                        ))}
-                      </select>
-                    )}
-                    <button
-                      disabled={busyId === agent.id}
-                      onClick={() => handleTogglePolicy(agent)}
-                      className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                        isAuto
-                          ? 'bg-amber-100 text-amber-800 hover:bg-amber-200 dark:bg-amber-950/70 dark:text-amber-300 dark:hover:bg-amber-900/70'
-                          : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200 dark:bg-emerald-950/70 dark:text-emerald-300 dark:hover:bg-emerald-900/70'
-                      }`}
-                    >
-                      {isAuto ? t('switchToRequire') : t('switchToAuto')}
-                    </button>
-                  </div>
-                </div>
-
-                {/* Per-Project Strict FIFO Toggle & Risk Notice */}
-                <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-transparent bg-slate-50/70 px-3.5 py-2 dark:border-transparent dark:bg-slate-800/40">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 text-xs font-medium text-slate-800 dark:text-slate-100">
-                      <span>{isZh ? '项目顺序处理' : 'Project ordering'}</span>
-                      <span
-                        className={`rounded px-1.5 py-0.2 text-[10px] font-semibold ${
-                          agent.strict_fifo !== false
-                            ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
-                            : 'bg-slate-200 text-slate-600 dark:bg-slate-700 dark:text-slate-300'
-                        }`}
-                      >
-                        {agent.strict_fifo !== false
-                          ? isZh
-                            ? '已开启'
-                            : 'Enabled'
-                          : isZh
-                            ? '已关闭'
-                            : 'Disabled'}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
-                      {agent.strict_fifo !== false
-                        ? isZh
-                          ? '同一项目的消息逐条处理'
-                          : 'Process messages one at a time within each project'
-                        : isZh
-                          ? '允许同项目消息并发处理'
-                          : 'Allow concurrent processing within each project'}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyId === agent.id}
-                    onClick={() => handleToggleFIFO(agent)}
-                    className={`shrink-0 rounded-lg px-2.5 py-1 text-xs font-medium transition ${
-                      agent.strict_fifo !== false
-                        ? 'bg-slate-200 text-slate-700 hover:bg-slate-300 dark:bg-slate-700 dark:text-slate-200 dark:hover:bg-slate-600'
-                        : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950/70 dark:text-indigo-300 dark:hover:bg-indigo-900/70'
-                    }`}
-                  >
-                    {agent.strict_fifo !== false
-                      ? isZh
-                        ? '关闭 FIFO'
-                        : 'Disable FIFO'
-                      : isZh
-                        ? '开启 FIFO'
-                        : 'Enable FIFO'}
-                  </button>
-                </div>
-
-                {/* Permissions */}
-                <div className="mt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      <Shield className="h-3 w-3" />
-                      {t('permsCountLabel')}
-                    </span>
-                    <button
-                      onClick={() => setEditingPermsId(isExpanded ? null : agent.id)}
-                      className="inline-flex items-center gap-1 text-[11px] text-indigo-600 hover:underline dark:text-indigo-400"
-                    >
-                      <SlidersHorizontal className="h-3 w-3" />
-                      {isExpanded ? t('collapsePerms') : t('editPerms')}
-                    </button>
-                  </div>
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {isExpanded
-                      ? ALL_PERMISSIONS.map((p) => {
-                          const has = agent.permissions.includes(p.key);
-                          return (
-                            <button
-                              key={p.key}
-                              disabled={busyId === agent.id}
-                              onClick={() => handleToggleAgentPerm(agent, p.key)}
-                              className={`rounded-md border px-2 py-0.5 text-[11px] transition ${
-                                has
-                                  ? 'border-transparent bg-indigo-50 font-medium text-indigo-700 dark:border-transparent dark:bg-indigo-950/60 dark:text-indigo-300'
-                                  : 'border-transparent bg-white text-slate-400 hover:bg-slate-50 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:bg-slate-700'
-                              }`}
-                            >
-                              {has ? '✓ ' : '+ '}
-                              {permLabel(p.key)}
-                            </button>
-                          );
-                        })
-                      : agent.permissions.map((p) => (
-                          <span
-                            key={p}
-                            className="rounded-md bg-slate-100 px-2 py-0.5 text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                          >
-                            {permLabel(p)}
-                          </span>
-                        ))}
-                  </div>
-                </div>
+                {!isMobile && renderAgentConfig(agent)}
               </div>
 
               <div className="mt-4 flex items-center justify-end gap-3 border-t border-transparent pt-3 text-[11px] text-slate-400 dark:border-transparent">
@@ -1267,6 +1293,33 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
         </div>
       </div>
 
+      {configAgent && (
+        <MobileSheet
+          open
+          onClose={() => {
+            setConfigAgentId(null);
+            setEditingPermsId(null);
+          }}
+          title={`${configAgent.name} · ${
+            isZh ? '成员配置' : 'Member configuration'
+          }`}
+          bodyClassName="overflow-y-auto px-4 py-4"
+          footer={
+            <button
+              type="button"
+              onClick={() => {
+                setConfigAgentId(null);
+                setEditingPermsId(null);
+              }}
+              className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700"
+            >
+              {isZh ? '完成' : 'Done'}
+            </button>
+          }
+        >
+          {renderAgentConfig(configAgent)}
+        </MobileSheet>
+      )}
       {connectAgent && (
         <ConnectModal agent={connectAgent} team={team} onClose={() => setConnectAgent(null)} />
       )}

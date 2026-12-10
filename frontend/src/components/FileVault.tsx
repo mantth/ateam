@@ -16,6 +16,7 @@ import type { ArtifactFile, Feedback, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { CodeDocRenderer } from './CodeDocRenderer';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   team: Team;
@@ -193,7 +194,7 @@ export function FileVault({ team, files, onRefresh }: Props) {
           </button>
           <button
             onClick={() => setShowNewDoc((v) => !v)}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-indigo-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-indigo-700"
           >
             <Plus className="h-3.5 w-3.5" />
             {t('newOnlineDoc')}
@@ -308,14 +309,14 @@ export function FileVault({ team, files, onRefresh }: Props) {
                         setTimeout(() => setCopiedId(null), 1500);
                       }}
                       title={t('copyFileIdTip')}
-                      className="inline-flex items-center gap-1 rounded-md border border-transparent bg-white px-2 py-0.5 font-mono text-[10px] text-slate-500 hover:text-indigo-600 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:text-indigo-400"
+                      className="inline-flex min-w-0 max-w-[45%] items-center gap-1 rounded-md border border-transparent bg-white px-2 py-0.5 font-mono text-[10px] text-slate-500 hover:text-indigo-600 dark:border-transparent dark:bg-slate-800 dark:text-slate-400 dark:hover:text-indigo-400"
                     >
                       {copiedId === f.id ? (
-                        <Check className="h-3 w-3 text-emerald-500" />
+                        <Check className="h-3 w-3 shrink-0 text-emerald-500" />
                       ) : (
-                        <Copy className="h-3 w-3" />
+                        <Copy className="h-3 w-3 shrink-0" />
                       )}
-                      {f.id}
+                      <span className="truncate">{f.id}</span>
                     </button>
                     <button
                       type="button"
@@ -421,21 +422,23 @@ export function FileVault({ team, files, onRefresh }: Props) {
                     </p>
                   </div>
                 ))}
-                <div className="flex gap-2">
-                  <select
+                <div className="flex flex-wrap gap-2">
+                  <PopupSelect
                     value={fbKind}
-                    onChange={(e) => setFbKind(e.target.value)}
-                    className="rounded-lg border border-transparent bg-white px-2 py-1.5 text-xs outline-none dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <option value="suggestion">{t('fb_suggestion')}</option>
-                    <option value="change_request">{t('fb_change_request')}</option>
-                    <option value="question">{t('fb_question')}</option>
-                  </select>
+                    options={[
+                      { value: 'suggestion', label: t('fb_suggestion') },
+                      { value: 'change_request', label: t('fb_change_request') },
+                      { value: 'question', label: t('fb_question') },
+                    ]}
+                    onChange={setFbKind}
+                    ariaLabel={t('feedbackType')}
+                    className="rounded-lg border border-transparent bg-white px-2 py-1.5 text-xs dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+                  />
                   <input
                     value={fbContent}
                     onChange={(e) => setFbContent(e.target.value)}
                     placeholder={t('docFeedbackPlaceholder')}
-                    className="flex-1 rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+                    className="min-w-[10rem] flex-1 rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
                   />
                   <button
                     onClick={handleAddFeedback}

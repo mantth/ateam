@@ -39,6 +39,7 @@ import type { DetectedRuntime, HealthInfo, IDEClientInfo } from '../types';
 import { sidebarPanels } from '../sidebar/registry';
 import { usePreferences, type SendShortcut } from '../contexts/AppPreferencesContext';
 import { useConfirm } from '../contexts/ConfirmContext';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   health: HealthInfo | null;
@@ -683,35 +684,42 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
             <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
               {isZh ? '消息发送快捷键' : 'Send Message Shortcut'}
             </label>
-            <select
+            <PopupSelect
               value={sendShortcut}
-              onChange={(e) => setSendShortcut(e.target.value as SendShortcut)}
-              className="w-full rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs text-slate-800 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-            >
-              <option value="enter">
-                {isZh ? 'Enter 发送 / Shift+Enter 换行' : 'Enter to send / Shift+Enter newline'}
-              </option>
-              <option value="ctrl_enter">
-                {isZh ? 'Ctrl/Cmd + Enter 发送 / Enter 换行' : 'Ctrl/Cmd+Enter to send / Enter newline'}
-              </option>
-            </select>
+              options={[
+                {
+                  value: 'enter',
+                  label: isZh
+                    ? 'Enter 发送 / Shift+Enter 换行'
+                    : 'Enter to send / Shift+Enter newline',
+                },
+                {
+                  value: 'ctrl_enter',
+                  label: isZh
+                    ? 'Ctrl/Cmd + Enter 发送 / Enter 换行'
+                    : 'Ctrl/Cmd+Enter to send / Enter newline',
+                },
+              ]}
+              onChange={(value) => setSendShortcut(value as SendShortcut)}
+              ariaLabel={isZh ? '消息发送快捷键' : 'Send message shortcut'}
+              className="w-full rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+            />
           </div>
 
           <div>
             <label className="mb-1.5 block text-xs font-medium text-slate-700 dark:text-slate-300">
               {isZh ? '渐进加载每页消息数' : 'Messages Per Page'}
             </label>
-            <select
-              value={messagePageSize}
-              onChange={(e) => setMessagePageSize(Number(e.target.value))}
-              className="w-full rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs text-slate-800 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-            >
-              {[20, 30, 50, 80].map((n) => (
-                <option key={n} value={n}>
-                  {n} {isZh ? '条 / 页' : 'msgs / page'}
-                </option>
-              ))}
-            </select>
+            <PopupSelect
+              value={String(messagePageSize)}
+              options={[20, 30, 50, 80].map((n) => ({
+                value: String(n),
+                label: `${n} ${isZh ? '条 / 页' : 'msgs / page'}`,
+              }))}
+              onChange={(value) => setMessagePageSize(Number(value))}
+              ariaLabel={isZh ? '渐进加载每页消息数' : 'Messages per page'}
+              className="w-full rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+            />
           </div>
         </div>
       </section>

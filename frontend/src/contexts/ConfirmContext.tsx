@@ -178,7 +178,7 @@ function ConfirmDialog({
 
   return (
     <div
-      className="confirm-backdrop fixed inset-0 z-[100] flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+      className="confirm-backdrop mobile-sheet-overlay fixed inset-0 z-[100] m-0 flex items-end justify-center bg-slate-950/50 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onCancel();
       }}
@@ -189,7 +189,7 @@ function ConfirmDialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className="confirm-panel w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-[0_24px_80px_-24px_rgba(15,23,42,0.55)] dark:bg-slate-900"
+        className="confirm-panel w-full max-w-md overflow-hidden rounded-t-2xl bg-white shadow-[0_24px_80px_-24px_rgba(15,23,42,0.55)] sm:rounded-2xl dark:bg-slate-900"
       >
         <div className={`bg-gradient-to-br ${style.accent} to-transparent`}>
           <div className="flex items-start gap-3.5 px-5 py-5">

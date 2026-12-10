@@ -927,6 +927,9 @@ func (h *Hub) DeleteAgentRun(ctx context.Context, actor domain.Actor, teamID, ru
 	}
 	if run.LogPath != "" {
 		_ = os.Remove(run.LogPath)
+		if ext := filepath.Ext(run.LogPath); ext != "" {
+			_ = os.Remove(strings.TrimSuffix(run.LogPath, ext) + ".jsonl")
+		}
 	}
 	h.broker.Publish(domain.Event{
 		Type:   "agent.run.deleted",

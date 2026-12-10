@@ -80,12 +80,12 @@ func (s *Server) handleGetAgentRunLogs(c *gin.Context) {
 	teamID := c.Param("teamID")
 	runID := c.Param("runID")
 
-	logs, err := s.supervisor.ReadRunLogs(c.Request.Context(), actor, teamID, runID)
+	logs, entries, err := s.supervisor.ReadRunLogBundle(c.Request.Context(), actor, teamID, runID)
 	if err != nil {
 		writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"run_id": runID, "logs": logs})
+	c.JSON(http.StatusOK, gin.H{"run_id": runID, "logs": logs, "entries": entries})
 }
 
 func (s *Server) handleCancelAgentRun(c *gin.Context) {

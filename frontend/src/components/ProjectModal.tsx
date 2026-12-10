@@ -48,10 +48,10 @@ export function ProjectModal({ team, project = null, onClose, onSaved }: Props) 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs">
+    <div className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
       <form
         onSubmit={submit}
-        className="max-h-[88vh] w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:bg-slate-900"
+        className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl dark:bg-slate-900"
       >
         <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
           <div className="flex items-center gap-2.5">
@@ -72,7 +72,7 @@ export function ProjectModal({ team, project = null, onClose, onSaved }: Props) 
           </button>
         </div>
 
-        <div className="space-y-4 overflow-y-auto px-5 py-4">
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
           {error && (
             <div className="rounded-lg bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:bg-rose-950/50 dark:text-rose-300">
               {error}

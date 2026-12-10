@@ -294,13 +294,40 @@ type DetectedRuntime struct {
 	Error       string `json:"error,omitempty"`
 }
 
+const (
+	RunLogKindMessage = "message"
+	RunLogKindThought = "thought"
+	RunLogKindTool    = "tool"
+	RunLogKindPlan    = "plan"
+	RunLogKindSystem  = "system"
+	RunLogKindStderr  = "stderr"
+)
+
+// NormalizeRunLogKind fills in a display kind when an adapter only provided a
+// stream. This keeps older adapters and legacy log files renderable.
+func NormalizeRunLogKind(stream, kind string) string {
+	if kind != "" {
+		return kind
+	}
+	switch stream {
+	case "system":
+		return RunLogKindSystem
+	case "stderr":
+		return RunLogKindStderr
+	default:
+		return RunLogKindMessage
+	}
+}
+
 type RunLogChunk struct {
-	RunID     string    `json:"run_id"`
-	AgentID   string    `json:"agent_id"`
-	AgentName string    `json:"agent_name,omitempty"`
-	Stream    string    `json:"stream"` // stdout | stderr | system
-	Text      string    `json:"text"`
-	Timestamp time.Time `json:"timestamp"`
+	RunID     string         `json:"run_id"`
+	AgentID   string         `json:"agent_id"`
+	AgentName string         `json:"agent_name,omitempty"`
+	Stream    string         `json:"stream"` // stdout | stderr | system
+	Kind      string         `json:"kind,omitempty"`
+	Text      string         `json:"text"`
+	Meta      map[string]any `json:"meta,omitempty"`
+	Timestamp time.Time      `json:"timestamp"`
 }
 
 type IDEClientInfo struct {

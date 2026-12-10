@@ -115,11 +115,11 @@ export function ConnectModal({ agent, team, onClose }: Props) {
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-xs"
+      className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-2xl overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
+        className="max-h-[92vh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl dark:border-transparent dark:bg-slate-900"
       >
         <div className="flex items-center justify-between border-b border-transparent px-6 py-4 dark:border-transparent">
           <div>

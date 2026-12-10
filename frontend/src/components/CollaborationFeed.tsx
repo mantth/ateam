@@ -10,7 +10,7 @@ import {
   AlertCircle,
   Loader2,
   X,
-  Upload,
+  Plus,
   Search,
   Pencil,
   Trash2,
@@ -21,11 +21,21 @@ import {
   Square,
   ChevronDown,
   ChevronUp,
-  AtSign,
+  ChevronLeft,
+  ChevronRight,
+  Type,
   Users,
   ShieldAlert,
   FolderKanban,
+  MessageSquare,
+  SquareTerminal,
+  SlidersHorizontal,
+  ListFilter,
+  Tag,
+  Briefcase,
+  UserRound,
 } from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { api } from '../api/client';
 import {
   ROLE_PRESETS,
@@ -47,7 +57,9 @@ import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EntityAvatar } from './EntityAvatar';
 import { RoleIcon } from './RoleIcon';
+import { RunLogTimeline } from './RunLogTimeline';
 import { TerminalPanel, isTerminalAgent } from './TerminalPanel';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   team: Team;
@@ -103,6 +115,210 @@ function isDirectHumanAgentMessage(msg: Message, agentId: string): boolean {
       msg.target_type === 'agent' &&
       (msg.target_agent_ids || []).includes(agentId)) ||
     (msg.sender_type === 'agent' && msg.sender_id === agentId && msg.target_type === 'human')
+  );
+}
+
+function liveLogSummary(chunk: RunLogChunk, isZh: boolean): string {
+  let prefix = '';
+  if (chunk.kind === 'thought') {
+    prefix = isZh ? '思考：' : 'Thinking: ';
+  } else if (chunk.kind === 'tool') {
+    prefix = isZh ? '工具：' : 'Tool: ';
+  } else if (chunk.kind === 'plan') {
+    prefix = isZh ? '计划：' : 'Plan: ';
+  }
+  return `${prefix}${chunk.text}`;
+}
+
+/** Returns a match rank (lower is better) or -1 when the query is not a fuzzy match. */
+function fuzzyScore(text: string, query: string): number {
+  if (!query) return 0;
+  const target = text.toLowerCase();
+  const index = target.indexOf(query);
+  if (index === 0) return 1;
+  if (index > 0) return 2;
+  let cursor = 0;
+  for (const char of query) {
+    cursor = target.indexOf(char, cursor);
+    if (cursor === -1) return -1;
+    cursor += 1;
+  }
+  return 3;
+}
+
+interface MobileSelectOption {
+  value: string;
+  label: string;
+}
+
+/** Icon-triggered select used to keep toolbars compact and aligned. */
+function IconSelect({
+  value,
+  options,
+  onChange,
+  label,
+  icon: Icon,
+  placement = 'up',
+  align = 'left',
+  active = false,
+  size = 'sm',
+  variant = 'muted',
+  tone = 'indigo',
+  radiusClassName = 'rounded-lg',
+  menuClassName = 'w-48',
+  className = '',
+  buttonClassName = '',
+}: {
+  value: string;
+  options: MobileSelectOption[];
+  onChange: (value: string) => void;
+  label: string;
+  icon: LucideIcon;
+  placement?: 'up' | 'down';
+  align?: 'left' | 'right';
+  active?: boolean;
+  size?: 'sm' | 'md';
+  variant?: 'muted' | 'surface' | 'ghost';
+  tone?: 'indigo' | 'amber';
+  radiusClassName?: string;
+  menuClassName?: string;
+  className?: string;
+  buttonClassName?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (ref.current && !ref.current.contains(event.target as Node)) setOpen(false);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [open]);
+
+  const selected = options.find((option) => option.value === value);
+
+  return (
+    <div ref={ref} className={`relative shrink-0 ${className}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((current) => !current)}
+        aria-label={label}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        title={selected ? `${label}: ${selected.label}` : label}
+        className={`relative inline-flex items-center justify-center ${radiusClassName} border border-transparent outline-none transition ${
+          size === 'md' ? 'h-8 w-8' : 'h-7 w-7'
+        } ${
+          active
+            ? tone === 'amber'
+              ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+              : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+            : variant === 'surface'
+              ? 'bg-white text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+              : variant === 'ghost'
+                ? 'bg-transparent text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                : 'bg-slate-50 text-slate-600 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+        } ${buttonClassName}`}
+      >
+        <Icon className="h-3.5 w-3.5" />
+        {active && (
+          <span
+            className={`absolute right-1 top-1 h-1 w-1 rounded-full ${
+              tone === 'amber' ? 'bg-amber-500' : 'bg-indigo-500'
+            }`}
+          />
+        )}
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={label}
+          className={`absolute z-30 ${menuClassName} overflow-hidden rounded-xl border border-transparent bg-white p-1 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:bg-slate-900 ${
+            placement === 'up' ? 'bottom-full mb-1' : 'top-full mt-1'
+          } ${align === 'right' ? 'right-0' : 'left-0'}`}
+        >
+          <div className="max-h-60 overflow-y-auto">
+            {options.map((option) => {
+              const isSelected = option.value === value;
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  role="option"
+                  aria-selected={isSelected}
+                  title={option.label}
+                  onClick={() => {
+                    onChange(option.value);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition ${
+                    isSelected
+                      ? tone === 'amber'
+                        ? 'bg-amber-50 font-medium text-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                        : 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                  {isSelected && <Check className="h-3 w-3 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ComposerMenuItem({
+  icon: Icon,
+  label,
+  value,
+  selected = false,
+  chevron = false,
+  onClick,
+}: {
+  icon?: LucideIcon;
+  label: string;
+  value?: string;
+  selected?: boolean;
+  chevron?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      onClick={onClick}
+      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+    >
+      {Icon ? (
+        <Icon className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+      ) : (
+        <span className="h-3.5 w-3.5 shrink-0" />
+      )}
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {value && (
+        <span className="max-w-[7.5rem] truncate text-[10px] text-slate-400 dark:text-slate-500">
+          {value}
+        </span>
+      )}
+      {selected ? (
+        <Check className="h-3 w-3 shrink-0 text-indigo-600 dark:text-indigo-400" />
+      ) : chevron ? (
+        <ChevronRight className="h-3 w-3 shrink-0 text-slate-400" />
+      ) : null}
+    </button>
   );
 }
 
@@ -282,6 +498,25 @@ export function CollaborationFeed({
   const [showVaultPicker, setShowVaultPicker] = useState(false);
   const [forceApproval, setForceApproval] = useState(false);
   const [approverScope, setApproverScope] = useState('');
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false);
+  const [composerMenuView, setComposerMenuView] = useState<
+    'root' | 'target' | 'kind' | 'role' | 'project'
+  >('root');
+  const composerOptionsActive =
+    kind !== 'task' ||
+    title.trim() !== '' ||
+    showTitleInput ||
+    (!isGroup && targetType !== 'team');
+  const approvalMenuOptions: MobileSelectOption[] = [
+    { value: '__none__', label: isZh ? '不要求审批' : 'No approval' },
+    { value: '', label: isZh ? '默认审批范围' : 'Default scope' },
+    { value: 'human_only', label: t('scope_human_only_label') },
+    { value: 'human_or_agent', label: t('scope_human_or_agent_label') },
+    { value: 'any_member', label: t('scope_any_member_label') },
+    ...(isDm
+      ? []
+      : [{ value: 'target_self', label: t('scope_target_self_label') }]),
+  ];
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState('');
@@ -296,6 +531,28 @@ export function CollaborationFeed({
     document.addEventListener('mousedown', handlePointerDown);
     return () => document.removeEventListener('mousedown', handlePointerDown);
   }, [memberPickerOpen]);
+
+  useEffect(() => {
+    if (!composerMenuOpen) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      if (!memberPickerRef.current?.contains(event.target as Node)) {
+        setComposerMenuOpen(false);
+        setComposerMenuView('root');
+      }
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setComposerMenuOpen(false);
+        setComposerMenuView('root');
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [composerMenuOpen]);
 
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
@@ -397,6 +654,9 @@ export function CollaborationFeed({
     setSelectedAgents([]);
     setForceApproval(false);
     setApproverScope('');
+    setComposerMenuOpen(false);
+    setComposerMenuView('root');
+    setMemberPickerOpen(false);
     setMentionQuery(null);
   }, [team.id, dmAgent?.id, group?.id]);
 
@@ -487,9 +747,11 @@ export function CollaborationFeed({
 
   const handleBodyChange = (val: string) => {
     setBody(val);
-    const match = val.match(/(?:^|\s)@([^\s@]*)$/);
+    // Start at the beginning or after a non-word character, so email-like text
+    // does not open the picker while Chinese/punctuation before @ still does.
+    const match = val.match(/(^|[^\w@])@([^\s@]*)$/);
     if (match) {
-      setMentionQuery(match[1].toLowerCase());
+      setMentionQuery(match[2].toLowerCase());
     } else {
       setMentionQuery(null);
     }
@@ -497,8 +759,9 @@ export function CollaborationFeed({
 
   const mentionCandidates = useMemo(() => {
     if (mentionQuery === null) return [];
+    const query = mentionQuery.trim();
     const list: { id: string; label: string; sub: string; isTeam?: boolean; agent?: Agent }[] = [];
-    if (!isDm && !isGroup && ('team'.includes(mentionQuery) || 'all'.includes(mentionQuery) || mentionQuery === '')) {
+    if (!isDm && !isGroup && ('team'.includes(query) || 'all'.includes(query) || query === '')) {
       list.push({
         id: '__team__',
         label: '@team',
@@ -507,22 +770,50 @@ export function CollaborationFeed({
       });
     }
     const pool = isDm && dmAgent ? [dmAgent] : isGroup ? groupMemberAgents : projectAgents;
-    for (const a of pool) {
-      if (a.name.toLowerCase().includes(mentionQuery) || a.role.toLowerCase().includes(mentionQuery)) {
-        list.push({
-          id: a.id,
-          label: `@${a.name}`,
-          sub: `${a.role} · ${a.runtime_type && a.runtime_type !== 'external' ? a.runtime_type : 'MCP'}`,
-          agent: a,
-        });
-      }
+    const ranked = pool
+      .map((agent) => {
+        const roleLabel =
+          agent.role in ROLE_PRESETS ? t(`role_${agent.role}` as TranslationKey) : agent.role;
+        const nameScore = fuzzyScore(agent.name, query);
+        const roleLabelScore = fuzzyScore(roleLabel, query);
+        const roleScore = fuzzyScore(agent.role, query);
+        const score =
+          nameScore >= 0
+            ? nameScore
+            : roleLabelScore >= 0
+              ? 10 + roleLabelScore
+              : roleScore >= 0
+                ? 20 + roleScore
+                : -1;
+        return { agent, roleLabel, score };
+      })
+      .filter((entry) => entry.score >= 0)
+      .sort((a, b) => a.score - b.score || a.agent.name.localeCompare(b.agent.name))
+      .slice(0, 6);
+    for (const { agent, roleLabel } of ranked) {
+      list.push({
+        id: agent.id,
+        label: `@${agent.name}`,
+        sub: `${roleLabel || agent.role} · ${
+          agent.runtime_type && agent.runtime_type !== 'external' ? agent.runtime_type : 'MCP'
+        }`,
+        agent,
+      });
     }
     return list.slice(0, 6);
-  }, [mentionQuery, agents, isZh, isDm, dmAgent, isGroup, groupMemberAgents]);
+  }, [
+    mentionQuery,
+    t,
+    isZh,
+    isDm,
+    dmAgent,
+    isGroup,
+    groupMemberAgents,
+    projectAgents,
+  ]);
 
   const applyMention = (cand: (typeof mentionCandidates)[number]) => {
-    const nextBody = body.replace(/(?:^|\s)@([^\s@]*)$/, (m) => {
-      const prefix = m.startsWith(' ') ? ' ' : '';
+    const nextBody = body.replace(/(^|[^\w@])@([^\s@]*)$/, (_match, prefix: string) => {
       return `${prefix}${cand.label} `;
     });
     setBody(nextBody);
@@ -719,6 +1010,31 @@ export function CollaborationFeed({
     return translated === key ? k : translated;
   };
 
+  const closeComposerMenu = () => {
+    setComposerMenuOpen(false);
+    setComposerMenuView('root');
+  };
+
+  const targetTypeLabel =
+    targetType === 'team'
+      ? isZh
+        ? '全项目'
+        : 'Project'
+      : targetType === 'agent'
+        ? isZh
+          ? '指定成员'
+          : 'Members'
+        : isZh
+          ? '按角色'
+          : 'Role';
+  const kindMenuOptions: MobileSelectOption[] = [
+    { value: 'task', label: t('kind_task') },
+    { value: 'handoff', label: t('kind_handoff') },
+    { value: 'doc_sync', label: t('kind_doc_sync') },
+    { value: 'question', label: t('kind_question') },
+    { value: 'update', label: t('kind_update') },
+  ];
+
   const renderDeliveryChip = (d: Delivery) => {
     const info = DELIVERY_CLS[d.status] || {
       key: 'del_pending' as TranslationKey,
@@ -747,14 +1063,14 @@ export function CollaborationFeed({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
       {/* Top Chatroom Channel Bar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-white px-5 py-3 dark:bg-slate-900">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 bg-white px-3 py-2.5 sm:px-5 sm:py-3 dark:bg-slate-900">
         {group ? (
           /* Group chat identity */
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-white dark:bg-indigo-500">
               <Users className="h-4 w-4" />
             </span>
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {group.name}
@@ -805,7 +1121,7 @@ export function CollaborationFeed({
           </div>
         ) : dmAgent ? (
           /* Direct message channel identity */
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <EntityAvatar
               id={dmAgent.id}
               name={dmAgent.name}
@@ -813,25 +1129,56 @@ export function CollaborationFeed({
               online={dmAgent.online}
               size="sm"
             />
-            <div className="min-w-0">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5">
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {dmAgent.name}
                 </span>
-                <select
-                  value={dmMode}
-                  onChange={(e) => setDmMode(e.target.value as 'chat' | 'terminal')}
-                  title={!dmTerminalAvailable ? t('dmModeTerminalUnavailable') : undefined}
-                  aria-label={isZh ? '私聊模式' : 'Private chat mode'}
-                  className="rounded-md border border-transparent bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none transition hover:bg-slate-200 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (dmMode === 'chat' && !dmTerminalAvailable) return;
+                    setDmMode(dmMode === 'chat' ? 'terminal' : 'chat');
+                  }}
+                  disabled={dmMode === 'chat' && !dmTerminalAvailable}
+                  title={
+                    dmTerminalAvailable
+                      ? dmMode === 'chat'
+                        ? t('dmModeTerminal')
+                        : t('dmModeChat')
+                      : t('dmModeTerminalUnavailable')
+                  }
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-200 disabled:opacity-50 sm:hidden dark:bg-slate-800 dark:text-slate-300"
                 >
-                  <option value="chat">{t('dmModeChat')}</option>
-                  <option value="terminal" disabled={!dmTerminalAvailable}>
-                    {t('dmModeTerminal')}
-                    {!dmTerminalAvailable ? (isZh ? '（不可用）' : ' (unavailable)') : ''}
-                  </option>
-                </select>
-                <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                  {dmMode === 'terminal' ? (
+                    <SquareTerminal className="h-3 w-3" />
+                  ) : (
+                    <MessageSquare className="h-3 w-3" />
+                  )}
+                  {dmMode === 'terminal' ? t('dmModeTerminal') : t('dmModeChat')}
+                </button>
+                <div className="hidden sm:block">
+                  <PopupSelect
+                    value={dmMode}
+                    options={[
+                      { value: 'chat', label: t('dmModeChat') },
+                      {
+                        value: 'terminal',
+                        label: `${t('dmModeTerminal')}${
+                          !dmTerminalAvailable ? (isZh ? '（不可用）' : ' (unavailable)') : ''
+                        }`,
+                        disabled: !dmTerminalAvailable,
+                      },
+                    ]}
+                    onChange={(next) => setDmMode(next as 'chat' | 'terminal')}
+                    ariaLabel={isZh ? '私聊模式' : 'Private chat mode'}
+                    title={
+                      !dmTerminalAvailable ? t('dmModeTerminalUnavailable') : t('dmModeChat')
+                    }
+                    className="rounded-md border border-transparent bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 hover:bg-slate-200 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                  />
+                </div>
+                <span className="hidden shrink-0 rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 sm:inline dark:bg-indigo-950/60 dark:text-indigo-300">
                   {t('dmPrivateTag')}
                 </span>
               </div>
@@ -851,45 +1198,57 @@ export function CollaborationFeed({
           </div>
         ) : (
           /* Online / Click-to-mention Agent Strip */
-          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
               <Users className="h-3.5 w-3.5" />
               {isZh ? '成员' : 'Members'}
+              <span
+                title={
+                  isZh
+                    ? `在线 ${agents.filter((a) => a.online).length} / 共 ${agents.length} 人`
+                    : `${agents.filter((a) => a.online).length} online / ${agents.length} total`
+                }
+                className="font-mono text-[10px] font-medium text-emerald-600 md:hidden dark:text-emerald-400"
+              >
+                {agents.filter((a) => a.online).length}/{agents.length}
+              </span>
             </span>
-            {agents.map((a) => {
-              const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
-              return (
-                <button
-                  key={a.id}
-                  type="button"
-                  onClick={() => quickTargetAgent(a)}
-                  title={
-                    isZh
-                      ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
-                      : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition ${
-                    isSelected
-                      ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
-                      : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
-                      a.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+            <div className="hidden flex-wrap items-center gap-1.5 md:flex">
+              {agents.map((a) => {
+                const isSelected = targetType === 'agent' && selectedAgents.includes(a.id);
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    onClick={() => quickTargetAgent(a)}
+                    title={
+                      isZh
+                        ? `点击 @${a.name}（${a.online ? '在线' : '离线'}）`
+                        : `Click to mention @${a.name} (${a.online ? 'Online' : 'Offline'})`
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] transition ${
+                      isSelected
+                        ? 'bg-indigo-600 font-semibold text-white dark:bg-indigo-500'
+                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
                     }`}
-                  />
-                  <span>{a.name}</span>
-                </button>
-              );
-            })}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        a.online ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-600'
+                      }`}
+                    />
+                    <span>{a.name}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
 
         {/* Compact Search & Filter */}
         {!terminalMode && (
-        <div className="flex items-center gap-1.5">
-          <div className="relative">
+        <div className="flex w-full items-center gap-1.5 lg:w-auto">
+          <div className="relative min-w-0 flex-1 lg:flex-none">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -908,30 +1267,38 @@ export function CollaborationFeed({
                       ? '搜索消息...'
                       : 'Search chat...'
               }
-              className="w-40 rounded-lg border border-transparent bg-white py-1 pl-7 pr-6 text-xs text-slate-700 outline-none focus:border-transparent sm:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+              className="h-8 w-full rounded-lg border border-transparent bg-white pl-7 pr-7 text-xs text-slate-700 outline-none focus:border-transparent lg:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3.5 w-3.5" />
               </button>
             )}
           </div>
-          <select
+          <IconSelect
+            size="md"
+            variant="surface"
+            placement="down"
+            align="right"
             value={searchKind}
-            onChange={(e) => setSearchKind(e.target.value)}
-            className="rounded-lg border border-transparent bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-          >
-            <option value="all">{isZh ? '全部类型' : 'All kinds'}</option>
-            <option value="task">{t('kind_task')}</option>
-            <option value="handoff">{t('kind_handoff')}</option>
-            <option value="doc_sync">{t('kind_doc_sync')}</option>
-            <option value="question">{t('kind_question')}</option>
-            <option value="update">{t('kind_update')}</option>
-          </select>
+            onChange={setSearchKind}
+            label={isZh ? '消息类型筛选' : 'Filter by kind'}
+            icon={ListFilter}
+            active={searchKind !== 'all'}
+            options={[
+              { value: 'all', label: isZh ? '全部类型' : 'All kinds' },
+              { value: 'task', label: t('kind_task') },
+              { value: 'handoff', label: t('kind_handoff') },
+              { value: 'doc_sync', label: t('kind_doc_sync') },
+              { value: 'question', label: t('kind_question') },
+              { value: 'update', label: t('kind_update') },
+            ]}
+          />
+
         </div>
         )}
       </div>
@@ -956,7 +1323,7 @@ export function CollaborationFeed({
             triggerLoadOlder();
           }
         }}
-        className="flex-1 space-y-5 overflow-y-auto bg-slate-50 px-5 py-5 dark:bg-slate-950"
+        className="flex-1 space-y-5 overflow-x-hidden overflow-y-auto overscroll-contain bg-slate-50 px-3 py-4 sm:px-5 sm:py-5 dark:bg-slate-950"
       >
         {channelFilteredMessages === null && chronologicalMessages.length > 0 && (
           <div className="flex justify-center pb-1">
@@ -1086,7 +1453,11 @@ export function CollaborationFeed({
               />
 
               {/* Bubble Column */}
-              <div className={`flex max-w-[80%] flex-col ${isHuman ? 'items-end' : 'items-start'}`}>
+              <div
+                className={`flex min-w-0 max-w-[min(88%,calc(100%_-_2.625rem))] flex-col sm:max-w-[min(80%,calc(100%_-_2.625rem))] ${
+                  isHuman ? 'items-end' : 'items-start'
+                }`}
+              >
                 {/* Sender Meta Header */}
                 <div
                   className={`mb-1 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400 ${
@@ -1281,7 +1652,7 @@ export function CollaborationFeed({
                     </div>
                   )}
 
-                  <div className="pointer-events-none inline-flex shrink-0 items-center gap-1 opacity-0 transition group-hover:pointer-events-auto group-hover:opacity-100">
+                  <div className="pointer-events-auto inline-flex shrink-0 items-center gap-1 opacity-100 transition md:pointer-events-none md:opacity-0 md:group-hover:pointer-events-auto md:group-hover:opacity-100">
                     <button
                       type="button"
                       onClick={() => {
@@ -1354,18 +1725,21 @@ export function CollaborationFeed({
                 {/* Quick Feedback Input */}
                 {openFeedbackMsgId === msg.id && (
                   <div className="mt-1.5 flex w-full items-center gap-1.5 rounded-xl border border-transparent bg-white p-2 dark:border-transparent dark:bg-slate-900">
-                    <select
+                    <IconSelect
                       value={fbKind}
-                      onChange={(e) => setFbKind(e.target.value)}
-                      className="rounded-lg border border-transparent bg-slate-50 px-2 py-1 text-[11px] dark:border-transparent dark:bg-slate-800"
-                    >
-                      <option value="suggestion">{t('fb_suggestion')}</option>
-                      <option value="question">{t('fb_question')}</option>
-                      <option value="change_request">{t('fb_change_request')}</option>
-                      <option value="issue">{t('fb_issue')}</option>
-                      <option value="comment">{t('fb_comment')}</option>
-                      <option value="praise">{t('fb_praise')}</option>
-                    </select>
+                      onChange={setFbKind}
+                      label={isZh ? '反馈类型' : 'Feedback kind'}
+                      icon={MessageSquare}
+                      options={[
+                        { value: 'suggestion', label: t('fb_suggestion') },
+                        { value: 'question', label: t('fb_question') },
+                        { value: 'change_request', label: t('fb_change_request') },
+                        { value: 'issue', label: t('fb_issue') },
+                        { value: 'comment', label: t('fb_comment') },
+                        { value: 'praise', label: t('fb_praise') },
+                      ]}
+                    />
+
                     <input
                       type="text"
                       value={fbContent}
@@ -1406,7 +1780,7 @@ export function CollaborationFeed({
                 role={agents.find((a) => a.id === run.agent_id)?.role}
                 online
               />
-              <div className="max-w-[80%] rounded-2xl rounded-tl-sm bg-white px-3.5 py-2.5 text-xs dark:bg-slate-900">
+              <div className="min-w-0 max-w-[min(88%,calc(100%_-_2.625rem))] rounded-2xl rounded-tl-sm bg-white px-3.5 py-2.5 text-xs sm:max-w-[min(80%,calc(100%_-_2.625rem))] dark:bg-slate-900">
                 <div className="flex items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5 font-semibold text-indigo-800 dark:text-indigo-300">
                     <span>{run.agent_name || run.agent_id}</span>
@@ -1424,7 +1798,7 @@ export function CollaborationFeed({
                         className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] text-indigo-700 hover:bg-indigo-100 dark:text-indigo-300 dark:hover:bg-indigo-900/50"
                       >
                         {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
-                        {expanded ? (isZh ? '收起' : 'Hide') : `${chunks.length} ${isZh ? '行日志' : 'lines'}`}
+                        {expanded ? (isZh ? '收起' : 'Hide') : `${chunks.length} ${isZh ? '条记录' : 'events'}`}
                       </button>
                     )}
                     <button
@@ -1438,17 +1812,17 @@ export function CollaborationFeed({
                   </div>
                 </div>
                 {expanded ? (
-                  <div className="mt-2 max-h-48 overflow-y-auto rounded-lg bg-slate-950 p-2.5 font-mono text-[10px] text-slate-200">
-                    {chunks.slice(-40).map((c, idx) => (
-                      <div key={idx} className={c.stream === 'stderr' ? 'text-rose-400' : ''}>
-                        {c.text}
-                      </div>
-                    ))}
+                  <div className="mt-2 max-h-72 overflow-y-auto rounded-lg bg-slate-950 p-2.5">
+                    <RunLogTimeline
+                      entries={chunks.slice(-160)}
+                      markdown={['acp', 'claude_code', 'codex'].includes(run.runtime_type)}
+                      active
+                    />
                   </div>
                 ) : (
                   latestChunk && (
                     <div className="mt-1 truncate font-mono text-[11px] text-slate-600 dark:text-slate-400">
-                      {latestChunk.text}
+                      {liveLogSummary(latestChunk, isZh)}
                     </div>
                   )
                 )}
@@ -1471,7 +1845,7 @@ export function CollaborationFeed({
       )}
 
       {/* Sticky Bottom Chat Composer */}
-      <div className="relative bg-white px-4 py-3 dark:bg-slate-900">
+      <div className="relative bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:bg-slate-900">
         {/* @mention Autocomplete Popup */}
         {mentionQuery !== null && mentionCandidates.length > 0 && (
           <div className="absolute bottom-full left-4 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
@@ -1510,136 +1884,274 @@ export function CollaborationFeed({
           </div>
         )}
 
-        {/* DM approval override: force a human or another agent to review the private message. */}
-        {isDm && (
-          <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-            <button
-              type="button"
-              onClick={() => {
-                setForceApproval((v) => {
-                  if (v) setApproverScope('');
-                  return !v;
-                });
-              }}
-              title={t('dmApprovalTip')}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
-                forceApproval
-                  ? 'border-transparent bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
-              }`}
-            >
-              <ShieldAlert className="h-3 w-3" />
-              {t('forceApproval')}
-            </button>
-            {forceApproval && (
-              <select
-                value={approverScope}
-                onChange={(e) => setApproverScope(e.target.value)}
-                title={t('dmApproverScopeTip')}
-                className="rounded-lg border border-transparent bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-transparent dark:bg-amber-950/50 dark:text-amber-300"
-              >
-                <option value="">{isZh ? '默认审批范围' : 'Default scope'}</option>
-                <option value="human_only">{t('scope_human_only_label')}</option>
-                <option value="human_or_agent">{t('scope_human_or_agent_label')}</option>
-                <option value="any_member">{t('scope_any_member_label')}</option>
-              </select>
-            )}
-            {forceApproval && (
-              <span className="text-[10px] text-slate-400 dark:text-slate-500">
-                {isZh ? '接收方不可自审' : 'Recipient cannot self-approve'}
-              </span>
-            )}
+        {/* Optional Title Input */}
+        {!isDm && showTitleInput && (
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={isZh ? '消息标题' : 'Message title'}
+            className="mb-2 w-full rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
+          />
+        )}
+
+        {/* Attached Files Preview */}
+        {attachedFileIds.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {attachedFileIds.map((fid) => {
+              const f = files.find((x) => x.id === fid);
+              return (
+                <span
+                  key={fid}
+                  className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:border-transparent dark:bg-indigo-950/50 dark:text-indigo-300"
+                >
+                  <Paperclip className="h-3 w-3" />
+                  <span className="max-w-[140px] truncate font-mono">{f?.name || fid}</span>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedFileIds((prev) => prev.filter((x) => x !== fid))}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
         )}
 
-        {/* Compact Target & Options Bar (chatroom only; DMs always target the selected member) */}
-        {!isDm && (
-        <div className="mb-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-          {isGroup ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 px-2 py-1 font-medium text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300">
-              <Users className="h-3 w-3" />
-              {t('groupSendScope')}
-            </span>
-          ) : (
-            <>
-          <div className="inline-flex rounded-lg border border-transparent bg-slate-50 p-0.5 dark:border-transparent dark:bg-slate-800">
-
-            <button
-              type="button"
-              onClick={() => {
-                setTargetType('team');
-                setSelectedAgents([]);
-                setMemberPickerOpen(false);
-              }}
-              className={`rounded-md px-2 py-0.5 font-medium transition ${
-                targetType === 'team'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-              }`}
-            >
-              {isZh ? '全项目' : 'Project'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTargetType('agent');
-                setMemberPickerOpen(true);
-              }}
-              className={`rounded-md px-2 py-0.5 font-medium transition ${
-                targetType === 'agent'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-              }`}
-            >
-              {isZh ? '指定成员' : 'Members'}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTargetType('role');
-                setMemberPickerOpen(false);
-              }}
-              className={`rounded-md px-2 py-0.5 font-medium transition ${
-                targetType === 'role'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-300'
-              }`}
-            >
-              {isZh ? '按角色' : 'Role'}
-            </button>
-          </div>
-
-          {targetType === 'agent' && (
-            <div ref={memberPickerRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setMemberPickerOpen((v) => !v)}
-                aria-expanded={memberPickerOpen}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] dark:border-transparent dark:bg-slate-800"
-              >
-                <Users className="h-3 w-3 text-slate-400" />
-                <span className="max-w-[10rem] truncate">
-                  {selectedAgents.length === 0
-                    ? isZh
-                      ? '选择成员'
-                      : 'Select members'
-                    : selectedAgents.length === 1
-                      ? agentById.get(selectedAgents[0])?.name ||
-                        (isZh ? '已选 1 人' : '1 selected')
-                      : isZh
-                        ? `已选 ${selectedAgents.length} 人`
-                        : `${selectedAgents.length} selected`}
-                </span>
-                <ChevronDown
-                  className={`h-3 w-3 text-slate-400 transition-transform ${
-                    memberPickerOpen ? 'rotate-180' : ''
+        {/* File Vault Quick Picker */}
+        {showVaultPicker && files.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-1.5 rounded-xl border border-transparent bg-slate-50 p-2 dark:border-transparent dark:bg-slate-800/70">
+            {files.slice(0, 12).map((f) => {
+              const picked = attachedFileIds.includes(f.id);
+              return (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() =>
+                    setAttachedFileIds((prev) =>
+                      picked ? prev.filter((x) => x !== f.id) : [...prev, f.id],
+                    )
+                  }
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
+                    picked
+                      ? 'border-transparent bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
+                      : 'border-transparent bg-white text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300'
                   }`}
-                />
-              </button>
+                >
+                  {picked ? '✓ ' : '+ '}
+                  {f.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-              {memberPickerOpen && (
-                <>
-                  <div className="absolute bottom-full left-0 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
+        {/* Main Input Box (Enter to Send, Shift+Enter for newline) */}
+        <div className="flex items-end gap-2">
+          <input ref={fileInputRef} type="file" onChange={handleUploadFile} className="hidden" />
+          <div className="flex items-center gap-1 pb-1">
+            <IconSelect
+              size="md"
+              variant="ghost"
+              radiusClassName="rounded-xl"
+              tone="amber"
+              menuClassName="w-60"
+              value={forceApproval ? approverScope : '__none__'}
+              onChange={(next) => {
+                if (next === '__none__') {
+                  setForceApproval(false);
+                  setApproverScope('');
+                } else {
+                  setForceApproval(true);
+                  setApproverScope(next);
+                }
+              }}
+              label={isZh ? '审批选项' : 'Approval options'}
+              icon={ShieldAlert}
+              active={forceApproval}
+              options={approvalMenuOptions}
+            />
+
+            {!isDm && (
+              <div ref={memberPickerRef} className="relative">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setComposerMenuOpen((open) => {
+                      const next = !open;
+                      if (next) {
+                        setComposerMenuView('root');
+                        setMemberPickerOpen(false);
+                      }
+                      return next;
+                    });
+                  }}
+                  aria-haspopup="menu"
+                  aria-expanded={composerMenuOpen}
+                  title={isZh ? '发送选项' : 'Send options'}
+                  className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-transparent outline-none transition ${
+                    composerMenuOpen || composerOptionsActive
+                      ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                      : 'text-slate-400 hover:bg-slate-100 hover:text-slate-600 dark:text-slate-400 dark:hover:bg-slate-700 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                  {composerOptionsActive && (
+                    <span className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-indigo-500" />
+                  )}
+                </button>
+
+                {composerMenuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute bottom-full left-0 z-30 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white p-1 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:bg-slate-900"
+                  >
+                    {composerMenuView === 'root' ? (
+                      <>
+                        {!isGroup && (
+                          <ComposerMenuItem
+                            icon={Users}
+                            label={isZh ? '发送对象' : 'Send target'}
+                            value={targetTypeLabel}
+                            chevron
+                            onClick={() => setComposerMenuView('target')}
+                          />
+                        )}
+                        {!isGroup && targetType === 'agent' && (
+                          <ComposerMenuItem
+                            icon={UserRound}
+                            label={isZh ? '选择成员' : 'Members'}
+                            value={
+                              selectedAgents.length === 0
+                                ? isZh
+                                  ? '未选择'
+                                  : 'None'
+                                : isZh
+                                  ? `已选 ${selectedAgents.length} 人`
+                                  : `${selectedAgents.length} selected`
+                            }
+                            onClick={() => {
+                              closeComposerMenu();
+                              setMemberPickerOpen(true);
+                            }}
+                          />
+                        )}
+                        {!isGroup && targetType === 'role' && (
+                          <ComposerMenuItem
+                            icon={Briefcase}
+                            label={isZh ? '目标角色' : 'Target role'}
+                            value={formatRoleLabel(targetRole)}
+                            chevron
+                            onClick={() => setComposerMenuView('role')}
+                          />
+                        )}
+                        <ComposerMenuItem
+                          icon={Tag}
+                          label={isZh ? '消息类型' : 'Message kind'}
+                          value={formatKindLabel(kind)}
+                          chevron
+                          onClick={() => setComposerMenuView('kind')}
+                        />
+                        <ComposerMenuItem
+                          icon={Type}
+                          label={isZh ? '标题' : 'Title'}
+                          value={title.trim() || undefined}
+                          selected={showTitleInput || Boolean(title.trim())}
+                          onClick={() => {
+                            closeComposerMenu();
+                            setShowTitleInput((value) => !value);
+                          }}
+                        />
+                        {projects.length > 0 && (
+                          <ComposerMenuItem
+                            icon={FolderKanban}
+                            label={isZh ? '项目' : 'Project'}
+                            value={activeProject?.name}
+                            chevron
+                            onClick={() => setComposerMenuView('project')}
+                          />
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => setComposerMenuView('root')}
+                          className="mb-0.5 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[11px] font-medium text-slate-500 transition hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800"
+                        >
+                          <ChevronLeft className="h-3 w-3" />
+                          {isZh ? '返回' : 'Back'}
+                        </button>
+                        {composerMenuView === 'target' &&
+                          (
+                            [
+                              { value: 'team', label: isZh ? '全项目' : 'Project' },
+                              { value: 'agent', label: isZh ? '指定成员' : 'Members' },
+                              { value: 'role', label: isZh ? '按角色' : 'Role' },
+                            ] as const
+                          ).map((option) => (
+                            <ComposerMenuItem
+                              key={option.value}
+                              label={option.label}
+                              selected={targetType === option.value}
+                              onClick={() => {
+                                if (option.value !== targetType) {
+                                  setTargetType(option.value);
+                                  setSelectedAgents([]);
+                                }
+                                setMemberPickerOpen(option.value === 'agent');
+                                if (option.value === 'role') {
+                                  setComposerMenuView('role');
+                                } else {
+                                  closeComposerMenu();
+                                }
+                              }}
+                            />
+                          ))}
+                        {composerMenuView === 'kind' &&
+                          kindMenuOptions.map((option) => (
+                            <ComposerMenuItem
+                              key={option.value}
+                              label={option.label}
+                              selected={kind === option.value}
+                              onClick={() => {
+                                setKind(option.value);
+                                closeComposerMenu();
+                              }}
+                            />
+                          ))}
+                        {composerMenuView === 'role' &&
+                          availableRoles.map((role) => (
+                            <ComposerMenuItem
+                              key={role}
+                              label={formatRoleLabel(role)}
+                              selected={targetRole === role}
+                              onClick={() => {
+                                setTargetRole(role);
+                                closeComposerMenu();
+                              }}
+                            />
+                          ))}
+                        {composerMenuView === 'project' &&
+                          projects.map((project) => (
+                            <ComposerMenuItem
+                              key={project.id}
+                              label={project.name}
+                              selected={activeProject?.id === project.id}
+                              onClick={() => {
+                                onSelectProject?.(project);
+                                closeComposerMenu();
+                              }}
+                            />
+                          ))}
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {memberPickerOpen && targetType === 'agent' && (
+                  <div className="fixed inset-x-3 bottom-24 z-40 max-h-[55vh] overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:absolute sm:inset-auto sm:bottom-full sm:left-0 sm:right-auto sm:z-20 sm:mb-1 sm:max-h-none sm:w-64 dark:border-transparent dark:bg-slate-900">
                     <div className="border-b border-transparent p-2 dark:border-transparent">
                       <div className="relative">
                         <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -1651,7 +2163,7 @@ export function CollaborationFeed({
                         />
                       </div>
                     </div>
-                    <div className="max-h-64 overflow-y-auto p-1">
+                    <div className="max-h-[40vh] overflow-y-auto p-1 sm:max-h-64">
                       {memberMatches.length === 0 ? (
                         <div className="px-2 py-3 text-center text-[11px] text-slate-400">
                           {isZh ? '没有匹配的成员' : 'No matching members'}
@@ -1728,245 +2240,79 @@ export function CollaborationFeed({
                       </button>
                     </div>
                   </div>
-                </>
-              )}
-            </div>
-          )}
+                )}
+              </div>
+            )}
+          </div>
 
-          {targetType === 'role' && (
-            <select
-              value={targetRole}
-              onChange={(e) => setTargetRole(e.target.value)}
-              className="rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] dark:border-transparent dark:bg-slate-800"
-            >
-              {availableRoles.map((r) => (
-                <option key={r} value={r}>
-                  {formatRoleLabel(r)}
-                </option>
-              ))}
-            </select>
-          )}
-            </>
-          )}
-
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            {projects.length > 0 && (
-              <span className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:border-transparent dark:bg-emerald-950/40 dark:text-emerald-300">
-                <FolderKanban className="h-3 w-3" />
-                <select
-                  value={activeProject?.key || ''}
-                  onChange={(event) => {
-                    const project = projects.find((p) => p.key === event.target.value);
-                    if (project) onSelectProject?.(project);
-                  }}
-                  title={t('projectSelectTip')}
-                  className="max-w-[9rem] bg-transparent font-medium outline-none"
-                >
-                  {projects.map((project) => (
-                    <option key={project.id} value={project.key}>
-                      {project.name}
-                    </option>
-                  ))}
-                </select>
+          <div className="relative min-w-0 flex-1">
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={body}
+              onChange={(e) => handleBodyChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder={
+                group
+                  ? t('groupPlaceholder', { name: group.name })
+                  : dmAgent
+                    ? t('dmPlaceholder', { name: dmAgent.name })
+                    : isZh
+                      ? '输入消息…'
+                      : 'Write a message…'
+              }
+              className="block max-h-40 min-h-[40px] w-full resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 pr-11 text-[13.5px] leading-6 text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
+            />
+            {uploading ? (
+              <span className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center text-slate-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
               </span>
-            )}
-
-            <select
-              value={kind}
-              onChange={(e) => setKind(e.target.value)}
-              className="rounded-lg border border-transparent bg-slate-50 px-2 py-0.5 text-[11px] text-slate-600 dark:border-transparent dark:bg-slate-800 dark:text-slate-300"
-            >
-              <option value="task">{t('kind_task')}</option>
-              <option value="handoff">{t('kind_handoff')}</option>
-              <option value="doc_sync">{t('kind_doc_sync')}</option>
-              <option value="question">{t('kind_question')}</option>
-              <option value="update">{t('kind_update')}</option>
-            </select>
-
-            <button
-              type="button"
-              onClick={() => setShowTitleInput((v) => !v)}
-              className={`rounded-lg border px-2 py-0.5 transition ${
-                showTitleInput || title
-                  ? 'border-transparent bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
-                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
-              }`}
-            >
-              {isZh ? '标题' : 'Title'}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setForceApproval((v) => {
-                  if (v) setApproverScope('');
-                  return !v;
-                });
-              }}
-              title={isZh ? '发送前需要审批通过' : 'Require approval before delivery'}
-              className={`inline-flex items-center gap-1 rounded-lg border px-2 py-0.5 transition ${
-                forceApproval
-                  ? 'border-transparent bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                  : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400'
-              }`}
-            >
-              <ShieldAlert className="h-3 w-3" />
-              {isZh ? '需审批' : 'Approve'}
-            </button>
-
-            {forceApproval && (
-              <select
-                value={approverScope}
-                onChange={(e) => setApproverScope(e.target.value)}
-                title={isZh ? '指定审批人范围' : 'Choose who can approve'}
-                className="rounded-lg border border-transparent bg-amber-50/70 px-2 py-0.5 text-[11px] text-amber-800 outline-none dark:border-transparent dark:bg-amber-950/50 dark:text-amber-300"
-              >
-                <option value="">{isZh ? '默认审批范围' : 'Default scope'}</option>
-                <option value="human_only">{t('scope_human_only_label')}</option>
-                <option value="human_or_agent">{t('scope_human_or_agent_label')}</option>
-                <option value="any_member">{t('scope_any_member_label')}</option>
-                <option value="target_self">{t('scope_target_self_label')}</option>
-              </select>
-            )}
-          </div>
-        </div>
-        )}
-
-        {/* Optional Title Input */}
-        {!isDm && showTitleInput && (
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={isZh ? '消息标题' : 'Message title'}
-            className="mb-2 w-full rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
-          />
-        )}
-
-        {/* Attached Files Preview */}
-        {attachedFileIds.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5">
-            {attachedFileIds.map((fid) => {
-              const f = files.find((x) => x.id === fid);
-              return (
-                <span
-                  key={fid}
-                  className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-indigo-50 px-2 py-0.5 text-[11px] text-indigo-700 dark:border-transparent dark:bg-indigo-950/50 dark:text-indigo-300"
-                >
-                  <Paperclip className="h-3 w-3" />
-                  <span className="max-w-[140px] truncate font-mono">{f?.name || fid}</span>
-                  <button
-                    type="button"
-                    onClick={() => setAttachedFileIds((prev) => prev.filter((x) => x !== fid))}
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                </span>
-              );
-            })}
-          </div>
-        )}
-
-        {/* File Vault Quick Picker */}
-        {showVaultPicker && files.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-1.5 rounded-xl border border-transparent bg-slate-50 p-2 dark:border-transparent dark:bg-slate-800/70">
-            {files.slice(0, 12).map((f) => {
-              const picked = attachedFileIds.includes(f.id);
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() =>
-                    setAttachedFileIds((prev) =>
-                      picked ? prev.filter((x) => x !== f.id) : [...prev, f.id],
-                    )
-                  }
-                  className={`rounded-md border px-2 py-0.5 font-mono text-[10px] ${
-                    picked
-                      ? 'border-transparent bg-indigo-100 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300'
-                      : 'border-transparent bg-white text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  {picked ? '✓ ' : '+ '}
-                  {f.name}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Main Input Box (Enter to Send, Shift+Enter for newline) */}
-        <div className="flex items-end gap-2">
-          <input ref={fileInputRef} type="file" onChange={handleUploadFile} className="hidden" />
-          <div className="flex items-center gap-1 pb-1">
-            <button
-              type="button"
-              disabled={uploading}
-              onClick={() => fileInputRef.current?.click()}
-              title={isZh ? '上传本地文件附件' : 'Upload attachment'}
-              className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
-            >
-              {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
-            </button>
-            {files.length > 0 && (
+            ) : files.length === 0 ? (
               <button
                 type="button"
-                onClick={() => setShowVaultPicker((v) => !v)}
-                title={isZh ? '从文件库引用' : 'Attach from File Vault'}
-                className={`rounded-xl border p-2 transition ${
-                  showVaultPicker
-                    ? 'border-transparent bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-300'
-                    : 'border-transparent text-slate-500 hover:bg-slate-50 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800'
-                }`}
+                onClick={() => fileInputRef.current?.click()}
+                aria-label={isZh ? '上传附件' : 'Upload attachment'}
+                title={isZh ? '上传附件' : 'Upload attachment'}
+                className="absolute bottom-1.5 right-1.5 inline-flex h-7 w-7 items-center justify-center rounded-lg bg-transparent text-slate-400 transition hover:bg-slate-100 hover:text-slate-600 dark:hover:bg-slate-700 dark:hover:text-slate-200"
               >
-                <Paperclip className="h-4 w-4" />
+                <Plus className="h-3.5 w-3.5" />
               </button>
-            )}
-            {!isDm && (
-              <button
-                type="button"
-                onClick={() => {
-                  handleBodyChange(body + (body && !body.endsWith(' ') ? ' @' : '@'));
-                  textareaRef.current?.focus();
-                }}
-                title={isZh ? '提及 Agent (@)' : 'Mention Agent (@)'}
-                className="rounded-xl border border-transparent p-2 text-slate-500 hover:bg-slate-50 hover:text-slate-700 dark:border-transparent dark:text-slate-400 dark:hover:bg-slate-800"
-              >
-                <AtSign className="h-4 w-4" />
-              </button>
+            ) : (
+              <div className="absolute bottom-1.5 right-1.5">
+                <IconSelect
+                  variant="ghost"
+                  align="right"
+                  menuClassName="w-48"
+                  value=""
+                  onChange={(next) => {
+                    if (next === 'upload') {
+                      fileInputRef.current?.click();
+                    } else if (next === 'vault') {
+                      setShowVaultPicker((value) => !value);
+                    }
+                  }}
+                  label={isZh ? '添加附件' : 'Add attachment'}
+                  icon={Plus}
+                  options={[
+                    { value: 'upload', label: isZh ? '上传本地文件' : 'Upload local file' },
+                    {
+                      value: 'vault',
+                      label: isZh ? '从文件库引用' : 'Attach from File Vault',
+                    },
+                  ]}
+                />
+              </div>
             )}
           </div>
-
-          <textarea
-            ref={textareaRef}
-            rows={1}
-            value={body}
-            onChange={(e) => handleBodyChange(e.target.value)}
-            onKeyDown={handleKeyDown}
-            placeholder={
-              group
-                ? t('groupPlaceholder', { name: group.name })
-                : dmAgent
-                  ? t('dmPlaceholder', { name: dmAgent.name })
-                  : isZh
-                    ? sendShortcut === 'ctrl_enter'
-                      ? '输入消息，使用 @ 提及成员，Ctrl/Cmd+Enter 发送…'
-                      : '输入消息，使用 @ 提及成员…'
-                    : sendShortcut === 'ctrl_enter'
-                      ? 'Write a message, @mention members, Ctrl/Cmd+Enter to send…'
-                      : 'Write a message, @mention members…'
-            }
-            className="max-h-40 min-h-[40px] flex-1 resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 text-[13.5px] leading-relaxed text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
-          />
 
           <button
             type="button"
             disabled={sending || !body.trim()}
             onClick={handleSend}
-            className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-4 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
+            className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50 sm:px-4"
           >
             {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
-            {isZh ? '发送' : 'Send'}
+            <span className="hidden sm:inline">{isZh ? '发送' : 'Send'}</span>
           </button>
         </div>
       </div>

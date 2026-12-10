@@ -54,7 +54,36 @@ for raw in sys.stdin:
                 }
             }
         }), flush=True)
-        # 2. Send a permission request and read client's response
+        # 2. Stream tool call + update with structured metadata
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId"),
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "tool_1",
+                    "title": "Run tests",
+                    "kind": "execute",
+                    "status": "pending",
+                    "rawInput": {"command": "pytest -q"}
+                }
+            }
+        }), flush=True)
+        print(json.dumps({
+            "jsonrpc": "2.0",
+            "method": "session/update",
+            "params": {
+                "sessionId": params.get("sessionId"),
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "tool_1",
+                    "status": "completed",
+                    "rawOutput": {"exit_code": 0}
+                }
+            }
+        }), flush=True)
+        # 3. Send a permission request and read client's response
         print(json.dumps({
             "jsonrpc": "2.0",
             "id": 99,
@@ -93,8 +122,8 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 	adapter := NewACPAdapter()
 	defer adapter.Close()
 	var (
-		mu   sync.Mutex
-		logs []string
+		mu      sync.Mutex
+		entries []LogChunk
 	)
 
 	req := RunRequest{
@@ -116,7 +145,7 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 
 	res, err := adapter.Run(context.Background(), req, nil, func(c LogChunk) {
 		mu.Lock()
-		logs = append(logs, c.Text)
+		entries = append(entries, c)
 		mu.Unlock()
 	})
 	if err != nil {
@@ -135,15 +164,49 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 		t.Fatalf("expected agent token to be redacted in final output: %q", res.FinalOutput)
 	}
 
-	joinedLogs := strings.Join(logs, "\n")
-	if !strings.Contains(joinedLogs, "[thought] analyzing task") {
-		t.Fatalf("expected thought chunk in logs, got: %s", joinedLogs)
+	joinedLogs := make([]string, 0, len(entries))
+	thoughtSeen := false
+	messageSeen := false
+	toolInputSeen := false
+	toolOutputSeen := false
+	toolUpdates := 0
+	for _, entry := range entries {
+		joinedLogs = append(joinedLogs, entry.Text)
+		if entry.Kind == domain.RunLogKindThought && strings.TrimSpace(entry.Text) == "analyzing task" {
+			thoughtSeen = true
+		}
+		if entry.Kind == domain.RunLogKindMessage && strings.Contains(entry.Text, "ACP_OK") {
+			messageSeen = true
+		}
+		if entry.Kind == domain.RunLogKindTool {
+			toolUpdates++
+			if entry.Text == "Run tests" && entry.Meta["tool_call_id"] == "tool_1" && entry.Meta["tool_kind"] == "execute" {
+				if input, ok := entry.Meta["raw_input"].(map[string]any); ok && input["command"] == "pytest -q" {
+					toolInputSeen = true
+				}
+			}
+			if status, _ := entry.Meta["status"].(string); status == "completed" {
+				if output, ok := entry.Meta["raw_output"].(map[string]any); ok && output["exit_code"] == float64(0) {
+					toolOutputSeen = true
+				}
+			}
+		}
 	}
-	if !strings.Contains(joinedLogs, "ACP permission auto-approved") {
-		t.Fatalf("expected permission approval log, got: %s", joinedLogs)
+	if !thoughtSeen {
+		t.Fatalf("expected structured thought chunk in logs, got: %+v", entries)
 	}
-	if !strings.Contains(joinedLogs, "stopReason=end_turn") {
-		t.Fatalf("expected stopReason log, got: %s", joinedLogs)
+	if !messageSeen {
+		t.Fatalf("expected structured message chunk in logs, got: %+v", entries)
+	}
+	if !toolInputSeen || !toolOutputSeen || toolUpdates < 2 {
+		t.Fatalf("expected structured tool call and update in logs, got: %+v", entries)
+	}
+	joined := strings.Join(joinedLogs, "\n")
+	if !strings.Contains(joined, "ACP permission auto-approved") {
+		t.Fatalf("expected permission approval log, got: %s", joined)
+	}
+	if !strings.Contains(joined, "stopReason=end_turn") {
+		t.Fatalf("expected stopReason log, got: %s", joined)
 	}
 
 	// Second turn on the same agent must reuse the warm ACP subprocess (identical PID & sessionId).

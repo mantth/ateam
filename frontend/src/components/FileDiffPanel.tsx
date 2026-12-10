@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
-  ChevronDown,
   FileDiff,
   FileText,
   FolderGit2,
@@ -16,6 +15,7 @@ import { api } from '../api/client';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import type { Agent, AgentDiffSummary, AgentFileDiff, FileDiffFile, Team } from '../types';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   team: Team;
@@ -216,21 +216,19 @@ export function FileDiffPanel({ team, agents, requestedAgentId = null }: Props) 
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-2xl bg-white dark:bg-slate-900">
       <div className="shrink-0 space-y-2 border-b border-slate-100 px-3 py-2.5 dark:border-slate-800">
         <div className="flex items-center gap-1.5">
-          <div className="relative min-w-0 flex-1">
-            <select
+          <div className="min-w-0 flex-1">
+            <PopupSelect
               value={effectiveAgentId || ''}
-              onChange={(e) => setSelectedAgentId(e.target.value || null)}
+              options={workspaceAgents.map((agent) => ({
+                value: agent.id,
+                label: agent.name,
+              }))}
+              onChange={(value) => setSelectedAgentId(value || null)}
+              ariaLabel={t('navAgents')}
+              placeholder={t('diffNoWorkspaceAgents')}
               disabled={workspaceAgents.length === 0}
-              className="w-full appearance-none rounded-lg border border-transparent bg-slate-50 py-1.5 pl-2.5 pr-7 text-xs font-medium text-slate-700 outline-none disabled:opacity-60 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-            >
-              {workspaceAgents.length === 0 && <option value="">{t('diffNoWorkspaceAgents')}</option>}
-              {workspaceAgents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>
-            <ChevronDown className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              className="w-full rounded-lg border border-transparent bg-slate-50 py-1.5 pl-2.5 pr-2.5 text-xs font-medium text-slate-700 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+            />
           </div>
           <button
             type="button"

@@ -19,7 +19,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 10 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`、`agent.wake`、`project.manage`、`project.cross`）。
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
-   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `ateam wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
+   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、ACP 结构化过程时间线（思考、工具调用、执行计划，可切换原始日志）、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `ateam wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
    - **私聊双模式 + 常驻 Agent 终端（xterm.js + PTY）**：每个 Agent 的私聊默认走聊天模式，自动派发始终按 Agent 配置使用 ACP 或无头 CLI 适配器执行；可切换到「终端 CLI」模式直接查看并操作常驻 PTY 终端，终端仅用于手动命令交互，聊天消息不会自动注入或被自动派发复用。
    - **文件变更 Diff 边栏**：按 Agent 查看工作区相对基线的文件变更（含未提交修改、未跟踪文件；启用 Worktree 时自动对比 `ateam/<agent>` 分支与主仓库的合并基线），支持文件列表、增删行统计、统一 diff 高亮与二进制/超大文件提示。
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
@@ -30,6 +30,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
    - **显式项目容器**：每个团队可维护多个项目，协作消息、投递、审批与 Agent 归属均绑定项目；聊天默认使用当前项目，Agent 默认使用其归属项目，跨项目协作需具备 `project.cross` 权限。顶部项目切换器与侧边栏项目菜单支持快速切换，项目页可创建、编辑和删除项目；升级时自动创建默认项目并回填历史消息。
    - 侧边栏按团队展示**独立菜单**：每个团队以**项目**为主入口，项目下展开**聊天室**、**群聊**与**每个项目成员的私聊频道**；团队级入口保留「审批队列 / 团队成员 / 运行记录 / 共享文件」。群聊支持自选成员、改名和删除，群内消息独立归档且仅群成员可见；私聊消息仅人类指挥官与目标成员可见，Agent 可通过 `target_type=human` 私聊回复指挥官。系统设置收纳在左下角图标中。
    - 基于 `before_seq` 游标实现向上滚动**渐进式历史加载**（默认 30 条/页，可在设置中调整），自动保持滚动位置不跳动；支持浅色与中性纯黑 Obsidian 暗色主题、自定义发送快捷键（`Enter` / `Ctrl+Enter`）与指挥官显示名称（`X-Actor-Name`）。
+   - **移动端自适应布局**：小于 768px 自动切换为抽屉式侧边栏、底部主导航、底部弹层式对话框与全宽聊天/面板布局；右侧工具面板以覆盖层打开，输入控件避免 iOS 聚焦缩放，并适配刘海屏安全区域。
 4. **Agent 级协作策略（自动处理 / 要求审批）+ 双向反馈**
    - 每个 Agent 独立配置 `approval_mode`：`auto`（自动进入持久收件箱）或 `require_approval`（暂存审批队列，审批通过后释放投递）。
    - 支持 4 种审批范围 `approver_scope`：`any_member`（同团队成员互审，Developer 可直接互相解锁，无需强制经由 Lead）、`target_self`（接收方 Agent 自审或人工/Reviewer 审批）、`human_or_agent`（人工或 `approval.review` 成员）、`human_only`（仅人工）。私聊强制审批可选择人工或其他 Agent，但接收方始终不可自审；审批队列支持按来源（聊天室 / 私聊 / 群聊）筛选，并允许人类手动删除记录（待审批投递会同步取消）。

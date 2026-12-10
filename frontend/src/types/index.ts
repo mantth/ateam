@@ -164,7 +164,9 @@ export interface RunLogChunk {
   agent_id: string;
   agent_name?: string;
   stream: 'stdout' | 'stderr' | 'system' | string;
+  kind?: 'message' | 'thought' | 'tool' | 'plan' | 'system' | 'stderr' | string;
   text: string;
+  meta?: Record<string, unknown>;
   timestamp: string;
 }
 

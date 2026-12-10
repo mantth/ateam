@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  ListTree,
   Loader2,
   Play,
   RefreshCw,
@@ -17,8 +18,12 @@ import {
 import { api } from '../api/client';
 import type { Agent, AgentRun, RunLogChunk, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { PopupSelect } from './PopupSelect';
 import { useConfirm } from '../contexts/ConfirmContext';
 import { RoleIcon } from './RoleIcon';
+import { RunLogTimeline } from './RunLogTimeline';
+import { MobileSheet } from './MobileSheet';
+import { useMediaQuery } from '../hooks/useMediaQuery';
 
 interface Props {
   team: Team;
@@ -30,6 +35,200 @@ interface Props {
   onLoadMoreRuns?: () => Promise<void> | void;
   onRefresh: () => void;
   onOpenTerminal?: (agentId: string) => void;
+}
+
+function logEntryKey(entry: RunLogChunk): string {
+  const status = typeof entry.meta?.status === 'string' ? entry.meta.status : '';
+  const toolID = typeof entry.meta?.tool_call_id === 'string' ? entry.meta.tool_call_id : '';
+  return `${entry.timestamp}|${entry.kind || ''}|${entry.stream}|${entry.text}|${toolID}|${status}`;
+}
+
+function mergeRunLogEntries(base: RunLogChunk[], live: RunLogChunk[]): RunLogChunk[] {
+  if (live.length === 0) return base;
+  const seen = new Set(base.map(logEntryKey));
+  const merged = [...base];
+  for (const entry of live) {
+    const key = logEntryKey(entry);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(entry);
+  }
+  return merged;
+}
+
+function formatRuntime(rt: string | undefined, isZh: boolean) {
+  switch (rt) {
+    case 'claude_code':
+      return 'Claude Code';
+    case 'codex':
+      return 'Codex';
+    case 'acp':
+      return isZh ? 'ACP 协议' : 'ACP';
+    case 'custom_cmd':
+      return isZh ? '自定义命令' : 'Custom';
+    default:
+      return rt || '';
+  }
+}
+
+function formatRawLogEntry(entry: RunLogChunk): string {
+  const date = new Date(entry.timestamp);
+  const timestamp = Number.isNaN(date.getTime()) ? entry.timestamp : date.toISOString();
+  const kind = entry.kind || '';
+  let text = entry.text || '';
+  if (kind === 'thought') {
+    text = `[thought] ${text}`;
+  } else if (kind === 'tool') {
+    const status = typeof entry.meta?.status === 'string' ? entry.meta.status : '';
+    text = `[tool] ${text || 'tool call'}${status ? ` (${status})` : ''}`;
+  } else if (kind === 'plan') {
+    text = `[plan] ${text}`;
+  }
+  return `[${timestamp}][${entry.stream}] ${text}`;
+}
+
+interface RunLogPanelProps {
+  selectedRun: AgentRun | null;
+  agents: Agent[];
+  loadingLogs: boolean;
+  persistedLogs: string;
+  timelineEntries: RunLogChunk[];
+  rawLogs: string;
+  logView: 'trace' | 'raw';
+  onLogViewChange: (view: 'trace' | 'raw') => void;
+  mobile?: boolean;
+}
+
+function RunLogPanel({
+  selectedRun,
+  agents,
+  loadingLogs,
+  persistedLogs,
+  timelineEntries,
+  rawLogs,
+  logView,
+  onLogViewChange,
+  mobile = false,
+}: RunLogPanelProps) {
+  const { lang, t } = usePreferences();
+  const isZh = lang === 'zh';
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const stickToBottomRef = useRef(true);
+
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [selectedRun?.id, logView]);
+
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || !stickToBottomRef.current) return;
+    element.scrollTop = element.scrollHeight;
+  }, [timelineEntries, persistedLogs, selectedRun?.id, logView]);
+
+  return (
+    <div
+      className={`flex min-h-0 flex-col bg-slate-950 text-slate-100 ${
+        mobile
+          ? 'h-full'
+          : 'hidden rounded-2xl border border-transparent md:flex lg:col-span-7 dark:border-transparent'
+      }`}
+    >
+      <div
+        className={`flex flex-wrap items-center gap-2 border-b border-transparent px-3 py-2.5 text-xs sm:px-4 ${
+          mobile ? 'justify-end' : 'justify-between'
+        }`}
+      >
+        {!mobile && (
+          <div className="flex items-center gap-2 text-slate-300">
+            <Terminal className="h-3.5 w-3.5 text-emerald-400" />
+            {selectedRun ? (
+              <span className="inline-flex items-center gap-1.5">
+                <RoleIcon
+                  role={agents.find((agent) => agent.id === selectedRun.agent_id)?.role}
+                  className="h-3.5 w-3.5 text-slate-400"
+                />
+                {selectedRun.agent_name || selectedRun.agent_id} ·{' '}
+                {formatRuntime(selectedRun.runtime_type, isZh)}
+              </span>
+            ) : (
+              <span>{isZh ? '选择一条执行记录查看日志' : 'Select a run to view logs'}</span>
+            )}
+          </div>
+        )}
+        {selectedRun && (
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <div className="inline-flex rounded-lg bg-slate-800/80 p-0.5">
+              <button
+                type="button"
+                onClick={() => onLogViewChange('trace')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium transition ${
+                  logView === 'trace'
+                    ? 'bg-slate-700 text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <ListTree className="h-3 w-3" />
+                {t('runLogTrace')}
+              </button>
+              <button
+                type="button"
+                onClick={() => onLogViewChange('raw')}
+                className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[10px] font-medium transition ${
+                  logView === 'raw'
+                    ? 'bg-slate-700 text-slate-100'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Terminal className="h-3 w-3" />
+                {t('runLogRaw')}
+              </button>
+            </div>
+            {selectedRun.exit_code !== undefined && selectedRun.status !== 'running' && (
+              <span className="text-[11px] text-slate-400">
+                {isZh ? `退出码 ${selectedRun.exit_code}` : `Exit ${selectedRun.exit_code}`}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+
+      <div
+        ref={scrollRef}
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          stickToBottomRef.current =
+            element.scrollHeight - element.scrollTop - element.clientHeight < 48;
+        }}
+        className={
+          mobile
+            ? 'min-h-0 flex-1 overflow-y-auto p-3 pb-8 text-[11px] leading-relaxed'
+            : 'h-[420px] overflow-y-auto p-3 text-[11px] leading-relaxed sm:h-[460px] sm:p-4'
+        }
+      >
+        {loadingLogs && timelineEntries.length === 0 && !persistedLogs ? (
+          <div className="text-slate-500">{isZh ? '正在加载日志...' : 'Loading logs...'}</div>
+        ) : !selectedRun ? (
+          <div className="text-slate-500">
+            {isZh ? '等待本地 Agent 执行输出...' : 'Waiting for local agent output...'}
+          </div>
+        ) : logView === 'raw' ? (
+          rawLogs ? (
+            <pre className="whitespace-pre-wrap break-words font-mono text-[11px] text-slate-200">
+              {rawLogs}
+            </pre>
+          ) : (
+            <div className="text-slate-500">{t('runLogNoOutput')}</div>
+          )
+        ) : (
+          <RunLogTimeline
+            entries={timelineEntries}
+            markdown={['acp', 'claude_code', 'codex'].includes(selectedRun.runtime_type)}
+            active={selectedRun.status === 'running'}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function AgentRunsPanel({
@@ -46,15 +245,18 @@ export function AgentRunsPanel({
   const { lang, t } = usePreferences();
   const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
+  const isMobile = useMediaQuery('(max-width: 767px)');
 
   const [selectedRunId, setSelectedRunId] = useState<string>('');
   const [filterAgentId, setFilterAgentId] = useState<string>('all');
   const [persistedLogs, setPersistedLogs] = useState<string>('');
+  const [persistedEntries, setPersistedEntries] = useState<RunLogChunk[]>([]);
+  const [logView, setLogView] = useState<'trace' | 'raw'>('trace');
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState('');
-  const logScrollRef = useRef<HTMLDivElement | null>(null);
-  const stickToBottomRef = useRef(true);
+  const [mobileLogOpen, setMobileLogOpen] = useState(false);
+  const loadedRunIdRef = useRef('');
 
   const filteredRuns = runs.filter((r) => filterAgentId === 'all' || r.agent_id === filterAgentId);
   const selectedRun =
@@ -68,18 +270,31 @@ export function AgentRunsPanel({
 
   useEffect(() => {
     if (!selectedRun) {
+      loadedRunIdRef.current = '';
       setPersistedLogs('');
+      setPersistedEntries([]);
       return;
+    }
+    if (loadedRunIdRef.current !== selectedRun.id) {
+      loadedRunIdRef.current = selectedRun.id;
+      setPersistedLogs('');
+      setPersistedEntries([]);
     }
     let cancelled = false;
     setLoadingLogs(true);
     api
       .getAgentRunLogs(team.id, selectedRun.id)
       .then((res) => {
-        if (!cancelled) setPersistedLogs(res.logs || '');
+        if (!cancelled) {
+          setPersistedLogs(res.logs || '');
+          setPersistedEntries(res.entries || []);
+        }
       })
       .catch(() => {
-        if (!cancelled) setPersistedLogs('');
+        if (!cancelled) {
+          setPersistedLogs('');
+          setPersistedEntries([]);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoadingLogs(false);
@@ -90,16 +305,26 @@ export function AgentRunsPanel({
   }, [team.id, selectedRun?.id, selectedRun?.status]);
 
   const currentLiveChunks = selectedRun ? liveLogs[selectedRun.id] || [] : [];
+  const timelineEntries = useMemo(
+    () =>
+      mergeRunLogEntries(
+        persistedEntries,
+        selectedRun?.status === 'running' ? currentLiveChunks : [],
+      ),
+    [persistedEntries, currentLiveChunks, selectedRun?.status],
+  );
+  const rawLogs = useMemo(
+    () =>
+      selectedRun?.status === 'running' && timelineEntries.length > 0
+        ? timelineEntries.map(formatRawLogEntry).join('\n')
+        : persistedLogs ||
+          (timelineEntries.length > 0 ? timelineEntries.map(formatRawLogEntry).join('\n') : ''),
+    [selectedRun?.status, timelineEntries, persistedLogs],
+  );
 
   useEffect(() => {
-    stickToBottomRef.current = true;
-  }, [selectedRun?.id]);
-
-  useEffect(() => {
-    const el = logScrollRef.current;
-    if (!el || !stickToBottomRef.current) return;
-    el.scrollTop = el.scrollHeight;
-  }, [currentLiveChunks.length, persistedLogs, selectedRun?.id]);
+    if (!selectedRun) setMobileLogOpen(false);
+  }, [selectedRun]);
 
   const handleCancel = async (runId: string) => {
     setBusyId(runId);
@@ -127,7 +352,10 @@ export function AgentRunsPanel({
     setError('');
     try {
       await api.deleteAgentRun(team.id, run.id);
-      if (selectedRunId === run.id) setSelectedRunId('');
+      if (selectedRunId === run.id) {
+        setSelectedRunId('');
+        setMobileLogOpen(false);
+      }
       onRefresh();
     } catch (err) {
       setError((err as Error).message);
@@ -150,21 +378,6 @@ export function AgentRunsPanel({
   };
 
   const localAgents = agents.filter((a) => a.runtime_type && a.runtime_type !== 'external');
-
-  const formatRuntime = (rt?: string) => {
-    switch (rt) {
-      case 'claude_code':
-        return 'Claude Code';
-      case 'codex':
-        return 'Codex';
-      case 'acp':
-        return isZh ? 'ACP 协议' : 'ACP';
-      case 'custom_cmd':
-        return isZh ? '自定义命令' : 'Custom';
-      default:
-        return rt || '';
-    }
-  };
 
   const statusBadge = (status: AgentRun['status']) => {
     switch (status) {
@@ -209,7 +422,7 @@ export function AgentRunsPanel({
   return (
     <div className="space-y-5">
       {/* Header & Quick Manual Dispatch */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-transparent bg-white p-4 sm:p-5 dark:border-transparent dark:bg-slate-900">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Terminal className="h-4 w-4 text-slate-400" />
@@ -221,18 +434,16 @@ export function AgentRunsPanel({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <PopupSelect
             value={filterAgentId}
-            onChange={(e) => setFilterAgentId(e.target.value)}
+            options={[
+              { value: 'all', label: isZh ? '全部成员' : 'All Members' },
+              ...agents.map((agent) => ({ value: agent.id, label: agent.name })),
+            ]}
+            onChange={setFilterAgentId}
+            ariaLabel={isZh ? '按成员筛选运行记录' : 'Filter runs by member'}
             className="rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs text-slate-700 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
-          >
-            <option value="all">{isZh ? '全部成员' : 'All Members'}</option>
-            {agents.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.name}
-              </option>
-            ))}
-          </select>
+          />
 
           <button
             onClick={onRefresh}
@@ -264,7 +475,7 @@ export function AgentRunsPanel({
               >
                 <Play className="h-3 w-3" />
                 <span>{a.name}</span>
-                <span className="text-[10px] opacity-65">· {formatRuntime(a.runtime_type)}</span>
+                <span className="text-[10px] opacity-65">· {formatRuntime(a.runtime_type, isZh)}</span>
                 {a.pending_count > 0 && (
                   <span className="rounded-full bg-amber-500 px-1.5 text-[10px] font-bold text-white">
                     {a.pending_count}
@@ -296,7 +507,7 @@ export function AgentRunsPanel({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* Run List */}
         <div className="flex flex-col lg:col-span-5">
-          <div className="max-h-[560px] space-y-2 overflow-y-auto pr-1">
+          <div className="max-h-[45vh] space-y-2 overflow-y-auto pr-1 sm:max-h-[560px]">
             {filteredRuns.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-transparent bg-white p-8 text-center text-xs text-slate-400 dark:border-transparent dark:bg-slate-900 dark:text-slate-500">
                 {isZh
@@ -309,7 +520,10 @@ export function AgentRunsPanel({
               return (
                 <div
                   key={run.id}
-                  onClick={() => setSelectedRunId(run.id)}
+                  onClick={() => {
+                    setSelectedRunId(run.id);
+                    if (isMobile) setMobileLogOpen(true);
+                  }}
                   className={`cursor-pointer rounded-2xl border p-3.5 transition ${
                     active
                       ? 'border-transparent bg-indigo-50/40 dark:border-transparent dark:bg-indigo-950/30'
@@ -326,7 +540,7 @@ export function AgentRunsPanel({
                         {run.agent_name || run.agent_id}
                       </span>
                       <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                        {formatRuntime(run.runtime_type)}
+                        {formatRuntime(run.runtime_type, isZh)}
                       </span>
                     </div>
                     <div className="flex items-center gap-1">
@@ -404,78 +618,41 @@ export function AgentRunsPanel({
           )}
         </div>
 
-        {/* Log Viewer */}
-        <div className="flex flex-col rounded-2xl border border-transparent bg-slate-950 text-slate-100 lg:col-span-7 dark:border-transparent">
-          <div className="flex items-center justify-between border-b border-transparent px-4 py-2.5 text-xs">
-            <div className="flex items-center gap-2 text-slate-300">
-              <Terminal className="h-3.5 w-3.5 text-emerald-400" />
-              {selectedRun ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <RoleIcon
-                    role={agents.find((a) => a.id === selectedRun.agent_id)?.role}
-                    className="h-3.5 w-3.5 text-slate-400"
-                  />
-                  {selectedRun.agent_name || selectedRun.agent_id} ·{' '}
-                  {formatRuntime(selectedRun.runtime_type)}
-                </span>
-              ) : (
-                <span>{isZh ? '选择一条执行记录查看日志' : 'Select a run to view logs'}</span>
-              )}
-            </div>
-            {selectedRun?.exit_code !== undefined && selectedRun.status !== 'running' && (
-              <span className="text-[11px] text-slate-400">
-                {isZh ? `退出码 ${selectedRun.exit_code}` : `Exit ${selectedRun.exit_code}`}
-              </span>
-            )}
-          </div>
-
-          <div
-            ref={logScrollRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              stickToBottomRef.current =
-                el.scrollHeight - el.scrollTop - el.clientHeight < 48;
-            }}
-            className="h-[460px] overflow-y-auto p-4 font-mono text-[11px] leading-relaxed"
-          >
-            {loadingLogs && !persistedLogs && currentLiveChunks.length === 0 ? (
-              <div className="text-slate-500">{isZh ? '正在加载日志...' : 'Loading logs...'}</div>
-            ) : !selectedRun ? (
-              <div className="text-slate-500">
-                {isZh ? '等待本地 Agent 执行输出...' : 'Waiting for local agent output...'}
-              </div>
-            ) : (
-              <>
-                {persistedLogs && (
-                  <pre className="whitespace-pre-wrap break-words text-slate-200">
-                    {persistedLogs}
-                  </pre>
-                )}
-                {!persistedLogs &&
-                  currentLiveChunks.map((c, idx) => (
-                    <div
-                      key={idx}
-                      className={
-                        c.stream === 'stderr'
-                          ? 'text-rose-400'
-                          : c.stream === 'system'
-                            ? 'text-indigo-300'
-                            : 'text-slate-200'
-                      }
-                    >
-                      [{c.stream}] {c.text}
-                    </div>
-                  ))}
-                {!persistedLogs && currentLiveChunks.length === 0 && (
-                  <div className="text-slate-500">
-                    {isZh ? '暂无输出' : 'No output yet'}
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
+        {!isMobile && (
+          <RunLogPanel
+            selectedRun={selectedRun}
+            agents={agents}
+            loadingLogs={loadingLogs}
+            persistedLogs={persistedLogs}
+            timelineEntries={timelineEntries}
+            rawLogs={rawLogs}
+            logView={logView}
+            onLogViewChange={setLogView}
+          />
+        )}
       </div>
+
+      {selectedRun && (
+        <MobileSheet
+          open={mobileLogOpen}
+          onClose={() => setMobileLogOpen(false)}
+          title={`${selectedRun.agent_name || selectedRun.agent_id} · ${
+            isZh ? '运行日志' : 'Run log'
+          }`}
+        >
+          <RunLogPanel
+            mobile
+            selectedRun={selectedRun}
+            agents={agents}
+            loadingLogs={loadingLogs}
+            persistedLogs={persistedLogs}
+            timelineEntries={timelineEntries}
+            rawLogs={rawLogs}
+            logView={logView}
+            onLogViewChange={setLogView}
+          />
+        </MobileSheet>
+      )}
     </div>
   );
 }

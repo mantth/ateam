@@ -3,6 +3,7 @@ import { CheckCircle2, Cpu, FolderOpen, Play, RefreshCw, X, XCircle } from 'luci
 import { api, getDesktopInfo, pickLocalDirectory } from '../api/client';
 import type { Agent, DetectedRuntime, RuntimeType, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   team: Team;
@@ -123,8 +124,8 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-      <div className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:bg-slate-900">
+    <div className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-950/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
+      <div className="max-h-[92vh] w-full max-w-xl overflow-y-auto rounded-t-2xl bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-transparent px-5 py-4 dark:border-transparent">
           <div className="flex items-center gap-2">
             <Cpu className="h-4 w-4 text-slate-400" />
@@ -196,21 +197,19 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
               <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
                 {isZh ? '运行模式' : 'Runtime Mode'}
               </label>
-              <select
+              <PopupSelect
                 value={runtimeType}
-                onChange={(e) => setRuntimeType(e.target.value as RuntimeType)}
+                options={[
+                  { value: 'external', label: isZh ? '外部接入' : 'External' },
+                  { value: 'claude_code', label: 'Claude Code' },
+                  { value: 'codex', label: 'OpenAI Codex' },
+                  { value: 'acp', label: 'ACP' },
+                  { value: 'custom_cmd', label: isZh ? '自定义命令' : 'Custom Command' },
+                ]}
+                onChange={(value) => setRuntimeType(value as RuntimeType)}
+                ariaLabel={isZh ? '运行模式' : 'Runtime Mode'}
                 className="w-full rounded-xl border border-transparent bg-white px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              >
-                <option value="external">
-                  {isZh ? '外部接入' : 'External'}
-                </option>
-                <option value="claude_code">Claude Code</option>
-                <option value="codex">OpenAI Codex</option>
-                <option value="acp">ACP</option>
-                <option value="custom_cmd">
-                  {isZh ? '自定义命令' : 'Custom Command'}
-                </option>
-              </select>
+              />
             </div>
 
             <div>

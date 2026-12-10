@@ -1,4 +1,5 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import hljs from 'highlight.js/lib/common';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
 import nginx from 'highlight.js/lib/languages/nginx';
@@ -115,10 +116,52 @@ export function detectFileKind(filename: string, contentType?: string): {
   return { isMarkdown: false, isText: true, language: 'plaintext' };
 }
 
+function MarkdownTable({ children }: { children?: ReactNode }) {
+  const [scrollbarVisible, setScrollbarVisible] = useState(true);
+  const hideTimerRef = useRef<number | null>(null);
+
+  const scheduleHide = () => {
+    if (hideTimerRef.current !== null) {
+      window.clearTimeout(hideTimerRef.current);
+    }
+    hideTimerRef.current = window.setTimeout(() => {
+      setScrollbarVisible(false);
+      hideTimerRef.current = null;
+    }, 5000);
+  };
+
+  useEffect(() => {
+    scheduleHide();
+    return () => {
+      if (hideTimerRef.current !== null) {
+        window.clearTimeout(hideTimerRef.current);
+      }
+    };
+  }, []);
+
+  return (
+    <div
+      className={`md-table-wrap${scrollbarVisible ? ' md-table-scrollbar-visible' : ''}`}
+      onScroll={() => {
+        setScrollbarVisible(true);
+        scheduleHide();
+      }}
+    >
+      <table>{children}</table>
+    </div>
+  );
+}
+
 export function MarkdownBody({ content, className = '' }: { content: string; className?: string }) {
   return (
     <div className={`md-prose ${className}`}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm]}
+        rehypePlugins={[rehypeHighlight]}
+        components={{
+          table: ({ children }) => <MarkdownTable>{children}</MarkdownTable>,
+        }}
+      >
         {content}
       </ReactMarkdown>
     </div>

@@ -24,6 +24,7 @@ import type {
   TerminalServerEvent,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+import { PopupSelect } from './PopupSelect';
 import { useConfirm } from '../contexts/ConfirmContext';
 
 interface Props {
@@ -480,17 +481,16 @@ export function TerminalPanel({
                   {t('terminalShellTitle')}
                 </span>
               ) : compact && !hideAgentSelector ? (
-                <select
+                <PopupSelect
                   value={selected?.id || ''}
-                  onChange={(e) => onSelectAgent(e.target.value)}
-                  className="max-w-[9.5rem] truncate rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-800 outline-none dark:bg-slate-800 dark:text-slate-100"
-                >
-                  {localAgents.map((agent) => (
-                    <option key={agent.id} value={agent.id}>
-                      {agent.name}
-                    </option>
-                  ))}
-                </select>
+                  options={localAgents.map((agent) => ({
+                    value: agent.id,
+                    label: agent.name,
+                  }))}
+                  onChange={onSelectAgent}
+                  ariaLabel={isZh ? '选择终端成员' : 'Select terminal member'}
+                  className="max-w-[9.5rem] rounded-lg bg-slate-100 px-2 py-1 text-xs font-semibold text-slate-800 dark:bg-slate-800 dark:text-slate-100"
+                />
               ) : (
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {selected?.name}

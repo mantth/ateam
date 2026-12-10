@@ -101,6 +101,22 @@ input[type="radio"] {
   accent-color: var(--color-indigo-600);
 }
 
+@media (max-width: 767px) {
+  /* Keep bottom sheets above the iOS home indicator. */
+  .mobile-sheet-overlay {
+    padding-bottom: env(safe-area-inset-bottom) !important;
+  }
+}
+
+@media (max-width: 767px) {
+  /* Prevent iOS Safari from zooming when a form control receives focus. */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: 16px !important;
+  }
+}
+
 ::selection {
   background: var(--color-indigo-200);
   color: #171717;
@@ -116,6 +132,7 @@ input[type="radio"] {
   font-size: 0.875rem;
   line-height: 1.65;
   color: var(--color-slate-700);
+  overflow-wrap: anywhere;
 }
 .dark .md-prose {
   color: var(--color-slate-200);
@@ -209,6 +226,7 @@ input[type="radio"] {
   padding: 0.85rem 1rem;
   border-radius: 0.75rem;
   overflow-x: auto;
+  overflow-wrap: normal;
   margin: 0.6rem 0;
   font-size: 0.8125rem;
   line-height: 1.6;
@@ -243,6 +261,69 @@ input[type="radio"] {
   background: var(--color-slate-900);
   color: var(--color-slate-100);
 }
+.md-table-wrap {
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  margin: 0.6rem 0;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-slate-300) transparent;
+}
+.md-table-wrap:not(.md-table-scrollbar-visible) {
+  scrollbar-color: transparent transparent;
+}
+.md-table-wrap:not(.md-table-scrollbar-visible)::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+.dark .md-table-wrap {
+  scrollbar-color: var(--color-slate-800) transparent;
+}
+.dark .md-table-wrap:not(.md-table-scrollbar-visible) {
+  scrollbar-color: transparent transparent;
+}
+.md-table-wrap > table {
+  width: max-content;
+  min-width: 100%;
+  margin: 0;
+}
+
+/* Markdown rendered inside the always-dark run log timeline. */
+.run-log-md.md-prose {
+  font-size: 0.75rem;
+  line-height: 1.7;
+  color: var(--color-slate-200);
+}
+.run-log-md.md-prose h1,
+.run-log-md.md-prose h2,
+.run-log-md.md-prose h3 {
+  color: var(--color-slate-50);
+  border-bottom-color: var(--color-slate-800);
+}
+.run-log-md.md-prose blockquote {
+  background: rgba(15, 23, 42, 0.8);
+  color: var(--color-slate-300);
+}
+.run-log-md.md-prose a {
+  color: var(--color-indigo-300);
+}
+.run-log-md.md-prose :not(pre) > code {
+  background: rgba(30, 41, 59, 0.9);
+  color: var(--color-indigo-200);
+}
+.run-log-md.md-prose pre {
+  background: #020617;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+.run-log-md.md-prose th,
+.run-log-md.md-prose td {
+  border-color: var(--color-slate-800);
+}
+.run-log-md.md-prose th {
+  background: rgba(15, 23, 42, 0.9);
+  color: var(--color-slate-100);
+}
 
 ::-webkit-scrollbar {
   width: 6px;
@@ -263,6 +344,19 @@ input[type="radio"] {
 }
 .dark ::-webkit-scrollbar-thumb:hover {
   background: var(--color-slate-600);
+}
+
+@keyframes mobile-sheet-up {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: translateY(0);
+  }
+}
+
+.mobile-sheet-panel {
+  animation: mobile-sheet-up 0.22s ease-out;
 }
 
 @keyframes confirm-backdrop-in {

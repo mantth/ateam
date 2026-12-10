@@ -35,7 +35,9 @@ type RunRequest struct {
 
 type LogChunk struct {
 	Stream    string // stdout | stderr | system
+	Kind      string // message | thought | tool | plan | system | stderr
 	Text      string
+	Meta      map[string]any
 	Timestamp time.Time
 }
 
@@ -59,6 +61,37 @@ var tokenRegexp = regexp.MustCompile(`at_[0-9a-fA-F]{16,}`)
 // RedactTokens masks any ATeam agent token from log output.
 func RedactTokens(s string) string {
 	return tokenRegexp.ReplaceAllString(s, "at_***REDACTED***")
+}
+
+// RedactLogValue recursively redacts ATeam tokens from structured ACP metadata.
+func RedactLogValue(v any) any {
+	switch typed := v.(type) {
+	case string:
+		return RedactTokens(typed)
+	case []any:
+		out := make([]any, len(typed))
+		for i, item := range typed {
+			out[i] = RedactLogValue(item)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(typed))
+		for k, item := range typed {
+			out[k] = RedactLogValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
+// RedactLogMeta returns a copy of structured metadata with ATeam tokens redacted.
+func RedactLogMeta(meta map[string]any) map[string]any {
+	if len(meta) == 0 {
+		return nil
+	}
+	redacted, _ := RedactLogValue(meta).(map[string]any)
+	return redacted
 }
 
 // WriteTempMCPConfig creates a 0600 temporary MCP config JSON file pointing to the local ATeam HTTP MCP endpoint.

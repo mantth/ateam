@@ -4,6 +4,7 @@ import { api } from '../api/client';
 import type { ArtifactFile, Feedback } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import { CodeDocRenderer } from './CodeDocRenderer';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   teamId: string;
@@ -79,11 +80,11 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/65 p-4 backdrop-blur-xs"
+      className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/65 p-0 backdrop-blur-xs sm:items-center sm:p-4"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
+        className="flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-t-2xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] sm:rounded-2xl dark:border-transparent dark:bg-slate-900"
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-transparent px-5 py-3.5 dark:border-transparent">
@@ -175,16 +176,18 @@ export function FilePreviewModal({ teamId, file, onClose, onFeedbackCreated }: P
               </div>
             )}
             <div className="flex gap-2">
-              <select
+              <PopupSelect
                 value={fbKind}
-                onChange={(e) => setFbKind(e.target.value)}
-                className="rounded-lg border border-transparent bg-white px-2 py-1.5 text-xs outline-none dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
-              >
-                <option value="suggestion">{t('fb_suggestion')}</option>
-                <option value="change_request">{t('fb_change_request')}</option>
-                <option value="question">{t('fb_question')}</option>
-                <option value="issue">{t('fb_issue')}</option>
-              </select>
+                options={[
+                  { value: 'suggestion', label: t('fb_suggestion') },
+                  { value: 'change_request', label: t('fb_change_request') },
+                  { value: 'question', label: t('fb_question') },
+                  { value: 'issue', label: t('fb_issue') },
+                ]}
+                onChange={setFbKind}
+                ariaLabel={t('feedbackType')}
+                className="rounded-lg border border-transparent bg-white px-2 py-1.5 text-xs dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
+              />
               <input
                 value={fbText}
                 onChange={(e) => setFbText(e.target.value)}

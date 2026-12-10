@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -15,6 +16,7 @@ import (
 )
 
 const defaultACPIdleTTL = 15 * time.Minute
+const maxACPLogPayloadBytes = 32 * 1024
 
 type acpPooledSession struct {
 	key          string
@@ -62,7 +64,11 @@ func (s *acpPooledSession) clearSink() {
 }
 
 func (s *acpPooledSession) emitLog(stream, text string) {
-	if strings.TrimSpace(text) == "" {
+	s.emitStructured(stream, domain.NormalizeRunLogKind(stream, ""), text, nil)
+}
+
+func (s *acpPooledSession) emitStructured(stream, kind, text string, meta map[string]any) {
+	if strings.TrimSpace(text) == "" && len(meta) == 0 {
 		return
 	}
 	s.sinkMu.Lock()
@@ -73,7 +79,9 @@ func (s *acpPooledSession) emitLog(stream, text string) {
 	}
 	fn(LogChunk{
 		Stream:    stream,
+		Kind:      domain.NormalizeRunLogKind(stream, kind),
 		Text:      RedactTokens(text),
+		Meta:      RedactLogMeta(meta),
 		Timestamp: time.Now().UTC(),
 	})
 }
@@ -384,25 +392,53 @@ func (a *ACPAdapter) acquireSession(
 				if u.Content != nil {
 					if u.Content.Text != "" {
 						sess.appendOutput(u.Content.Text)
-						sess.emitLog("stdout", u.Content.Text)
+						sess.emitStructured("stdout", domain.RunLogKindMessage, u.Content.Text, map[string]any{
+							"delta": true,
+						})
 					} else if u.Content.Type != "" && u.Content.Type != "text" {
-						sess.emitLog("stdout", fmt.Sprintf("[%s]", u.Content.Type))
+						sess.emitStructured("stdout", domain.RunLogKindMessage, fmt.Sprintf("[%s]", u.Content.Type), map[string]any{
+							"delta": true,
+						})
 					}
 				}
 			case acp.SessionUpdateAgentThoughtChunk:
 				if u.Content != nil && u.Content.Text != "" {
-					sess.emitLog("stdout", "[thought] "+u.Content.Text)
+					sess.emitStructured("stdout", domain.RunLogKindThought, u.Content.Text, map[string]any{
+						"delta": true,
+					})
 				}
 			case acp.SessionUpdateToolCall, acp.SessionUpdateToolCallUpdate:
+				meta := map[string]any{
+					"tool_call_id": u.ToolCallID,
+					"title":        u.Title,
+					"tool_kind":    u.Kind,
+					"status":       u.Status,
+				}
+				if len(u.RawInput) > 0 {
+					meta["raw_input"] = decodeACPLogJSON(u.RawInput)
+				}
+				if len(u.RawOutput) > 0 {
+					meta["raw_output"] = decodeACPLogJSON(u.RawOutput)
+				}
 				label := u.Title
-				if label == "" {
-					label = u.ToolCallID
-				}
-				if label != "" || u.Status != "" {
-					sess.emitLog("stdout", fmt.Sprintf("[tool] %s (%s)", label, u.Status))
-				}
+				sess.emitStructured("stdout", domain.RunLogKindTool, label, meta)
 			case acp.SessionUpdatePlan:
-				sess.emitLog("stdout", "[plan] updated execution plan")
+				entries := make([]map[string]any, 0, len(u.Entries))
+				for _, entry := range u.Entries {
+					entries = append(entries, map[string]any{
+						"content":  entry.Content,
+						"priority": entry.Priority,
+						"status":   entry.Status,
+					})
+				}
+				sess.emitStructured("stdout", domain.RunLogKindPlan, "updated execution plan", map[string]any{
+					"entries": entries,
+				})
+			case acp.SessionUpdateCurrentModeUpdate:
+				if u.CurrentModeID != "" {
+					sess.emitStructured("system", domain.RunLogKindSystem,
+						fmt.Sprintf("ACP mode changed to %s", u.CurrentModeID), nil)
+				}
 			}
 		},
 		RequestPermission: func(_ context.Context, permReq acp.RequestPermissionRequest) (acp.RequestPermissionResponse, error) {
@@ -503,6 +539,17 @@ func (a *ACPAdapter) acquireSession(
 	a.mu.Unlock()
 
 	return sess, false, nil
+}
+
+func decodeACPLogJSON(raw json.RawMessage) any {
+	if len(raw) > maxACPLogPayloadBytes {
+		return strings.ToValidUTF8(string(raw[:maxACPLogPayloadBytes]), "") + "\n… (truncated)"
+	}
+	var value any
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return string(raw)
+	}
+	return value
 }
 
 func buildACPMCPServers(req RunRequest, supportsHTTP bool) []acp.MCPServer {

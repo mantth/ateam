@@ -105,6 +105,19 @@ func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
 	if !strings.Contains(logs, "handled:local-worker:") {
 		t.Fatalf("expected output in persisted run logs, got: %s", logs)
 	}
+	_, entries, err := sup.ReadRunLogBundle(ctx, human, team.ID, finished.ID)
+	if err != nil {
+		t.Fatalf("ReadRunLogBundle failed: %v", err)
+	}
+	messageSeen := false
+	for _, entry := range entries {
+		if entry.Kind == domain.RunLogKindMessage && strings.Contains(entry.Text, "handled:local-worker:") {
+			messageSeen = true
+		}
+	}
+	if !messageSeen {
+		t.Fatalf("expected structured message entry in persisted logs, got: %+v", entries)
+	}
 }
 
 func TestSupervisorLoopGuard(t *testing.T) {

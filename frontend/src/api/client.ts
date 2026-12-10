@@ -15,6 +15,7 @@ import type {
   IDESyncResult,
   Message,
   Project,
+  RunLogChunk,
   RuntimeType,
   Team,
   TeamRole,
@@ -412,7 +413,9 @@ export const api = {
     );
   },
   getAgentRunLogs: (teamId: string, runId: string) =>
-    request<{ run_id: string; logs: string }>(`/api/v1/teams/${teamId}/runs/${runId}/logs`),
+    request<{ run_id: string; logs: string; entries?: RunLogChunk[] }>(
+      `/api/v1/teams/${teamId}/runs/${runId}/logs`,
+    ),
   cancelAgentRun: (teamId: string, runId: string) =>
     request<{ ok: boolean; run_id: string }>(`/api/v1/teams/${teamId}/runs/${runId}/cancel`, {
       method: 'POST',

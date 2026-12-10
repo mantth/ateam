@@ -21,6 +21,7 @@ import { usePreferences } from '../contexts/AppPreferencesContext';
 import type { TranslationKey } from '../i18n/translations';
 import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
+import { PopupSelect } from './PopupSelect';
 
 interface Props {
   team: Team;
@@ -193,21 +194,19 @@ export function ApprovalQueue({ team, approvals, groups, onRefresh }: Props) {
           </h2>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-white px-2.5 py-1.5 text-xs text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300">
-            <Filter className="h-3.5 w-3.5 text-slate-400" />
-            <select
+          <div className="inline-flex h-[34px] items-center gap-1.5 rounded-xl border border-transparent bg-white px-2.5 text-xs text-slate-600 dark:border-transparent dark:bg-slate-900 dark:text-slate-300">
+            <Filter className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <PopupSelect
               value={activeSourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
-              aria-label={t('approvalSourceFilter')}
-              className="max-w-[13rem] bg-transparent text-xs outline-none"
-            >
-              {sourceOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+              options={sourceOptions.map((option) => ({
+                value: option.value,
+                label: option.label,
+              }))}
+              onChange={setSourceFilter}
+              ariaLabel={t('approvalSourceFilter')}
+              className="h-full max-w-[13rem] bg-transparent p-0 text-xs"
+            />
+          </div>
           <div className="flex rounded-xl border border-transparent bg-white p-1 text-xs dark:border-transparent dark:bg-slate-900">
             <button
               onClick={() => setFilter('pending')}

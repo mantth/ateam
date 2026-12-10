@@ -93,7 +93,7 @@ export function RightSidebar({
 
   if (!open) {
     return (
-      <div className="flex w-10 shrink-0 flex-col items-center gap-1 rounded-2xl bg-white py-2 dark:bg-slate-900">
+      <div className="hidden w-10 shrink-0 flex-col items-center gap-1 rounded-2xl bg-white py-2 xl:flex dark:bg-slate-900">
         <button
           type="button"
           onClick={onExpand}
@@ -167,13 +167,13 @@ export function RightSidebar({
   return (
     <>
       <div
-        className="fixed inset-0 z-30 bg-slate-950/40 backdrop-blur-xs xl:hidden"
+        className="fixed inset-0 z-40 bg-slate-950/40 backdrop-blur-xs xl:hidden"
         onClick={onClose}
       />
       <aside
         ref={asideRef}
         style={widthStyle}
-        className={`fixed inset-y-0 right-0 z-40 flex w-[min(94vw,520px)] flex-col bg-transparent p-2 xl:relative xl:inset-auto xl:z-auto xl:shrink-0 xl:p-0 ${panelWidth ? 'xl:w-[var(--right-sidebar-width)]' : defaultWidthClass}`}
+        className={`fixed inset-y-0 right-0 z-50 flex w-[min(94vw,520px)] flex-col bg-transparent p-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] xl:relative xl:inset-auto xl:z-auto xl:shrink-0 xl:p-0 ${panelWidth ? 'xl:w-[var(--right-sidebar-width)]' : defaultWidthClass}`}
       >
         <div className="relative flex h-full min-h-0 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl transition-colors dark:bg-slate-900 xl:shadow-none">
           <div className="flex shrink-0 items-center gap-2 border-b border-slate-100 p-1.5 dark:border-slate-800">
