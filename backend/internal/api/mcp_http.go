@@ -8,6 +8,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/songsong/ateam/backend/internal/domain"
 	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
 )
 
@@ -52,6 +53,13 @@ func (w *sseStatusWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
+func (s *Server) newMCPForActor(actor domain.Actor) *sdkmcp.Server {
+	if s.supervisor != nil {
+		return ateammcp.NewServerWithWaker(s.hub, actor, s.supervisor, s.mcpRouter)
+	}
+	return ateammcp.NewServer(s.hub, actor, s.mcpRouter)
+}
+
 func (s *Server) newMCPHTTPHandler() gin.HandlerFunc {
 	sdkHandler := sdkmcp.NewStreamableHTTPHandler(
 		func(r *http.Request) *sdkmcp.Server {
@@ -59,7 +67,7 @@ func (s *Server) newMCPHTTPHandler() gin.HandlerFunc {
 			if actor.ID == "" {
 				return nil
 			}
-			return ateammcp.NewServer(s.hub, actor, s.mcpRouter)
+			return s.newMCPForActor(actor)
 		},
 		&sdkmcp.StreamableHTTPOptions{
 			SessionTimeout:  2 * time.Hour,
@@ -133,7 +141,7 @@ func (s *Server) newMCPStatelessHTTPHandler() gin.HandlerFunc {
 			if actor.ID == "" {
 				return nil
 			}
-			return ateammcp.NewServer(s.hub, actor, s.mcpRouter)
+			return s.newMCPForActor(actor)
 		},
 		&sdkmcp.StreamableHTTPOptions{
 			Stateless:       true,

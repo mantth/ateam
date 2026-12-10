@@ -17,9 +17,22 @@ import (
 	"github.com/songsong/ateam/backend/internal/service"
 )
 
+// AgentWaker triggers a local agent to process its pending inbox. The
+// dispatcher Supervisor satisfies this interface; keeping it narrow avoids an
+// import cycle between the MCP and dispatcher packages.
+type AgentWaker interface {
+	TriggerAgent(ctx context.Context, actor domain.Actor, teamID, agentID string) error
+}
+
 // NewServer constructs an official Model Context Protocol Go SDK server scoped to the authenticated actor.
 // Pass a PushRouter to enable real-time notifications/resources/updated delivery over Streamable HTTP SSE.
 func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sdkmcp.Server {
+	return NewServerWithWaker(hub, actor, nil, routers...)
+}
+
+// NewServerWithWaker is NewServer with wake_member support backed by the local
+// dispatcher. A nil waker keeps the tool registered but returns a clear error.
+func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, routers ...*PushRouter) *sdkmcp.Server {
 	var router *PushRouter
 	if len(routers) > 0 {
 		router = routers[0]
@@ -46,7 +59,7 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -240,7 +253,38 @@ func NewServer(hub *service.Hub, actor domain.Actor, routers ...*PushRouter) *sd
 		return jsonTextResult(map[string]any{"team_id": teamID, "members": agents})
 	})
 
-	// 2b. list_chat_groups
+	// 2b. wake_member
+	type wakeMemberArgs struct {
+		TeamID  string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		AgentID string `json:"agent_id" jsonschema:"Agent ID or name to wake"`
+	}
+	sdkmcp.AddTool(srv, &sdkmcp.Tool{
+		Name:        "wake_member",
+		Description: "Wake a team member so they immediately process their pending inbox. Requires the agent.wake permission; the Human Commander is always allowed.",
+	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in wakeMemberArgs) (*sdkmcp.CallToolResult, any, error) {
+		touch(ctx)
+		teamID, err := resolveTeam(in.TeamID)
+		if err != nil {
+			return nil, nil, err
+		}
+		if strings.TrimSpace(in.AgentID) == "" {
+			return nil, nil, fmt.Errorf("agent_id is required")
+		}
+		if waker == nil {
+			return nil, nil, fmt.Errorf("wake is unavailable: local dispatcher is not running")
+		}
+		if err := waker.TriggerAgent(ctx, actor, teamID, in.AgentID); err != nil {
+			return nil, nil, err
+		}
+		return jsonTextResult(map[string]any{
+			"ok":      true,
+			"team_id": teamID,
+			"agent":   in.AgentID,
+			"status":  "wake_requested",
+		})
+	})
+
+	// 2c. list_chat_groups
 	type listChatGroupsArgs struct {
 		TeamID string `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
 	}

@@ -11,6 +11,7 @@ const (
 	PermApprovalReview   = "approval.review"
 	PermFeedbackCreate   = "feedback.create"
 	PermAgentManage      = "agent.manage"
+	PermAgentWake        = "agent.wake"
 )
 
 var AllPermissions = []string{
@@ -21,6 +22,7 @@ var AllPermissions = []string{
 	PermApprovalReview,
 	PermFeedbackCreate,
 	PermAgentManage,
+	PermAgentWake,
 }
 
 // Role presets.
@@ -43,6 +45,7 @@ func DefaultPermissionsForRole(role string) []string {
 			PermFileUpload,
 			PermFileRead,
 			PermFeedbackCreate,
+			PermAgentWake,
 		}
 	case RoleReviewer:
 		return []string{
@@ -51,6 +54,7 @@ func DefaultPermissionsForRole(role string) []string {
 			PermFileRead,
 			PermApprovalReview,
 			PermFeedbackCreate,
+			PermAgentWake,
 		}
 	case RoleObserver:
 		return []string{

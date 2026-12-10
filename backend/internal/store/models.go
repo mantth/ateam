@@ -18,6 +18,15 @@ type TeamModel struct {
 
 func (TeamModel) TableName() string { return "teams" }
 
+// SettingModel stores one-off migration markers and internal settings.
+type SettingModel struct {
+	Key       string    `gorm:"primaryKey;type:text"`
+	Value     string    `gorm:"type:text;not null"`
+	UpdatedAt time.Time `gorm:"not null"`
+}
+
+func (SettingModel) TableName() string { return "settings" }
+
 type TeamSequenceModel struct {
 	TeamID  string    `gorm:"primaryKey;type:text"`
 	LastSeq int64     `gorm:"not null;default:0"`

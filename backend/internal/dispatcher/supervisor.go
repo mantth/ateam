@@ -172,6 +172,9 @@ func (s *Supervisor) TriggerAgent(ctx context.Context, actor domain.Actor, teamI
 	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
 		return err
 	}
+	if !actor.HasPermission(domain.PermAgentWake) {
+		return fmt.Errorf("%w: missing permission %s", service.ErrForbidden, domain.PermAgentWake)
+	}
 	agent, err := s.hub.Store().GetAgent(ctx, teamID, agentID)
 	if err != nil {
 		return err

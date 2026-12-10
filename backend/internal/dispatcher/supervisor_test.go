@@ -2,6 +2,7 @@ package dispatcher
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -158,5 +159,63 @@ func TestSupervisorLoopGuard(t *testing.T) {
 	}
 	if !strings.Contains(failedRun.ErrorMessage, "loop guard triggered") {
 		t.Fatalf("expected loop guard error message, got: %q", failedRun.ErrorMessage)
+	}
+}
+
+func TestSupervisorWakeRequiresPermission(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Wake Team", Slug: "wake-team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	target, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:          "target-agent",
+		Role:          domain.RoleDeveloper,
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeAnyMember,
+		RuntimeType:   domain.RuntimeCustomCmd,
+		BinaryPath:    "/bin/true",
+	})
+	if err != nil {
+		t.Fatalf("create target agent: %v", err)
+	}
+	waker, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+		Name:          "waker-agent",
+		Role:          domain.RoleDeveloper,
+		ApprovalMode:  domain.ApprovalModeAuto,
+		ApproverScope: domain.ApproverScopeAnyMember,
+		RuntimeType:   domain.RuntimeExternal,
+	})
+	if err != nil {
+		t.Fatalf("create waker agent: %v", err)
+	}
+
+	noWake := []string{domain.PermMessageSend, domain.PermFileRead}
+	stripped, err := hub.UpdateAgent(ctx, human, team.ID, waker.ID, service.UpdateAgentInput{Permissions: noWake})
+	if err != nil {
+		t.Fatalf("remove wake permission: %v", err)
+	}
+	wakerActor := domain.Actor{
+		Type:   domain.ActorAgent,
+		ID:     waker.ID,
+		Name:   waker.Name,
+		Role:   waker.Role,
+		TeamID: team.ID,
+		Agent:  stripped,
+	}
+	if err := sup.TriggerAgent(ctx, wakerActor, team.ID, target.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected forbidden without agent.wake, got %v", err)
+	}
+
+	withWake := append(append([]string{}, noWake...), domain.PermAgentWake)
+	updated, err := hub.UpdateAgent(ctx, human, team.ID, waker.ID, service.UpdateAgentInput{Permissions: withWake})
+	if err != nil {
+		t.Fatalf("grant wake permission: %v", err)
+	}
+	wakerActor.Agent = updated
+	if err := sup.TriggerAgent(ctx, wakerActor, team.ID, target.ID); err != nil {
+		t.Fatalf("expected wake to succeed with agent.wake, got %v", err)
 	}
 }

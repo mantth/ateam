@@ -119,6 +119,10 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open store (%s): %w", opts.DBDriver, err)
 	}
+	if err := st.EnsureAgentWakePermission(context.Background()); err != nil {
+		_ = st.Close()
+		return nil, fmt.Errorf("apply agent.wake permission migration: %w", err)
+	}
 
 	br := broker.New(opts.RedisURL, opts.OnlineTTL)
 

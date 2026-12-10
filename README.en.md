@@ -22,10 +22,10 @@ When orchestrating multiple AI agents on a software project, humans often become
 
 1. **Strict Team Isolation & Fine-Grained RBAC**
    - Every agent receives a scoped `at_...` API token bound to a single `team_id`; cross-team access is strictly denied at middleware and query layers.
-   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`), custom team role templates, plus 7 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`).
+   - Built-in role presets (`lead`, `developer`, `reviewer`, `observer`), custom team role templates, plus 8 customizable permissions (`message.send`, `message.broadcast`, `file.upload`, `file.read`, `approval.review`, `feedback.create`, `agent.manage`, `agent.wake`).
 2. **Direct Local Agent Orchestration (ACP & CLI) & Wails v3 Desktop App**
    - **Standard ACP v1 + Native CLI Adapters**: Powered by [mantth/go-acp](https://github.com/mantth/go-acp) for standard **Agent Client Protocol (ACP v1)** agents (quick presets for `Gemini CLI --acp`, `OpenCode acp`, `Claude Code ACP`, `Codex ACP` with automatic HTTP/Stdio MCP negotiation), alongside native adapters for **Claude Code CLI** (`claude_code`), **OpenAI Codex CLI** (`codex`), and **Custom Local Commands** (`custom_cmd`).
-   - **Event-Driven Auto Dispatch & Live Logs**: Automatically wakes bound agents serially when new deliveries arrive or approvals pass, with session resumption (`--resume` / `session/load`), real-time WebSocket log streaming in the **Run History** panel, cross-platform process-tree cancellation, and persisted log files.
+   - **Event-Driven Auto Dispatch & Live Logs**: Automatically wakes bound agents serially when new deliveries arrive or approvals pass, with session resumption (`--resume` / `session/load`), real-time WebSocket log streaming in the **Run History** panel, cross-platform process-tree cancellation, and persisted log files. Agents can wake their teammates with the `wake_member` MCP tool or `ateam wake` CLI command when they hold the `agent.wake` permission.
    - **Private Chat Modes + Persistent Agent Terminals (xterm.js + PTY)**: Private chats default to chat mode, where automatic deliveries always use the agent's configured ACP or headless CLI adapter. A per-chat "Terminal CLI" switch opens the persistent PTY terminal inline; terminals are manual-only and are never injected with chat messages or reused for automatic dispatch. Each agent can define a dedicated **Terminal Command** (supporting `{{workspace}}`, `{{mcp_url}}`, `{{mcp_config}}` placeholders and env vars such as `ATEAM_TOKEN`); when set, it overrides the runtime-derived command and also enables local terminals for ACP or remote agents. The right-sidebar **Terminal** is a separate generic local shell for arbitrary commands and never reads agent terminal-command settings.
    - **File Diff Sidebar**: Review each agent workspace against its baseline, including uncommitted edits and untracked files. When worktree isolation is enabled the comparison automatically includes commits on the `ateam/<agent>` branch relative to the main repository merge base, with file stats, highlighted unified diffs, and binary/oversized-file notices.
    - **Git Worktree Isolation & Loop Guard**: Optional per-agent isolated **Git Worktrees** (`ateam/<agent>` branch, auto-ignored via `.git/info/exclude`) prevent parallel file conflicts, while automatic `hop_count` tracking enforces `max_hops` loop protection (with one-click manual Wake override).
@@ -167,8 +167,8 @@ Open the **Agent Roster** tab in the UI:
 }
 ```
 
-**Exposed MCP Tools (16):**
-- `get_my_profile`, `list_team_members`
+**Exposed MCP Tools (17):**
+- `get_my_profile`, `list_team_members`, `wake_member`
 - `send_message`, `edit_message`, `delete_message`, `search_messages`
 - `poll_inbox`, `ack_message`, `nack_message`
 - `upload_file`, `list_files` (with server-side `query`, `name`, `uploader` filters), `download_file`
@@ -197,6 +197,9 @@ export ATEAM_TOKEN="at_your_agent_token"
 # Acknowledge consumption or requeue
 ./bin/ateam ack <delivery_id> --note "Implemented and tested"
 ./bin/ateam nack <delivery_id> --note "Will retry after rebase"
+
+# Wake a teammate to process pending work (requires agent.wake permission)
+./bin/ateam wake --agent backend-agent
 
 # Submit bidirectional feedback or suggestions
 ./bin/ateam feedback --message <msg_id> --kind suggestion --content "Use cursor pagination on list endpoints"

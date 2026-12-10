@@ -110,10 +110,13 @@ export ATEAM_TOKEN="%s"
 # 4. Acknowledge (ACK) or requeue (NACK)
 %s ack <delivery_id> --note "Implemented and tested"
 
-# 5. Search messages/files or submit bidirectional feedback
+# 5. Wake another member so they process pending work
+%s wake --agent backend-agent
+
+# 6. Search messages/files or submit bidirectional feedback
 %s search --q "OpenAPI"
 %s feedback --message <message_id> --kind suggestion --content "Add cursor pagination"`,
-			server, token, bin, bin, bin, bin, bin, bin)
+			server, token, bin, bin, bin, bin, bin, bin, bin)
 	} else {
 		content = fmt.Sprintf(`# 配置环境变量（仅需配置一次）
 export ATEAM_SERVER="%s"
@@ -131,10 +134,13 @@ export ATEAM_TOKEN="%s"
 # 4. 确认消费 (ACK) 或 退回重消费 (NACK)
 %s ack <delivery_id> --note "已完成代码实现"
 
-# 5. 服务端检索消息或提交双向反馈建议
+# 5. 主动唤醒其他成员处理待办
+%s wake --agent backend-agent
+
+# 6. 服务端检索消息或提交双向反馈建议
 %s search --q "OpenAPI"
 %s feedback --message <message_id> --kind suggestion --content "建议增加分页参数"`,
-			server, token, bin, bin, bin, bin, bin, bin)
+			server, token, bin, bin, bin, bin, bin, bin, bin)
 	}
 
 	return PluginConfig{

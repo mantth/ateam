@@ -16,10 +16,10 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
 
 1. **团队级严格隔离 + 细粒度角色与权限（RBAC）**
    - 每个 Agent 拥有独立的 `at_...` Token，严格绑定到单一 `team_id`，禁止任何跨团队访问。
-   - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 7 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`）。
+   - 内置 `lead`、`developer`、`reviewer`、`observer` 角色预设，支持自定义团队角色模板及 8 项细粒度权限（`message.send`、`message.broadcast`、`file.upload`、`file.read`、`approval.review`、`feedback.create`、`agent.manage`、`agent.wake`）。
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
-   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。
+   - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。Agent 可通过 `wake_member` MCP 工具或 `ateam wake` CLI 主动唤醒其他协作成员（需 `agent.wake` 权限）。
    - **私聊双模式 + 常驻 Agent 终端（xterm.js + PTY）**：每个 Agent 的私聊默认走聊天模式，自动派发始终按 Agent 配置使用 ACP 或无头 CLI 适配器执行；可切换到「终端 CLI」模式直接查看并操作常驻 PTY 终端，终端仅用于手动命令交互，聊天消息不会自动注入或被自动派发复用。
    - **文件变更 Diff 边栏**：按 Agent 查看工作区相对基线的文件变更（含未提交修改、未跟踪文件；启用 Worktree 时自动对比 `ateam/<agent>` 分支与主仓库的合并基线），支持文件列表、增删行统计、统一 diff 高亮与二进制/超大文件提示。
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
@@ -128,8 +128,8 @@ docker compose up -d --build
 }
 ```
 
-暴露的 MCP 工具（16 个）：
-- `get_my_profile` / `list_team_members`
+暴露的 MCP 工具（17 个）：
+- `get_my_profile` / `list_team_members` / `wake_member`
 - `send_message` / `edit_message` / `delete_message` / `search_messages`
 - `poll_inbox` / `ack_message` / `nack_message`
 - `upload_file` / `list_files`（支持 `query` / `name` / `uploader` 服务端筛选）/ `download_file`
@@ -176,6 +176,9 @@ export ATEAM_TOKEN="at_your_agent_token"
 # 消费确认 / 退回重消费
 ./bin/ateam ack <delivery_id> --note "已完成开发与单测"
 ./bin/ateam nack <delivery_id> --note "稍后重试"
+
+# 主动唤醒其他成员处理待办（需 agent.wake 权限）
+./bin/ateam wake --agent backend-agent
 
 # 提交双向反馈与建议
 ./bin/ateam feedback --message <msg_id> --kind suggestion --content "建议错误码统一使用 RFC7807"

@@ -99,6 +99,8 @@ func main() {
 		err = c.cmdTeams(subArgs)
 	case "agents":
 		err = c.cmdAgents(subArgs)
+	case "wake":
+		err = c.cmdWake(subArgs)
 	case "send":
 		err = c.cmdSend(subArgs)
 	case "search":
@@ -148,6 +150,7 @@ Commands:
   whoami         Show authenticated identity and permissions
   teams          Manage teams (list | create)
   agents         Manage team agents (list | create | policy)
+  wake           Wake a member to process pending inbox (requires agent.wake)
   send           Send collaboration message/handoff with optional file upload
   search         Search persisted team messages (--q, --kind, --sender)
   edit           Edit an existing message (author/human/lead)
@@ -395,6 +398,28 @@ func (c *cliClient) cmdAgents(args []string) error {
 	default:
 		return fmt.Errorf("usage: ateam agents [list|create|policy]")
 	}
+}
+
+func (c *cliClient) cmdWake(args []string) error {
+	teamID, err := c.resolveTeamID()
+	if err != nil {
+		return err
+	}
+	fs := flag.NewFlagSet("wake", flag.ExitOnError)
+	agentID := fs.String("agent", "", "Agent ID or name to wake")
+	_ = fs.Parse(args)
+	target := strings.TrimSpace(*agentID)
+	if target == "" && fs.NArg() > 0 {
+		target = strings.TrimSpace(fs.Arg(0))
+	}
+	if target == "" {
+		return fmt.Errorf("usage: ateam wake --agent <id-or-name>")
+	}
+	raw, err := c.doJSON(http.MethodPost, fmt.Sprintf("/api/v1/teams/%s/agents/%s/dispatch", teamID, url.PathEscape(target)), nil)
+	if err != nil {
+		return err
+	}
+	return c.printRaw(raw)
 }
 
 func (c *cliClient) cmdSend(args []string) error {

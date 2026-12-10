@@ -336,6 +336,7 @@ export const ALL_PERMISSIONS = [
   { key: 'approval.review', label: '审批协作请求' },
   { key: 'feedback.create', label: '提出反馈/建议' },
   { key: 'agent.manage', label: '管理团队 Agent' },
+  { key: 'agent.wake', label: '唤醒协作成员' },
 ] as const;
 
 export const ROLE_PRESETS: Record<string, { label: string; permissions: string[] }> = {
@@ -345,11 +346,11 @@ export const ROLE_PRESETS: Record<string, { label: string; permissions: string[]
   },
   developer: {
     label: 'Developer / 开发者',
-    permissions: ['message.send', 'message.broadcast', 'file.upload', 'file.read', 'feedback.create'],
+    permissions: ['message.send', 'message.broadcast', 'file.upload', 'file.read', 'feedback.create', 'agent.wake'],
   },
   reviewer: {
     label: 'Reviewer / 审核者',
-    permissions: ['message.send', 'file.upload', 'file.read', 'approval.review', 'feedback.create'],
+    permissions: ['message.send', 'file.upload', 'file.read', 'approval.review', 'feedback.create', 'agent.wake'],
   },
   observer: {
     label: 'Observer / 观察者',
