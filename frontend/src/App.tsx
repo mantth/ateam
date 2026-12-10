@@ -41,6 +41,7 @@ import { ApprovalQueue } from './components/ApprovalQueue';
 import { AgentRoster } from './components/AgentRoster';
 import { FileVault } from './components/FileVault';
 import { AgentRunsPanel } from './components/AgentRunsPanel';
+import { ChatTargetSheet } from './components/ChatTargetSheet';
 import { SettingsPanel } from './components/SettingsPanel';
 import { ChatGroupModal } from './components/ChatGroupModal';
 import { ProjectModal } from './components/ProjectModal';
@@ -127,6 +128,7 @@ export default function App() {
   });
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [chatTargetSheetOpen, setChatTargetSheetOpen] = useState(false);
   const showCollapsedRail = navCollapsed && !isMobile;
   const [quickTeamSwitcherOpen, setQuickTeamSwitcherOpen] = useState(false);
   const quickTeamSwitcherRef = useRef<HTMLDivElement | null>(null);
@@ -234,6 +236,10 @@ export default function App() {
   useEffect(() => {
     setMobileNavOpen(false);
   }, [isMobile, selectedTeamId, activeTab, dmAgentId, activeGroupId, activeProjectKey]);
+
+  useEffect(() => {
+    setChatTargetSheetOpen(false);
+  }, [isMobile, selectedTeamId]);
 
   useEffect(() => {
     if (isMobile) setSidebarOpen(false);
@@ -1786,7 +1792,14 @@ export default function App() {
                 <button
                   key={item.tab}
                   type="button"
-                  onClick={() => setActiveTab(item.tab)}
+                  onClick={() => {
+                    if (item.tab === 'feed' && activeTab === 'feed') {
+                      setChatTargetSheetOpen((open) => !open);
+                    } else {
+                      setActiveTab(item.tab);
+                    }
+                  }}
+                  aria-expanded={item.tab === 'feed' ? chatTargetSheetOpen : undefined}
                   className={`relative flex min-w-0 flex-col items-center gap-0.5 py-2 transition ${
                     active
                       ? 'text-indigo-600 dark:text-indigo-400'
@@ -1794,8 +1807,15 @@ export default function App() {
                   }`}
                 >
                   <item.icon className="h-4 w-4" />
-                  <span className="w-full truncate px-0.5 text-center text-[10px] font-medium">
-                    {item.label}
+                  <span className="flex w-full min-w-0 items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium">
+                    <span className="truncate">{item.label}</span>
+                    {item.tab === 'feed' && (
+                      <ChevronDown
+                        className={`h-2.5 w-2.5 shrink-0 transition-transform ${
+                          chatTargetSheetOpen ? 'rotate-180' : ''
+                        }`}
+                      />
+                    )}
                   </span>
                   {item.badge > 0 && (
                     <span
@@ -1811,6 +1831,34 @@ export default function App() {
             })}
           </div>
         </nav>
+      )}
+
+      {isMobile && selectedTeam && (
+        <ChatTargetSheet
+          open={chatTargetSheetOpen}
+          onClose={() => setChatTargetSheetOpen(false)}
+          project={activeProject}
+          groups={projectGroups}
+          agents={activeProjectAgents}
+          activeGroupId={activeGroupId}
+          dmAgentId={dmAgentId}
+          onOpenChatroom={() => {
+            if (activeProject) {
+              openProjectChat(activeProject);
+            } else {
+              openChatChannel(null);
+            }
+            setChatTargetSheetOpen(false);
+          }}
+          onOpenGroup={(groupId) => {
+            openGroupChannel(groupId);
+            setChatTargetSheetOpen(false);
+          }}
+          onOpenAgent={(agentId) => {
+            openChatChannel(agentId);
+            setChatTargetSheetOpen(false);
+          }}
+        />
       )}
 
       {/* Create Team Modal */}
