@@ -988,7 +988,7 @@ export function AgentRoster({ team, agents, roles, projects, onRefresh, onOpenDi
                 value={agentQuery}
                 onChange={(e) => setAgentQuery(e.target.value)}
                 placeholder={t('rosterSearchAgent')}
-                className="w-full rounded-lg border border-transparent bg-slate-50 py-1.5 pl-8 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+                className="h-7 w-full rounded-lg border border-transparent bg-slate-50 pl-8 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent lg:h-8 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
               />
             </div>
 

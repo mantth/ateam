@@ -193,7 +193,7 @@ export function FileVault({ team, files, onRefresh }: Props) {
         value={searchQuery}
         onChange={(e) => setSearchQuery(e.target.value)}
         placeholder={t('searchFilePlaceholder')}
-        className="w-full rounded-xl border border-transparent bg-white py-2 pl-8 pr-8 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-100"
+        className="h-7 w-full rounded-xl border border-transparent bg-white pl-8 pr-8 text-xs outline-none focus:border-transparent lg:h-8 dark:border-transparent dark:bg-slate-900 dark:text-slate-100"
       />
       {searchQuery && (
         <button

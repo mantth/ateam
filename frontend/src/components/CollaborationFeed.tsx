@@ -572,6 +572,7 @@ export function CollaborationFeed({
 
   // @mention autocomplete
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
+  const [activeMentionIndex, setActiveMentionIndex] = useState(0);
 
   // Search & filter
   const [searchQuery, setSearchQuery] = useState('');
@@ -852,12 +853,17 @@ export function CollaborationFeed({
     projectAgents,
   ]);
 
+  useEffect(() => {
+    setActiveMentionIndex(0);
+  }, [mentionQuery, mentionCandidates.length]);
+
   const applyMention = (cand: (typeof mentionCandidates)[number]) => {
     const nextBody = body.replace(/(^|[^\w@])@([^\s@]*)$/, (_match, prefix: string) => {
       return `${prefix}${cand.label} `;
     });
     setBody(nextBody);
     setMentionQuery(null);
+    setActiveMentionIndex(0);
     if (!isDm) {
       if (cand.agent) {
         const agentId = cand.agent.id;
@@ -949,10 +955,23 @@ export function CollaborationFeed({
       setMentionQuery(null);
       return;
     }
+    if (
+      !e.nativeEvent.isComposing &&
+      mentionQuery !== null &&
+      mentionCandidates.length > 0 &&
+      (e.key === 'ArrowDown' || e.key === 'ArrowUp')
+    ) {
+      e.preventDefault();
+      const direction = e.key === 'ArrowDown' ? 1 : -1;
+      setActiveMentionIndex((prev) =>
+        (prev + direction + mentionCandidates.length) % mentionCandidates.length,
+      );
+      return;
+    }
     if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
       if (mentionQuery !== null && mentionCandidates.length > 0 && !e.shiftKey) {
         e.preventDefault();
-        applyMention(mentionCandidates[0]);
+        applyMention(mentionCandidates[activeMentionIndex] || mentionCandidates[0]);
         return;
       }
       const shouldSend =
@@ -1090,6 +1109,21 @@ export function CollaborationFeed({
         : isZh
           ? '按角色'
           : 'Role';
+  const selectedTargetNames = selectedAgents
+    .map((id) => agentById.get(id)?.name)
+    .filter((name): name is string => Boolean(name));
+  const customTargetSummary =
+    targetType === 'agent'
+      ? `${isZh ? '成员' : 'Members'}: ${
+          selectedTargetNames.length > 0
+            ? selectedTargetNames.join(', ')
+            : isZh
+              ? '未选择'
+              : 'None'
+        }`
+      : `${isZh ? '角色' : 'Role'}: ${formatRoleLabel(targetRole)}`;
+  const showCustomTargetSummary = !isGroup && targetType !== 'team';
+  const showHiddenTitleSummary = Boolean(title.trim()) && !showTitleInput;
   const kindMenuOptions: MobileSelectOption[] = [
     { value: 'task', label: t('kind_task') },
     { value: 'handoff', label: t('kind_handoff') },
@@ -1330,7 +1364,7 @@ export function CollaborationFeed({
                       ? '搜索消息...'
                       : 'Search chat...'
               }
-              className="h-8 w-full rounded-lg border border-transparent bg-white pl-7 pr-7 text-xs text-slate-700 outline-none focus:border-transparent lg:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+              className="h-7 w-full rounded-lg border border-transparent bg-white pl-7 pr-7 text-xs text-slate-700 outline-none focus:border-transparent lg:h-8 lg:w-48 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
             />
             {searchQuery && (
               <button
@@ -1911,13 +1945,25 @@ export function CollaborationFeed({
       <div className="relative bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:bg-slate-900">
         {/* @mention Autocomplete Popup */}
         {mentionQuery !== null && mentionCandidates.length > 0 && (
-          <div className="absolute bottom-full left-4 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900">
-            {mentionCandidates.map((cand) => (
+          <div
+            id="mention-candidates"
+            role="listbox"
+            className="absolute bottom-full left-4 z-20 mb-1 w-64 overflow-hidden rounded-xl border border-transparent bg-white shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] dark:border-transparent dark:bg-slate-900"
+          >
+            {mentionCandidates.map((cand, index) => (
               <button
                 key={cand.id}
+                id={`mention-option-${cand.id}`}
                 type="button"
+                role="option"
+                aria-selected={index === activeMentionIndex}
+                onMouseEnter={() => setActiveMentionIndex(index)}
                 onClick={() => applyMention(cand)}
-                className="flex w-full items-center justify-between px-3 py-2 text-left text-xs hover:bg-indigo-50 dark:hover:bg-indigo-950/50"
+                className={`flex w-full items-center justify-between px-3 py-2 text-left text-xs ${
+                  index === activeMentionIndex
+                    ? 'bg-indigo-50 dark:bg-indigo-950/50'
+                    : 'hover:bg-indigo-50 dark:hover:bg-indigo-950/50'
+                }`}
               >
                 <span className="font-semibold text-indigo-700 dark:text-indigo-300">
                   {cand.label}
@@ -1947,15 +1993,52 @@ export function CollaborationFeed({
           </div>
         )}
 
-        {/* Optional Title Input */}
-        {!isDm && showTitleInput && (
-          <input
-            type="text"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder={isZh ? '消息标题' : 'Message title'}
-            className="mb-2 w-full rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
-          />
+        {(showCustomTargetSummary || kind !== 'task' || showHiddenTitleSummary) && (
+          <div className="mb-2 flex flex-wrap items-center gap-1.5">
+            {showCustomTargetSummary && (
+              <button
+                type="button"
+                title={isZh ? '编辑发送对象' : 'Edit send target'}
+                onClick={() => {
+                  setComposerMenuView('target');
+                  setComposerMenuOpen(true);
+                }}
+                className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                {targetType === 'agent' ? (
+                  <Users className="h-3 w-3 shrink-0" />
+                ) : (
+                  <Briefcase className="h-3 w-3 shrink-0" />
+                )}
+                <span className="max-w-48 truncate sm:max-w-64">{customTargetSummary}</span>
+              </button>
+            )}
+            {kind !== 'task' && (
+              <button
+                type="button"
+                title={isZh ? '编辑消息类型' : 'Edit message kind'}
+                onClick={() => {
+                  setComposerMenuView('kind');
+                  setComposerMenuOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Tag className="h-3 w-3" />
+                {formatKindLabel(kind)}
+              </button>
+            )}
+            {showHiddenTitleSummary && (
+              <button
+                type="button"
+                title={isZh ? '显示消息标题' : 'Show message title'}
+                onClick={() => setShowTitleInput(true)}
+                className="inline-flex min-w-0 items-center gap-1 rounded-lg bg-slate-50 px-2 py-1 text-[10px] font-medium text-slate-600 transition hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Type className="h-3 w-3 shrink-0" />
+                <span className="max-w-48 truncate sm:max-w-64">{title.trim()}</span>
+              </button>
+            )}
+          </div>
         )}
 
         {/* Attached Files Preview */}
@@ -1980,6 +2063,17 @@ export function CollaborationFeed({
               );
             })}
           </div>
+        )}
+
+        {/* Optional Title Input */}
+        {!isDm && showTitleInput && (
+          <input
+            type="text"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+            placeholder={isZh ? '消息标题' : 'Message title'}
+            className="mb-2 w-full rounded-xl border border-transparent bg-slate-50 px-3 py-1.5 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800"
+          />
         )}
 
         {/* File Vault Quick Picker */}
@@ -2222,7 +2316,7 @@ export function CollaborationFeed({
                           value={memberQuery}
                           onChange={(e) => setMemberQuery(e.target.value)}
                           placeholder={isZh ? '搜索成员或角色…' : 'Search members or roles…'}
-                          className="w-full rounded-lg border border-transparent bg-slate-50 py-1.5 pl-7 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
+                          className="h-7 w-full rounded-lg border border-transparent bg-slate-50 pl-7 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent lg:h-8 dark:border-transparent dark:bg-slate-800 dark:text-slate-200"
                         />
                       </div>
                     </div>
@@ -2315,6 +2409,14 @@ export function CollaborationFeed({
               value={body}
               onChange={(e) => handleBodyChange(e.target.value)}
               onKeyDown={handleKeyDown}
+              aria-autocomplete="list"
+              aria-controls={mentionQuery !== null && mentionCandidates.length > 0 ? 'mention-candidates' : undefined}
+              aria-expanded={mentionQuery !== null && mentionCandidates.length > 0}
+              aria-activedescendant={
+                mentionQuery !== null && mentionCandidates[activeMentionIndex]
+                  ? `mention-option-${mentionCandidates[activeMentionIndex].id}`
+                  : undefined
+              }
               placeholder={
                 group
                   ? t('groupPlaceholder', { name: group.name })
@@ -2324,7 +2426,7 @@ export function CollaborationFeed({
                       ? '输入消息…'
                       : 'Write a message…'
               }
-              className="block max-h-40 min-h-[40px] w-full resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 pr-11 text-[13.5px] leading-6 text-slate-800 outline-none focus:border-transparent focus:bg-white dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
+              className="block max-h-40 min-h-[40px] w-full resize-none rounded-xl border border-transparent bg-slate-50 px-3.5 py-2 pr-11 text-[13.5px] leading-6 text-slate-800 outline-none focus:border-transparent focus:bg-white [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden dark:border-transparent dark:bg-slate-800 dark:text-slate-100 dark:focus:bg-slate-800"
             />
             {uploading ? (
               <span className="absolute bottom-1.5 right-1.5 flex h-7 w-7 items-center justify-center text-slate-400">

@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from 'react';
 import type { LucideIcon } from 'lucide-react';
 import {
   Bot,
@@ -55,6 +62,32 @@ import { useMediaQuery } from './hooks/useMediaQuery';
 type Tab = 'feed' | 'projects' | 'approvals' | 'agents' | 'runs' | 'files' | 'settings';
 
 const RUN_PAGE_SIZE = 20;
+const LEFT_SIDEBAR_DEFAULT_WIDTH = 272;
+const LEFT_SIDEBAR_MIN_WIDTH = 220;
+const LEFT_SIDEBAR_MAX_WIDTH = 480;
+const LEFT_SIDEBAR_WIDTH_STORAGE_KEY = 'ateam.leftSidebarWidth';
+
+function clampLeftSidebarWidth(width: number): number {
+  const viewportMax = Math.max(LEFT_SIDEBAR_MIN_WIDTH, window.innerWidth - 480);
+  return Math.round(
+    Math.min(
+      LEFT_SIDEBAR_MAX_WIDTH,
+      viewportMax,
+      Math.max(LEFT_SIDEBAR_MIN_WIDTH, width),
+    ),
+  );
+}
+
+function loadLeftSidebarWidth(): number {
+  try {
+    const saved = Number(localStorage.getItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY));
+    return Number.isFinite(saved) && saved > 0
+      ? clampLeftSidebarWidth(saved)
+      : LEFT_SIDEBAR_DEFAULT_WIDTH;
+  } catch {
+    return LEFT_SIDEBAR_DEFAULT_WIDTH;
+  }
+}
 
 function Collapsible({
   open,
@@ -130,6 +163,10 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [chatTargetSheetOpen, setChatTargetSheetOpen] = useState(false);
   const showCollapsedRail = navCollapsed && !isMobile;
+  const [leftSidebarWidth, setLeftSidebarWidth] = useState(loadLeftSidebarWidth);
+  const [leftSidebarResizing, setLeftSidebarResizing] = useState(false);
+  const leftSidebarRef = useRef<HTMLElement | null>(null);
+  const leftSidebarDragRef = useRef<{ startX: number; startWidth: number } | null>(null);
   const [quickTeamSwitcherOpen, setQuickTeamSwitcherOpen] = useState(false);
   const quickTeamSwitcherRef = useRef<HTMLDivElement | null>(null);
   const [quickChannelSwitcherOpen, setQuickChannelSwitcherOpen] = useState(false);
@@ -227,6 +264,37 @@ export default function App() {
   }, [navCollapsed, isMobile]);
 
   useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(LEFT_SIDEBAR_WIDTH_STORAGE_KEY, String(leftSidebarWidth));
+      } catch {
+        // storage may be unavailable
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [leftSidebarWidth]);
+
+  useEffect(() => {
+    const handleWindowResize = () => {
+      setLeftSidebarWidth((width) => clampLeftSidebarWidth(width));
+    };
+    window.addEventListener('resize', handleWindowResize);
+    return () => window.removeEventListener('resize', handleWindowResize);
+  }, []);
+
+  useEffect(() => {
+    if (!leftSidebarResizing) return;
+    const previousCursor = document.body.style.cursor;
+    const previousSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    return () => {
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousSelect;
+    };
+  }, [leftSidebarResizing]);
+
+  useEffect(() => {
     if (!navCollapsed) {
       setQuickTeamSwitcherOpen(false);
       setQuickChannelSwitcherOpen(false);
@@ -320,21 +388,21 @@ export default function App() {
   };
 
   const teamNavItemClass = (active: boolean) =>
-    `flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+    `flex w-full min-w-0 items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
       active
         ? 'bg-indigo-600 text-white dark:bg-indigo-500 dark:text-white'
         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
     }`;
 
   const projectNavItemClass = (active: boolean) =>
-    `flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
+    `flex w-full min-w-0 items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-left text-xs font-medium transition ${
       active
         ? 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/50 dark:text-indigo-300'
         : 'text-slate-600 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800/70 dark:hover:text-slate-200'
     }`;
 
   const quickChannelItemClass = (active: boolean) =>
-    `flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+    `flex w-full min-w-0 items-center gap-2 whitespace-nowrap rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
       active
         ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
         : 'text-slate-600 hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800'
@@ -485,17 +553,17 @@ export default function App() {
           project: activeProjectKey || undefined,
         });
         setMessages((prev) => {
-          if (reset || prev.length === 0) {
+          if (reset || prev.length === 0 || ms.length === 0) {
             return ms;
           }
-          const oldestLatestSeq = ms.length > 0 ? Math.min(...ms.map((m) => m.seq)) : Infinity;
+          const oldestLatestSeq = Math.min(...ms.map((m) => m.seq));
           const keptOlder = prev.filter((m) => m.team_id === teamId && m.seq < oldestLatestSeq);
           const byId = new Map<string, Message>();
           for (const m of keptOlder) byId.set(m.id, m);
           for (const m of ms) byId.set(m.id, m);
           return Array.from(byId.values()).sort((a, b) => b.seq - a.seq);
         });
-        if (reset) setHasMoreMessages(ms.length >= messagePageSize);
+        if (reset || ms.length === 0) setHasMoreMessages(ms.length >= messagePageSize);
       } catch (err) {
         setError((err as Error).message);
       }
@@ -726,6 +794,36 @@ export default function App() {
     }
   };
 
+  const beginLeftSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || isMobile || showCollapsedRail) return;
+    const element = leftSidebarRef.current;
+    if (!element) return;
+    event.preventDefault();
+    leftSidebarDragRef.current = {
+      startX: event.clientX,
+      startWidth: element.getBoundingClientRect().width,
+    };
+    setLeftSidebarResizing(true);
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const moveLeftSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = leftSidebarDragRef.current;
+    if (!drag) return;
+    setLeftSidebarWidth(
+      clampLeftSidebarWidth(drag.startWidth + event.clientX - drag.startX),
+    );
+  };
+
+  const endLeftSidebarResize = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!leftSidebarDragRef.current) return;
+    leftSidebarDragRef.current = null;
+    setLeftSidebarResizing(false);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
   return (
     <div className="flex h-screen overflow-hidden bg-slate-100 text-slate-900 transition-colors supports-[height:100dvh]:h-[100dvh] dark:bg-slate-950 dark:text-slate-100">
       {isMobile && mobileNavOpen && (
@@ -738,8 +836,14 @@ export default function App() {
       )}
       {/* Left Sidebar */}
       <aside
+        ref={leftSidebarRef}
         aria-hidden={isMobile ? !mobileNavOpen : undefined}
         inert={isMobile && !mobileNavOpen}
+        style={
+          !isMobile && !showCollapsedRail
+            ? { width: `${leftSidebarWidth}px` }
+            : undefined
+        }
         className={`flex h-full shrink-0 flex-col bg-slate-50 dark:bg-slate-900 ${
           isMobile
             ? `fixed inset-y-0 left-0 z-50 w-[82vw] max-w-[300px] transform pb-[env(safe-area-inset-bottom)] shadow-2xl transition-transform duration-200 ${
@@ -747,7 +851,7 @@ export default function App() {
               }`
             : showCollapsedRail
               ? 'relative z-30 w-14 overflow-visible'
-              : 'relative w-68 overflow-hidden'
+              : 'relative overflow-hidden'
         }`}
       >
         {showCollapsedRail ? (
@@ -998,13 +1102,8 @@ export default function App() {
             <div className="flex items-center justify-between px-5 py-5">
               <div className="flex items-center gap-2.5">
                 <img src="/icon.svg" alt="ATeam" className="h-9 w-9 rounded-xl" />
-                <div>
-                  <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
-                    ATeam Hub
-                  </div>
-                  <div className="text-[11px] text-slate-400 dark:text-slate-500">
-                    {t('brandSubtitle')}
-                  </div>
+                <div className="text-sm font-bold tracking-tight text-slate-900 dark:text-slate-50">
+                  ATeam Hub
                 </div>
               </div>
               <div className="flex items-center gap-1.5">
@@ -1033,7 +1132,7 @@ export default function App() {
             </div>
 
             {/* Teams & per-team navigation */}
-            <nav className="flex-1 overflow-y-auto overscroll-contain px-3 pb-3">
+            <nav className="min-w-0 flex-1 overflow-y-auto overscroll-contain whitespace-nowrap px-3 pb-3">
               <div className="mb-2 mt-1 flex items-center justify-between px-1">
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
                   {t('isolatedTeams')} ({teams.length})
@@ -1179,9 +1278,9 @@ export default function App() {
                                           !activeGroupId,
                                       )}
                                     >
-                                      <span className="flex items-center gap-2">
-                                        <Hash className="h-3 w-3" />
-                                        {t('navChatroom')}
+                                      <span className="flex min-w-0 items-center gap-2">
+                                        <Hash className="h-3 w-3 shrink-0" />
+                                        <span className="truncate">{t('navChatroom')}</span>
                                       </span>
                                       <span className="font-mono text-[10px] opacity-70">
                                         {projectActive
@@ -1301,9 +1400,9 @@ export default function App() {
                             onClick={() => setActiveTab('approvals')}
                             className={teamNavItemClass(activeTab === 'approvals')}
                           >
-                            <span className="flex items-center gap-2">
-                              <ShieldCheck className="h-3.5 w-3.5" />
-                              {t('navApprovals')}
+                            <span className="flex min-w-0 items-center gap-2">
+                              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{t('navApprovals')}</span>
                             </span>
                             {pendingApprovalCount > 0 && (
                               <span className="rounded-full bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-white">
@@ -1317,9 +1416,9 @@ export default function App() {
                             onClick={() => setActiveTab('agents')}
                             className={teamNavItemClass(activeTab === 'agents')}
                           >
-                            <span className="flex items-center gap-2">
-                              <Bot className="h-3.5 w-3.5" />
-                              {t('navAgents')}
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Bot className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{t('navAgents')}</span>
                             </span>
                             <span className="font-mono text-[10px] opacity-70">
                               {agents.filter((a) => a.online).length}/{agents.length}
@@ -1331,9 +1430,9 @@ export default function App() {
                             onClick={() => setActiveTab('runs')}
                             className={teamNavItemClass(activeTab === 'runs')}
                           >
-                            <span className="flex items-center gap-2">
-                              <Terminal className="h-3.5 w-3.5" />
-                              {lang === 'zh' ? '运行记录' : 'Run History'}
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Terminal className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{lang === 'zh' ? '运行记录' : 'Run History'}</span>
                             </span>
                             {runningCount > 0 ? (
                               <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">
@@ -1351,9 +1450,9 @@ export default function App() {
                             onClick={() => setActiveTab('files')}
                             className={teamNavItemClass(activeTab === 'files')}
                           >
-                            <span className="flex items-center gap-2">
-                              <FolderGit2 className="h-3.5 w-3.5" />
-                              {t('navFiles')}
+                            <span className="flex min-w-0 items-center gap-2">
+                              <FolderGit2 className="h-3.5 w-3.5 shrink-0" />
+                              <span className="truncate">{t('navFiles')}</span>
                             </span>
                             <span className="font-mono text-[10px] opacity-70">
                               {files.length}
@@ -1455,6 +1554,33 @@ export default function App() {
               </div>
             </div>
           </>
+        )}
+        {!isMobile && !showCollapsedRail && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label={t('sidebarResize')}
+            title={t('sidebarResize')}
+            onPointerDown={beginLeftSidebarResize}
+            onPointerMove={moveLeftSidebarResize}
+            onPointerUp={endLeftSidebarResize}
+            onPointerCancel={endLeftSidebarResize}
+            onLostPointerCapture={endLeftSidebarResize}
+            onDoubleClick={() => setLeftSidebarWidth(LEFT_SIDEBAR_DEFAULT_WIDTH)}
+            className={`group absolute inset-y-0 right-0 z-40 hidden w-1.5 cursor-col-resize touch-none items-center justify-center md:flex ${
+              leftSidebarResizing
+                ? 'bg-indigo-100/60 dark:bg-indigo-950/60'
+                : 'hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+            }`}
+          >
+            <span
+              className={`h-10 w-0.5 rounded-full transition-colors ${
+                leftSidebarResizing
+                  ? 'bg-indigo-500 dark:bg-indigo-400'
+                  : 'bg-slate-200 group-hover:bg-indigo-400 dark:bg-slate-700 dark:group-hover:bg-indigo-500'
+              }`}
+            />
+          </div>
         )}
       </aside>
 
@@ -1807,12 +1933,12 @@ export default function App() {
                   }`}
                 >
                   <item.icon className="h-4 w-4" />
-                  <span className="flex w-full min-w-0 items-center justify-center gap-0.5 px-0.5 text-[10px] font-medium">
+                  <span className="relative flex w-full min-w-0 items-center justify-center px-0.5 text-[10px] font-medium">
                     <span className="truncate">{item.label}</span>
                     {item.tab === 'feed' && (
                       <ChevronDown
-                        className={`h-2.5 w-2.5 shrink-0 transition-transform ${
-                          chatTargetSheetOpen ? 'rotate-180' : ''
+                        className={`absolute right-0.5 top-1/2 h-2.5 w-2.5 shrink-0 -translate-y-1/2 transition-transform ${
+                          chatTargetSheetOpen ? '' : 'rotate-180'
                         }`}
                       />
                     )}

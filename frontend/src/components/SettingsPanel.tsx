@@ -223,8 +223,8 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
   return (
     <div className="space-y-6 pb-8">
       {/* 1. Backend Server Profiles */}
-      <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <section className="rounded-2xl border border-transparent bg-white p-4 sm:p-5 dark:border-transparent dark:bg-slate-900">
+        <div className="mb-4 flex items-center justify-between gap-3">
           <div>
             <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
               <Server className="h-4 w-4 text-slate-400" />
@@ -234,10 +234,11 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
           <button
             type="button"
             onClick={openAddForm}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-indigo-700"
           >
             <Plus className="h-3.5 w-3.5" />
-            {isZh ? '添加远程后端' : 'Add Remote Server'}
+            <span className="sm:hidden">{isZh ? '添加' : 'Add'}</span>
+            <span className="hidden sm:inline">{isZh ? '添加远程后端' : 'Add Remote Server'}</span>
           </button>
         </div>
 
@@ -250,8 +251,8 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                 : 'border-transparent bg-slate-50/50 dark:border-transparent dark:bg-slate-800/30'
             }`}
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+              <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-400">
                   <HardDrive className="h-4 w-4" />
                 </div>
@@ -278,12 +279,12 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex w-full items-center gap-2 sm:w-auto">
                 {desktop?.mcp_url && (
                   <button
                     type="button"
                     onClick={() => copyText('mcp', desktop.mcp_url)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
+                    className="inline-flex flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-transparent bg-white px-2.5 py-1 text-[11px] text-slate-600 hover:bg-slate-50 sm:flex-none dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
                   >
                     {copiedKey === 'mcp' ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
                     {isZh ? '复制 MCP 地址' : 'Copy MCP URL'}
@@ -293,7 +294,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                   <button
                     type="button"
                     onClick={() => handleSelectProfile(LOCAL_PROFILE_ID)}
-                    className="rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                    className="flex-1 whitespace-nowrap rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700 sm:flex-none"
                   >
                     {isZh ? '切回本地' : 'Switch to Local'}
                   </button>
@@ -302,23 +303,25 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
             </div>
 
             {!desktop?.is_desktop && (
-              <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-transparent pt-2.5 dark:border-transparent">
-                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+              <div className="mt-3 border-t border-transparent pt-2.5 dark:border-transparent">
+                <span className="mb-1.5 block text-[11px] text-slate-500 dark:text-slate-400">
                   {isZh ? '默认后端 Token：' : 'Local Token:'}
                 </span>
-                <input
-                  type="password"
-                  value={localWebToken}
-                  onChange={(e) => setLocalWebToken(e.target.value)}
-                  className="min-w-[200px] flex-1 rounded-lg border border-transparent bg-white px-2.5 py-1 font-mono text-xs dark:border-transparent dark:bg-slate-800"
-                />
-                <button
-                  type="button"
-                  onClick={handleSaveLocalToken}
-                  className="rounded-lg border border-transparent bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
-                >
-                  {isZh ? '更新 Token' : 'Update Token'}
-                </button>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="password"
+                    value={localWebToken}
+                    onChange={(e) => setLocalWebToken(e.target.value)}
+                    className="min-w-0 flex-1 rounded-lg border border-transparent bg-white px-2.5 py-1 font-mono text-xs dark:border-transparent dark:bg-slate-800"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSaveLocalToken}
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-transparent bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {isZh ? '更新 Token' : 'Update Token'}
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -329,7 +332,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
             return (
               <div
                 key={p.id}
-                className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3.5 transition ${
+                className={`flex flex-col gap-3 rounded-xl border p-3.5 transition sm:flex-row sm:items-center sm:justify-between sm:gap-2 ${
                   isActive
                     ? 'border-transparent bg-indigo-50/40 dark:border-transparent dark:bg-indigo-950/30'
                     : 'border-transparent bg-white dark:border-transparent dark:bg-slate-900'
@@ -354,7 +357,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                   </div>
                 </div>
 
-                <div className="flex items-center gap-1.5">
+                <div className="flex w-full items-center justify-end gap-1.5 sm:w-auto">
                   {!isActive && (
                     <button
                       type="button"
@@ -460,18 +463,18 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
               </div>
             )}
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+            <div className="flex flex-col gap-3 pt-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
               <button
                 type="button"
                 disabled={testing || !formUrl.trim()}
                 onClick={handleTestForm}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
+                className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
               >
                 {testing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />}
                 {isZh ? '测试连接' : 'Test Connection'}
               </button>
 
-              <div className="flex items-center gap-2">
+              <div className="grid grid-cols-2 items-center gap-2 sm:flex sm:w-auto">
                 <button
                   type="button"
                   onClick={() => setShowForm(false)}
@@ -566,7 +569,7 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
 
       {/* 3. Right Sidebar Plugins */}
       <section className="rounded-2xl border border-transparent bg-white p-5 dark:border-transparent dark:bg-slate-900">
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Puzzle className="h-4 w-4 text-slate-400" />
             {t('pluginsTitle')}
@@ -581,10 +584,6 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
             {t('pluginsEnableAll')}
           </button>
         </div>
-        <p className="mb-4 text-[11px] text-slate-500 dark:text-slate-400">
-          {t('pluginsSubtitle')}
-        </p>
-
         <div className="space-y-2.5">
           {sidebarPanels.map((panel) => {
             const enabled = !disabledSidebarPanels.includes(panel.id);
@@ -608,25 +607,8 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
                   >
                     <panel.icon className="h-4 w-4" />
                   </div>
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-slate-100">
-                      <span>{t(panel.titleKey)}</span>
-                      <span className="rounded bg-white px-1 py-0.2 font-mono text-[9px] font-normal text-slate-400 dark:bg-slate-900 dark:text-slate-500">
-                        {panel.id}
-                      </span>
-                      <span
-                        className={`rounded-full px-1.5 py-0.2 text-[9px] font-semibold ${
-                          enabled
-                            ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300'
-                            : 'bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400'
-                        }`}
-                      >
-                        {enabled ? t('pluginsEnabled') : t('pluginsDisabled')}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                      {panel.descriptionKey ? t(panel.descriptionKey) : panel.id}
-                    </div>
+                  <div className="min-w-0 text-xs font-bold text-slate-900 dark:text-slate-100">
+                    {t(panel.titleKey)}
                   </div>
                 </div>
 
@@ -653,9 +635,6 @@ export function SettingsPanel({ health, wsConnected, onConnectionChanged }: Prop
           })}
         </div>
 
-        <p className="mt-3 text-[10px] text-slate-400 dark:text-slate-500">
-          {t('pluginsKeepOneHint')}
-        </p>
       </section>
 
       {/* 4. Chatroom & Collaboration Preferences */}

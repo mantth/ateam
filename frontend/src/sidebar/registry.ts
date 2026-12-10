@@ -15,7 +15,6 @@ const registeredPanels: SidebarPanelDefinition[] = [
   {
     id: 'terminal',
     titleKey: 'navTerminal',
-    descriptionKey: 'pluginDescriptionTerminal',
     icon: SquareTerminal,
     component: TerminalSidebarPanel,
     order: 10,
@@ -24,7 +23,6 @@ const registeredPanels: SidebarPanelDefinition[] = [
   {
     id: 'file-diff',
     titleKey: 'navFileDiff',
-    descriptionKey: 'pluginDescriptionFileDiff',
     icon: FileDiff,
     component: FileDiffSidebarPanel,
     order: 20,

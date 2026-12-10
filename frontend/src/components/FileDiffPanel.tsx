@@ -242,27 +242,33 @@ export function FileDiffPanel({ team, agents, requestedAgentId = null }: Props) 
         </div>
 
         {summary && (
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
-              <span className="inline-flex items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+          <div className="flex min-w-0 items-center gap-1.5 text-[10px]">
+            <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
+              <span
+                title={summary.branch || 'HEAD'}
+                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-slate-100 px-1.5 py-0.5 font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+              >
                 <GitBranch className="h-2.5 w-2.5" />
                 {summary.branch || 'HEAD'}
               </span>
               {summary.worktree_enabled && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
+                <span
+                  title={summary.worktree_exists ? t('diffWorktree') : t('diffWorktreePending')}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-indigo-50 px-1.5 py-0.5 font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300"
+                >
                   <FolderGit2 className="h-2.5 w-2.5" />
                   {summary.worktree_exists ? t('diffWorktree') : t('diffWorktreePending')}
                 </span>
               )}
               {summary.commits_ahead > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-md bg-sky-50 px-1.5 py-0.5 font-medium text-sky-700 dark:bg-sky-950/60 dark:text-sky-300">
                   <GitCommitHorizontal className="h-2.5 w-2.5" />
                   {t('diffCommitsAhead', { n: summary.commits_ahead })}
                 </span>
               )}
             </div>
             <div
-              className="truncate font-mono text-[10px] text-slate-400 dark:text-slate-500"
+              className="min-w-0 flex-1 truncate font-mono text-[10px] text-slate-400 dark:text-slate-500"
               title={summary.workspace_path || summary.working_dir}
             >
               {summary.workspace_path || summary.working_dir}

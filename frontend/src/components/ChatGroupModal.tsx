@@ -188,7 +188,7 @@ export function ChatGroupModal({ team, agents, group = null, onClose, onSaved, o
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   placeholder={t('groupSearchMembers')}
-                  className="w-full rounded-lg border border-transparent bg-white py-1.5 pl-7 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
+                  className="h-7 w-full rounded-lg border border-transparent bg-white pl-7 pr-2 text-[11px] text-slate-700 outline-none focus:border-transparent lg:h-8 dark:border-transparent dark:bg-slate-900 dark:text-slate-200"
                 />
               </div>
 
