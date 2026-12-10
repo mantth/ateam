@@ -318,6 +318,7 @@ export const api = {
       strict_fifo?: boolean;
       runtime_type?: RuntimeType;
       binary_path?: string;
+      terminal_command?: string;
       working_dir?: string;
       worktree_enabled?: boolean;
       auto_dispatch?: boolean;
@@ -338,6 +339,7 @@ export const api = {
       strict_fifo: boolean;
       runtime_type: RuntimeType;
       binary_path: string;
+      terminal_command: string;
       working_dir: string;
       worktree_enabled: boolean;
       auto_dispatch: boolean;
@@ -528,13 +530,7 @@ export function createTeamWebSocket(teamId: string, onEvent: (ev: { type: string
   return ws;
 }
 
-export function createAgentTerminalWebSocket(
-  teamId: string,
-  agentId: string,
-  onEvent: (ev: TerminalServerEvent) => void,
-) {
-  const token = encodeURIComponent(getStoredToken());
-  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/agents/${encodeURIComponent(agentId)}/terminal?token=${token}`;
+function createTerminalSocket(url: string, onEvent: (ev: TerminalServerEvent) => void) {
   const ws = new WebSocket(url);
   ws.onmessage = (evt) => {
     try {
@@ -544,4 +540,23 @@ export function createAgentTerminalWebSocket(
     }
   };
   return ws;
+}
+
+export function createAgentTerminalWebSocket(
+  teamId: string,
+  agentId: string,
+  onEvent: (ev: TerminalServerEvent) => void,
+) {
+  const token = encodeURIComponent(getStoredToken());
+  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/agents/${encodeURIComponent(agentId)}/terminal?token=${token}`;
+  return createTerminalSocket(url, onEvent);
+}
+
+export function createTeamTerminalWebSocket(
+  teamId: string,
+  onEvent: (ev: TerminalServerEvent) => void,
+) {
+  const token = encodeURIComponent(getStoredToken());
+  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/terminal?token=${token}`;
+  return createTerminalSocket(url, onEvent);
 }

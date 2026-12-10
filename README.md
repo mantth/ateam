@@ -20,7 +20,7 @@ ATeam 是一个面向多 Agent 协同研发的 **Go（Gin + GORM）+ React + Wai
 2. **本地 Agent 直连调度（含 ACP 协议）+ 桌面应用（Wails v3）**
    - **标准 ACP 协议 + 原生 CLI 适配器**：基于开源 Go SDK [mantth/go-acp](https://github.com/mantth/go-acp) 接入标准 **ACP v1（Agent Client Protocol）**（内置 `Gemini CLI --acp`、`OpenCode acp`、`Claude Code ACP`、`Codex ACP` 快捷预设，自动协商 HTTP / Stdio MCP 能力），同时原生支持 **Claude Code CLI**（`claude_code`）、**OpenAI Codex CLI**（`codex`）与**自定义本地命令**（`custom_cmd`）。
    - **事件驱动自动唤醒与实时日志**：收到新投递或审批通过时自动按 Agent 串行队列唤醒执行，支持会话复用（`--resume` / `session/load`）、WebSocket 实时流式输出、一键停止进程（跨平台进程组回收）与历史日志持久化。
-   - **常驻 Agent 终端（xterm.js + PTY）**：为 Claude Code、Codex 与自定义命令的每个 Agent 启动可查看、可交互的常驻 PTY 终端；终端运行时自动消息会直接注入并复用该进程，未启动时自动回退到单次执行，兼顾观感与兼容性。
+   - **私聊双模式 + 常驻 Agent 终端（xterm.js + PTY）**：每个 Agent 的私聊默认走聊天模式，自动派发始终按 Agent 配置使用 ACP 或无头 CLI 适配器执行；可切换到「终端 CLI」模式直接查看并操作常驻 PTY 终端，终端仅用于手动命令交互，聊天消息不会自动注入或被自动派发复用。
    - **文件变更 Diff 边栏**：按 Agent 查看工作区相对基线的文件变更（含未提交修改、未跟踪文件；启用 Worktree 时自动对比 `ateam/<agent>` 分支与主仓库的合并基线），支持文件列表、增删行统计、统一 diff 高亮与二进制/超大文件提示。
    - **多 Agent 协同安全隔离**：支持按 Agent 自动创建独立的 **Git Worktree**（`ateam/<agent>` 分支，写入 `.git/info/exclude` 防污染），并内置 `hop_count` 防无限循环熔断机制（可人工一键唤醒接管）。
    - **IDE MCP 配置一键写入**：支持自动检测并一键写入 **Cursor**、**Windsurf**、**Claude Desktop** 的本地 MCP 配置文件（自动备份原文件并保留其他 MCP Server）。
@@ -96,7 +96,7 @@ docker compose up -d --build
 
 ### 1. 本地 Agent 直连（ACP / CLI）/ 一键写入 IDE 配置
 - **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
-- **常驻交互终端**：在聊天页右侧展开「终端」边栏并选择 CLI Agent，点击 **启动终端**，即可直接在 xterm.js 中查看和操作该 Agent 的 CLI；侧边栏随时可收起，进程会被后续自动消息派发复用，关闭页面也不会退出（可随时停止或重启）。
+- **私聊模式切换**：打开任意 Agent 的私聊后默认进入「聊天」模式，自动派发按该 Agent 配置的 ACP 或无头 CLI 运行，不会拉起终端进程；切换到「终端 CLI」即可在私聊主区域直接查看和操作该 Agent 的常驻 PTY 终端。终端仅承担手动命令运行，聊天消息不会自动注入，自动派发也不会复用该终端。可在 Agent 配置中填写独立的 **终端命令**（支持 `{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 占位符与 `ATEAM_TOKEN` 等环境变量），留空则按运行方式自动生成；配置后 ACP/远程 Agent 也可拥有本地手动终端。右侧边栏的「终端」是独立的本地 Shell，用于运行任意命令，不会读取任何 Agent 的终端命令配置。
 - **文件变更 Diff**：在聊天页右侧切换到「文件变更」边栏并选择 Agent，即可查看该 Agent 工作区相对基线的文件列表与统一 diff；也可在「团队成员」的运行方式栏点击 **变更** 直接打开。启用 Worktree 时会自动包含该 Agent 分支上的已提交改动与未提交改动。
 - **IDE 客户端一键写入**：点击 **接入 MCP/CLI**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
 

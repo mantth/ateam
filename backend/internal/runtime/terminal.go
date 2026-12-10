@@ -44,6 +44,13 @@ func IsTerminalRuntime(runtimeType string) bool {
 	}
 }
 
+// IsTerminalAgent reports whether the agent has a runnable persistent terminal.
+// A dedicated terminal_command takes precedence and allows ACP/remote agents to
+// expose a manual CLI terminal without changing their chat runtime.
+func IsTerminalAgent(agent domain.Agent) bool {
+	return strings.TrimSpace(agent.TerminalCommand) != "" || IsTerminalRuntime(agent.RuntimeType)
+}
+
 // TerminalStatus is the externally visible state of one agent's terminal process.
 type TerminalStatus struct {
 	AgentID   string     `json:"agent_id"`
@@ -233,7 +240,7 @@ func (m *TerminalManager) Running(agentID string) bool {
 
 // Start launches the agent terminal if needed, otherwise resizes and returns the live one.
 func (m *TerminalManager) Start(agent domain.Agent, cols, rows int) (TerminalStatus, error) {
-	if !IsTerminalRuntime(agent.RuntimeType) {
+	if !IsTerminalAgent(agent) {
 		return TerminalStatus{AgentID: agent.ID}, ErrTerminalUnsupported
 	}
 	cols, rows = clampTerminalSize(cols, rows)
@@ -280,6 +287,40 @@ func (m *TerminalManager) Start(agent domain.Agent, cols, rows int) (TerminalSta
 
 	sess.startPumps(m)
 	return status, nil
+}
+
+func shellTerminalAgent(sessionID, teamID, workDir string) domain.Agent {
+	return domain.Agent{
+		ID:              sessionID,
+		TeamID:          teamID,
+		Name:            "local-terminal",
+		RuntimeType:     domain.RuntimeExternal,
+		TerminalCommand: defaultTerminalShell(),
+		WorkingDir:      strings.TrimSpace(workDir),
+	}
+}
+
+// StartShell launches a plain local shell for the generic terminal panel.
+// It deliberately ignores every agent runtime/terminal-command setting.
+func (m *TerminalManager) StartShell(sessionID, teamID, workDir string, cols, rows int) (TerminalStatus, error) {
+	return m.Start(shellTerminalAgent(sessionID, teamID, workDir), cols, rows)
+}
+
+// RestartShell restarts the generic local shell session.
+func (m *TerminalManager) RestartShell(sessionID, teamID, workDir string, cols, rows int) (TerminalStatus, error) {
+	if st := m.existingState(sessionID); st != nil {
+		st.mu.Lock()
+		sess := st.session
+		st.mu.Unlock()
+		if sess != nil {
+			sess.kill()
+			select {
+			case <-sess.done:
+			case <-time.After(4 * time.Second):
+			}
+		}
+	}
+	return m.StartShell(sessionID, teamID, workDir, cols, rows)
 }
 
 // Restart stops the current terminal process and starts a fresh one.
@@ -573,6 +614,30 @@ func (m *TerminalManager) terminalCommand(agent domain.Agent) (string, []string,
 	}
 	req.WorkspaceDir = workDir
 
+	if custom := strings.TrimSpace(agent.TerminalCommand); custom != "" {
+		mcpPath := ""
+		cleanup := func() {}
+		if strings.Contains(custom, "{{mcp_config}}") {
+			path, cl, err := WriteTempMCPConfig(agent.Name, req.MCPServerURL, req.AgentToken)
+			if err != nil {
+				return "", nil, nil, "", nil, fmt.Errorf("write temp mcp config: %w", err)
+			}
+			mcpPath, cleanup = path, cl
+		}
+		replacer := strings.NewReplacer(
+			"{{workspace}}", workDir,
+			"{{server_url}}", baseURL,
+			"{{mcp_url}}", mcpURL,
+			"{{mcp_config}}", mcpPath,
+			"{{agent_name}}", agent.Name,
+			"{{agent_token}}", agent.Token,
+			"{{binary_path}}", agent.BinaryPath,
+		)
+		commandLine := replacer.Replace(custom)
+		bin, args := terminalShellCommand(commandLine)
+		return bin, args, buildBaseEnv(req, mcpPath), workDir, cleanup, nil
+	}
+
 	bin := strings.TrimSpace(agent.BinaryPath)
 	args := make([]string, 0, len(agent.ExtraArgs)+4)
 	cleanup := func() {}
@@ -663,7 +728,7 @@ func (m *TerminalManager) SubmitPrompt(
 	onStart func(pid int),
 	onLog func(LogChunk),
 ) (RunResult, error) {
-	if !IsTerminalRuntime(agent.RuntimeType) {
+	if !IsTerminalAgent(agent) {
 		return RunResult{ExitCode: -1}, ErrTerminalUnsupported
 	}
 	st := m.existingState(agent.ID)

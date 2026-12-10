@@ -45,6 +45,7 @@ import { MarkdownBody } from './CodeDocRenderer';
 import { FilePreviewModal } from './FilePreviewModal';
 import { EntityAvatar } from './EntityAvatar';
 import { RoleIcon } from './RoleIcon';
+import { TerminalPanel, isTerminalAgent } from './TerminalPanel';
 
 interface Props {
   team: Team;
@@ -174,6 +175,22 @@ export function CollaborationFeed({
 
   const isDm = Boolean(dmAgent);
   const isGroup = Boolean(group);
+  const [dmMode, setDmMode] = useState<'chat' | 'terminal'>('chat');
+  const dmTerminalAvailable = Boolean(isDm && dmAgent && isTerminalAgent(dmAgent));
+  const terminalMode = isDm && dmMode === 'terminal' && dmTerminalAvailable;
+
+  // Private chats always open in chat mode. Chat dispatches use the agent's
+  // configured runtime (ACP or headless CLI); the terminal is a manual tool.
+  useEffect(() => {
+    setDmMode('chat');
+  }, [dmAgent?.id]);
+
+  useEffect(() => {
+    if (!dmTerminalAvailable && dmMode === 'terminal') {
+      setDmMode('chat');
+    }
+  }, [dmTerminalAvailable, dmMode]);
+
   const channelKey = group
     ? `${team.id}:group:${group.id}`
     : dmAgent
@@ -779,6 +796,19 @@ export function CollaborationFeed({
                 <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
                   {dmAgent.name}
                 </span>
+                <select
+                  value={dmMode}
+                  onChange={(e) => setDmMode(e.target.value as 'chat' | 'terminal')}
+                  title={!dmTerminalAvailable ? t('dmModeTerminalUnavailable') : undefined}
+                  aria-label={isZh ? '私聊模式' : 'Private chat mode'}
+                  className="rounded-md border border-transparent bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 outline-none transition hover:bg-slate-200 dark:border-transparent dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                >
+                  <option value="chat">{t('dmModeChat')}</option>
+                  <option value="terminal" disabled={!dmTerminalAvailable}>
+                    {t('dmModeTerminal')}
+                    {!dmTerminalAvailable ? (isZh ? '（不可用）' : ' (unavailable)') : ''}
+                  </option>
+                </select>
                 <span className="rounded bg-indigo-50 px-1.5 py-0.2 text-[10px] font-medium text-indigo-600 dark:bg-indigo-950/60 dark:text-indigo-300">
                   {t('dmPrivateTag')}
                 </span>
@@ -835,6 +865,7 @@ export function CollaborationFeed({
         )}
 
         {/* Compact Search & Filter */}
+        {!terminalMode && (
         <div className="flex items-center gap-1.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
@@ -880,8 +911,21 @@ export function CollaborationFeed({
             <option value="update">{t('kind_update')}</option>
           </select>
         </div>
+        )}
       </div>
 
+      {terminalMode && dmAgent ? (
+        <div className="flex min-h-0 flex-1 flex-col bg-slate-50 p-3 dark:bg-slate-950">
+          <TerminalPanel
+            team={team}
+            agents={[dmAgent]}
+            selectedAgentId={dmAgent.id}
+            onSelectAgent={() => undefined}
+            hideAgentSelector
+          />
+        </div>
+      ) : (
+        <>
       {/* Scrollable Chatroom Message Stream */}
       <div
         ref={scrollContainerRef}
@@ -1900,6 +1944,8 @@ export function CollaborationFeed({
           </button>
         </div>
       </div>
+        </>
+      )}
 
       {previewFile && (
         <FilePreviewModal

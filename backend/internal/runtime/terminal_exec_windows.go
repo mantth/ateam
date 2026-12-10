@@ -58,6 +58,20 @@ func isScriptPath(path string) bool {
 	}
 }
 
+// terminalShellCommand runs a configured terminal command through cmd.exe.
+func terminalShellCommand(command string) (string, []string) {
+	comspec := defaultTerminalShell()
+	return comspec, []string{"/d", "/s", "/c", command}
+}
+
+// defaultTerminalShell returns the interactive shell used by the generic terminal panel.
+func defaultTerminalShell() string {
+	if comspec := strings.TrimSpace(os.Getenv("ComSpec")); comspec != "" {
+		return comspec
+	}
+	return filepath.Join(os.Getenv("SystemRoot"), "System32", "cmd.exe")
+}
+
 // preparePTYCommand builds the go-pty command, wrapping script shims in cmd.exe.
 func preparePTYCommand(p pty.Pty, workDir, bin string, args []string) (*pty.Cmd, error) {
 	resolved, script, err := resolvePTYExecutable(bin, workDir)

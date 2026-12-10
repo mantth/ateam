@@ -131,8 +131,9 @@ func (s *Server) registerRoutes() {
 		v1.POST("/teams/:teamID/runs/:runID/cancel", s.handleCancelAgentRun)
 		v1.DELETE("/teams/:teamID/runs/:runID", s.handleDeleteAgentRun)
 
-		// Persistent interactive CLI terminals (Claude Code / Codex / custom commands)
+		// Persistent agent terminals (private-chat CLI mode) + generic local shell.
 		v1.GET("/teams/:teamID/terminals", s.handleListAgentTerminals)
+		v1.GET("/teams/:teamID/terminal", s.handleTeamTerminalWS)
 		v1.GET("/teams/:teamID/agents/:agentID/terminal", s.handleAgentTerminalWS)
 
 		// Files (Collaboration Artifacts)

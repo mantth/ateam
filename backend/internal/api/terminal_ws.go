@@ -39,7 +39,7 @@ func (s *Server) handleListAgentTerminals(c *gin.Context) {
 	}
 	out := make([]runtime.TerminalStatus, 0, len(agents))
 	for _, a := range agents {
-		if runtime.IsTerminalRuntime(a.RuntimeType) {
+		if runtime.IsTerminalAgent(a) {
 			out = append(out, s.terminals.Status(a.ID))
 		}
 	}
@@ -66,8 +66,8 @@ func (s *Server) handleAgentTerminalWS(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
-	if !runtime.IsTerminalRuntime(agent.RuntimeType) {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "terminal is only available for claude_code, codex, and custom_cmd agents"})
+	if !runtime.IsTerminalAgent(*agent) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "terminal is only available for CLI agents or agents with terminal_command configured"})
 		return
 	}
 	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
@@ -75,13 +75,62 @@ func (s *Server) handleAgentTerminalWS(c *gin.Context) {
 		return
 	}
 
+	// Reload the agent on every start/restart so runtime and terminal-command
+	// edits saved while this websocket is connected take effect immediately.
+	start := func(cols, rows int) (runtime.TerminalStatus, error) {
+		fresh, err := s.hub.Store().GetAgent(ctx, teamID, agentID)
+		if err != nil {
+			return runtime.TerminalStatus{AgentID: agentID}, err
+		}
+		return s.terminals.Start(*fresh, cols, rows)
+	}
+	restart := func(cols, rows int) (runtime.TerminalStatus, error) {
+		fresh, err := s.hub.Store().GetAgent(ctx, teamID, agentID)
+		if err != nil {
+			return runtime.TerminalStatus{AgentID: agentID}, err
+		}
+		return s.terminals.Restart(*fresh, cols, rows)
+	}
+	s.serveTerminalWS(c, agentID, start, restart)
+}
+
+// handleTeamTerminalWS attaches xterm.js to a generic local shell independent
+// of any agent. It never reads agent runtime or terminal-command settings.
+func (s *Server) handleTeamTerminalWS(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "terminal access is restricted to the Human Commander"})
+		return
+	}
+	if s.terminals == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "local terminal manager is disabled on this server"})
+		return
+	}
+	teamID := c.Param("teamID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	sessionID := "shell:" + teamID
+	start := func(cols, rows int) (runtime.TerminalStatus, error) {
+		return s.terminals.StartShell(sessionID, teamID, "", cols, rows)
+	}
+	restart := func(cols, rows int) (runtime.TerminalStatus, error) {
+		return s.terminals.RestartShell(sessionID, teamID, "", cols, rows)
+	}
+	s.serveTerminalWS(c, sessionID, start, restart)
+}
+
+type terminalLauncher func(cols, rows int) (runtime.TerminalStatus, error)
+
+func (s *Server) serveTerminalWS(c *gin.Context, sessionID string, start, restart terminalLauncher) {
 	conn, err := wsUpgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
 		return
 	}
 	defer conn.Close()
 
-	history, events, unsubscribe := s.terminals.Subscribe(agentID)
+	history, events, unsubscribe := s.terminals.Subscribe(sessionID)
 	defer unsubscribe()
 
 	writeJSON := func(msg terminalWSMessage) bool {
@@ -93,7 +142,7 @@ func (s *Server) handleAgentTerminalWS(c *gin.Context) {
 	}
 
 	// Initial state + scrollback replay.
-	if !writeJSON(terminalWSMessage{Type: "state", Status: statusPtr(s.terminals.Status(agentID))}) {
+	if !writeJSON(terminalWSMessage{Type: "state", Status: statusPtr(s.terminals.Status(sessionID))}) {
 		return
 	}
 	if len(history) > 0 {
@@ -155,28 +204,28 @@ func (s *Server) handleAgentTerminalWS(c *gin.Context) {
 		case msg := <-cmdCh:
 			switch msg.Type {
 			case "start":
-				status, err := s.terminals.Start(*agent, msg.Cols, msg.Rows)
+				status, err := start(msg.Cols, msg.Rows)
 				sendErr(err)
 				if err == nil {
 					writeJSON(terminalWSMessage{Type: "state", Status: statusPtr(status)})
 				}
 			case "restart":
-				status, err := s.terminals.Restart(*agent, msg.Cols, msg.Rows)
+				status, err := restart(msg.Cols, msg.Rows)
 				sendErr(err)
 				if err == nil {
 					writeJSON(terminalWSMessage{Type: "state", Status: statusPtr(status)})
 				}
 			case "stop":
-				s.terminals.Stop(agentID)
+				s.terminals.Stop(sessionID)
 			case "input":
 				data, err := base64.StdEncoding.DecodeString(msg.Data)
 				if err != nil {
 					sendErr(err)
 					continue
 				}
-				sendIOErr(s.terminals.Write(agentID, data))
+				sendIOErr(s.terminals.Write(sessionID, data))
 			case "resize":
-				sendIOErr(s.terminals.Resize(agentID, msg.Cols, msg.Rows))
+				sendIOErr(s.terminals.Resize(sessionID, msg.Cols, msg.Rows))
 			}
 		case <-ticker.C:
 			_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))

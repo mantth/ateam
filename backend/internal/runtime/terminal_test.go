@@ -148,6 +148,45 @@ done
 	}
 }
 
+func TestTerminalManagerCustomTerminalCommandForACP(t *testing.T) {
+	if goruntime.GOOS == "windows" {
+		t.Skip("posix shell probe is not portable to windows")
+	}
+	m := NewTerminalManager()
+	defer m.Close()
+
+	agent := domain.Agent{
+		ID:              "agent_terminal_custom",
+		TeamID:          "team_terminal_test",
+		Name:            "terminal-custom",
+		RuntimeType:     domain.RuntimeACP,
+		TerminalCommand: "printf 'CUSTOM_TERMINAL_PROBE\\n'; exec /bin/sh",
+	}
+	status, err := m.Start(agent, 80, 24)
+	if err != nil {
+		t.Fatalf("start terminal with custom command: %v", err)
+	}
+	if !status.Running || status.PID <= 0 {
+		t.Fatalf("expected running terminal status, got %+v", status)
+	}
+
+	_, events, cancel := m.Subscribe(agent.ID)
+	defer cancel()
+
+	deadline := time.After(5 * time.Second)
+	found := false
+	for !found {
+		select {
+		case ev := <-events:
+			if ev.Type == "output" && strings.Contains(string(ev.Data), "CUSTOM_TERMINAL_PROBE") {
+				found = true
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for custom terminal command output")
+		}
+	}
+}
+
 func TestTerminalManagerRejectsUnsupportedRuntime(t *testing.T) {
 	m := NewTerminalManager()
 	defer m.Close()

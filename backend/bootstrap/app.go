@@ -155,7 +155,6 @@ func Start(ctx context.Context, opts Options) (*App, error) {
 		reg := runtime.NewRegistry()
 		sup = dispatcher.NewSupervisor(hub, reg, opts.LogsDir, opts.RunTimeout)
 		sup.SetServerURL(baseURL)
-		sup.SetTerminalManager(terminals)
 		apiSrv.SetSupervisor(sup)
 		sup.Start(context.Background())
 	}

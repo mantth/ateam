@@ -5,6 +5,9 @@ import tailwindcss from '@tailwindcss/vite'
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
+    // Terser avoids an esbuild minifier bug that drops a declaration inside
+    // xterm's DECRQM handler and crashes terminal rendering (ReferenceError).
+    minify: 'terser',
     rollupOptions: {
       output: {
         manualChunks: {

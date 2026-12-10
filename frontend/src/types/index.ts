@@ -79,6 +79,7 @@ export interface Agent {
   awaiting_approval_count: number;
   runtime_type: RuntimeType;
   binary_path?: string;
+  terminal_command?: string;
   working_dir?: string;
   worktree_enabled?: boolean;
   auto_dispatch?: boolean;

@@ -20,6 +20,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
 
   const [runtimeType, setRuntimeType] = useState<RuntimeType>(agent.runtime_type || 'external');
   const [binaryPath, setBinaryPath] = useState(agent.binary_path || '');
+  const [terminalCommand, setTerminalCommand] = useState(agent.terminal_command || '');
   const [workingDir, setWorkingDir] = useState(agent.working_dir || '');
   const [autoDispatch, setAutoDispatch] = useState(Boolean(agent.auto_dispatch));
   const [worktreeEnabled, setWorktreeEnabled] = useState(Boolean(agent.worktree_enabled));
@@ -77,6 +78,7 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
       await api.updateAgent(team.id, agent.id, {
         runtime_type: runtimeType,
         binary_path: binaryPath.trim(),
+        terminal_command: terminalCommand.trim(),
         working_dir: workingDir.trim(),
         auto_dispatch: runtimeType !== 'external' && autoDispatch,
         worktree_enabled: worktreeEnabled,
@@ -196,6 +198,32 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                 className="w-full rounded-xl border border-transparent bg-white px-3 py-2 text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
+              {isZh ? '终端命令' : 'Terminal Command'}
+            </label>
+            <input
+              type="text"
+              value={terminalCommand}
+              onChange={(e) => setTerminalCommand(e.target.value)}
+              placeholder={
+                runtimeType === 'acp'
+                  ? 'gemini / opencode'
+                  : runtimeType === 'codex'
+                    ? 'codex --full-auto'
+                    : runtimeType === 'custom_cmd'
+                      ? '/bin/bash'
+                      : 'claude --dangerously-skip-permissions'
+              }
+              className="w-full rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
+            />
+            <p className="mt-1 text-[10px] leading-relaxed text-slate-400 dark:text-slate-500">
+              {isZh
+                ? '私聊「终端 CLI」模式手动启动时使用；留空则按运行方式自动生成（ACP/远程 Agent 需填写后才会启用终端）。支持 {{workspace}}、{{mcp_url}}、{{mcp_config}} 等占位符，以及 ATEAM_TOKEN 等环境变量。'
+                : 'Used when manually starting Terminal CLI in a private chat. Leave empty to derive it from the runtime (ACP/remote agents need this field to enable Terminal mode). Supports {{workspace}}, {{mcp_url}}, {{mcp_config}}, and ATEAM_TOKEN-style env vars.'}
+            </p>
           </div>
 
           {runtimeType === 'acp' && (

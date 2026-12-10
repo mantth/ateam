@@ -227,6 +227,7 @@ type Agent struct {
 	AwaitingApprovalCount int               `json:"awaiting_approval_count"`
 	RuntimeType           string            `json:"runtime_type"`
 	BinaryPath            string            `json:"binary_path,omitempty"`
+	TerminalCommand       string            `json:"terminal_command,omitempty"`
 	WorkingDir            string            `json:"working_dir,omitempty"`
 	WorktreeEnabled       bool              `json:"worktree_enabled"`
 	AutoDispatch          bool              `json:"auto_dispatch"`

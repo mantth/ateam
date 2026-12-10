@@ -213,7 +213,7 @@ export function AgentRunsPanel({
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-slate-100">
             <Terminal className="h-4 w-4 text-slate-400" />
-            {isZh ? '本地执行记录' : 'Local Runs'}
+            {isZh ? '本地执行记录' : 'Run History'}
             <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">
               {runs.length}
             </span>

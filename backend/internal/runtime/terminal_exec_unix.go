@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"os"
 	"strings"
 
 	"github.com/aymanbagabas/go-pty"
@@ -21,4 +22,22 @@ func preparePTYCommand(p pty.Pty, workDir, bin string, args []string) (*pty.Cmd,
 		return nil, err
 	}
 	return p.Command(resolved, args...), nil
+}
+
+// terminalShellCommand runs a configured terminal command through the system shell.
+func terminalShellCommand(command string) (string, []string) {
+	return "/bin/sh", []string{"-c", command}
+}
+
+// defaultTerminalShell returns the interactive shell used by the generic terminal panel.
+func defaultTerminalShell() string {
+	if shell := strings.TrimSpace(os.Getenv("SHELL")); shell != "" {
+		return shell
+	}
+	for _, candidate := range []string{"/bin/bash", "/bin/sh"} {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate
+		}
+	}
+	return "/bin/sh"
 }

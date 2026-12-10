@@ -600,7 +600,7 @@ export default function App() {
               {
                 tab: 'runs' as Tab,
                 icon: Terminal,
-                label: lang === 'zh' ? '本地执行' : 'Local Runs',
+                label: lang === 'zh' ? '运行记录' : 'Run History',
               },
               { tab: 'files' as Tab, icon: FolderGit2, label: t('navFiles') },
             ].map((item) => {
@@ -1070,7 +1070,7 @@ export default function App() {
                           >
                             <span className="flex items-center gap-2">
                               <Terminal className="h-3.5 w-3.5" />
-                              {lang === 'zh' ? '本地执行' : 'Local Runs'}
+                              {lang === 'zh' ? '运行记录' : 'Run History'}
                             </span>
                             {runningCount > 0 ? (
                               <span className="rounded-full bg-indigo-500 px-2 py-0.5 text-[10px] font-bold text-white">

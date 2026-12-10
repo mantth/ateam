@@ -392,6 +392,7 @@ type CreateAgentInput struct {
 	StrictFIFO      *bool             `json:"strict_fifo"`
 	RuntimeType     string            `json:"runtime_type"`
 	BinaryPath      string            `json:"binary_path"`
+	TerminalCommand string            `json:"terminal_command"`
 	WorkingDir      string            `json:"working_dir"`
 	WorktreeEnabled bool              `json:"worktree_enabled"`
 	AutoDispatch    bool              `json:"auto_dispatch"`
@@ -470,6 +471,7 @@ func (h *Hub) CreateAgent(ctx context.Context, actor domain.Actor, teamID string
 		Token:           "at_" + randomHex(24),
 		RuntimeType:     runtimeType,
 		BinaryPath:      strings.TrimSpace(in.BinaryPath),
+		TerminalCommand: strings.TrimSpace(in.TerminalCommand),
 		WorkingDir:      strings.TrimSpace(in.WorkingDir),
 		WorktreeEnabled: in.WorktreeEnabled,
 		AutoDispatch:    in.AutoDispatch,
@@ -496,6 +498,7 @@ type UpdateAgentInput struct {
 	StrictFIFO      *bool             `json:"strict_fifo"`
 	RuntimeType     *string           `json:"runtime_type"`
 	BinaryPath      *string           `json:"binary_path"`
+	TerminalCommand *string           `json:"terminal_command"`
 	WorkingDir      *string           `json:"working_dir"`
 	WorktreeEnabled *bool             `json:"worktree_enabled"`
 	AutoDispatch    *bool             `json:"auto_dispatch"`
@@ -517,7 +520,7 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	isSelf := !actor.IsHuman() && actor.ID == existing.ID
 	if !actor.HasPermission(domain.PermAgentManage) {
 		if !isSelf || in.Role != nil || in.Permissions != nil || in.Name != nil ||
-			in.RuntimeType != nil || in.BinaryPath != nil || in.WorkingDir != nil ||
+			in.RuntimeType != nil || in.BinaryPath != nil || in.TerminalCommand != nil || in.WorkingDir != nil ||
 			in.WorktreeEnabled != nil || in.AutoDispatch != nil || in.ExtraArgs != nil || in.EnvOverrides != nil {
 			return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermAgentManage)
 		}
@@ -569,6 +572,9 @@ func (h *Hub) UpdateAgent(ctx context.Context, actor domain.Actor, teamID, agent
 	}
 	if in.BinaryPath != nil {
 		existing.BinaryPath = strings.TrimSpace(*in.BinaryPath)
+	}
+	if in.TerminalCommand != nil {
+		existing.TerminalCommand = strings.TrimSpace(*in.TerminalCommand)
 	}
 	if in.WorkingDir != nil {
 		existing.WorkingDir = strings.TrimSpace(*in.WorkingDir)

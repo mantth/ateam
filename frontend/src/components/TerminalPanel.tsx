@@ -12,7 +12,11 @@ import {
   SquareTerminal,
   WifiOff,
 } from 'lucide-react';
-import { createAgentTerminalWebSocket, api } from '../api/client';
+import {
+  createAgentTerminalWebSocket,
+  createTeamTerminalWebSocket,
+  api,
+} from '../api/client';
 import type {
   Agent,
   AgentTerminalStatus,
@@ -29,9 +33,19 @@ interface Props {
   onSelectAgent: (agentId: string) => void;
   /** Compact mode renders a dropdown selector so the panel fits a narrow sidebar. */
   compact?: boolean;
+  /** Hide the agent selector when the panel is embedded for a fixed agent (DM terminal mode). */
+  hideAgentSelector?: boolean;
+  /** Generic local shell mode for the right sidebar; agent settings are ignored. */
+  shell?: boolean;
 }
 
 const TERMINAL_RUNTIMES = new Set(['claude_code', 'codex', 'custom_cmd']);
+
+export function isTerminalAgent(agent: Agent): boolean {
+  return (
+    Boolean(agent.terminal_command?.trim()) || TERMINAL_RUNTIMES.has(agent.runtime_type)
+  );
+}
 
 const DARK_THEME = {
   background: '#0b0b0c',
@@ -109,18 +123,23 @@ export function TerminalPanel({
   selectedAgentId,
   onSelectAgent,
   compact = false,
+  hideAgentSelector = false,
+  shell = false,
 }: Props) {
   const { lang, theme, t } = usePreferences();
   const confirmDialog = useConfirm();
   const isZh = lang === 'zh';
 
   const localAgents = useMemo(
-    () => agents.filter((a) => TERMINAL_RUNTIMES.has(a.runtime_type)),
-    [agents],
+    () => (shell ? [] : agents.filter((a) => isTerminalAgent(a))),
+    [agents, shell],
   );
-  const selected = localAgents.find((a) => a.id === selectedAgentId) || localAgents[0] || null;
+  const selected = shell
+    ? null
+    : localAgents.find((a) => a.id === selectedAgentId) || localAgents[0] || null;
 
   const [statuses, setStatuses] = useState<Record<string, AgentTerminalStatus>>({});
+  const [shellStatus, setShellStatus] = useState<AgentTerminalStatus | undefined>(undefined);
   const [connState, setConnState] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const [error, setError] = useState('');
   const [connectNonce, setConnectNonce] = useState(0);
@@ -131,6 +150,7 @@ export function TerminalPanel({
   const wsRef = useRef<WebSocket | null>(null);
 
   const refreshStatuses = useCallback(async () => {
+    if (shell) return;
     try {
       const list = await api.listAgentTerminals(team.id);
       const map: Record<string, AgentTerminalStatus> = {};
@@ -139,24 +159,26 @@ export function TerminalPanel({
     } catch {
       // status polling is best-effort
     }
-  }, [team.id]);
+  }, [team.id, shell]);
 
   useEffect(() => {
+    if (shell) return;
     if (
       localAgents.length > 0 &&
       (!selectedAgentId || !localAgents.some((a) => a.id === selectedAgentId))
     ) {
       onSelectAgent(localAgents[0].id);
     }
-  }, [selectedAgentId, localAgents, onSelectAgent]);
+  }, [selectedAgentId, localAgents, onSelectAgent, shell]);
 
   useEffect(() => {
+    if (shell) return;
     void refreshStatuses();
     const timer = window.setInterval(() => {
       void refreshStatuses();
     }, 10000);
     return () => window.clearInterval(timer);
-  }, [refreshStatuses]);
+  }, [refreshStatuses, shell]);
 
   // Create the xterm instance once.
   useEffect(() => {
@@ -229,19 +251,23 @@ export function TerminalPanel({
     }
   }, [theme]);
 
-  // Connect to the selected agent's terminal channel.
+  // Connect to the selected agent terminal, or the generic team shell.
   const selectedId = selected?.id;
   useEffect(() => {
-    if (!selectedId) return;
+    if (!shell && !selectedId) return;
     const term = termRef.current;
     term?.reset();
     setConnState('connecting');
     setError('');
 
-    const ws = createAgentTerminalWebSocket(team.id, selectedId, (ev: TerminalServerEvent) => {
+    const handleEvent = (ev: TerminalServerEvent) => {
       if (ev.type === 'state' && ev.status) {
         if (ev.status.running) term?.reset();
-        setStatuses((prev) => ({ ...prev, [ev.status!.agent_id]: ev.status! }));
+        if (shell) {
+          setShellStatus(ev.status);
+        } else {
+          setStatuses((prev) => ({ ...prev, [ev.status!.agent_id]: ev.status! }));
+        }
         return;
       }
       if (ev.type === 'history' && ev.data) {
@@ -255,18 +281,26 @@ export function TerminalPanel({
       }
       if (ev.type === 'exit') {
         if (ev.status) {
-          setStatuses((prev) => ({ ...prev, [ev.status!.agent_id]: ev.status! }));
+          if (shell) {
+            setShellStatus(ev.status);
+          } else {
+            setStatuses((prev) => ({ ...prev, [ev.status!.agent_id]: ev.status! }));
+          }
         }
         term?.write(
           `\r\n\x1b[90m[${isZh ? '进程已退出' : 'process exited'}${ev.exit_code !== undefined ? ` · code ${ev.exit_code}` : ''}]\x1b[0m\r\n`,
         );
-        void refreshStatuses();
+        if (!shell) void refreshStatuses();
         return;
       }
       if (ev.type === 'error' && ev.error) {
         setError(ev.error);
       }
-    });
+    };
+
+    const ws = shell
+      ? createTeamTerminalWebSocket(team.id, handleEvent)
+      : createAgentTerminalWebSocket(team.id, selectedId!, handleEvent);
     wsRef.current = ws;
     ws.onopen = () => {
       setConnState('open');
@@ -299,10 +333,11 @@ export function TerminalPanel({
       }
       ws.close();
     };
-  }, [team.id, selectedId, isZh, refreshStatuses, connectNonce]);
+  }, [team.id, selectedId, isZh, refreshStatuses, connectNonce, shell]);
 
-  const status = selected ? statuses[selected.id] : undefined;
+  const status = shell ? shellStatus : selected ? statuses[selected.id] : undefined;
   const running = Boolean(status?.running);
+  const startHint = shell ? t('terminalShellStartHint') : t('terminalStartHint');
 
   const send = (msg: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -351,6 +386,10 @@ export function TerminalPanel({
         return 'Codex';
       case 'custom_cmd':
         return isZh ? '自定义命令' : 'Custom';
+      case 'acp':
+        return 'ACP';
+      case 'external':
+        return isZh ? '外部接入' : 'External';
       default:
         return rt || '';
     }
@@ -358,7 +397,7 @@ export function TerminalPanel({
 
   const runningCount = localAgents.filter((a) => statuses[a.id]?.running).length;
 
-  if (localAgents.length === 0) {
+  if (!shell && localAgents.length === 0) {
     return (
       <div className="flex h-full items-center justify-center rounded-2xl bg-white p-10 text-center dark:bg-slate-900">
         <div>
@@ -374,10 +413,12 @@ export function TerminalPanel({
 
   return (
     <div
-      className={`flex h-full min-h-0 flex-col gap-3 ${compact ? '' : 'lg:flex-row'}`}
+      className={`flex h-full min-h-0 flex-col gap-3 ${
+        compact || hideAgentSelector || shell ? '' : 'lg:flex-row'
+      }`}
     >
-      {/* Agent selector (wide layout) */}
-      {!compact && (
+      {/* Agent selector (wide layout, agent terminal only) */}
+      {!compact && !hideAgentSelector && !shell && (
         <aside className="flex shrink-0 gap-1.5 overflow-x-auto rounded-2xl bg-white p-2 lg:w-60 lg:flex-col lg:overflow-y-auto dark:bg-slate-900">
           <div className="hidden px-2 pb-1 pt-1 lg:block">
             <div className="text-xs font-bold text-slate-700 dark:text-slate-200">
@@ -435,7 +476,11 @@ export function TerminalPanel({
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <SquareTerminal className="h-4 w-4 shrink-0 text-slate-400" />
-              {compact ? (
+              {shell ? (
+                <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  {t('terminalShellTitle')}
+                </span>
+              ) : compact && !hideAgentSelector ? (
                 <select
                   value={selected?.id || ''}
                   onChange={(e) => onSelectAgent(e.target.value)}
@@ -475,7 +520,7 @@ export function TerminalPanel({
               )}
             </div>
             <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
-              {running ? t('terminalReuseHint') : t('terminalStartHint')}
+              {running ? t('terminalReuseHint') : startHint}
             </div>
           </div>
 
@@ -585,7 +630,7 @@ export function TerminalPanel({
               <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
                 {status?.exited_at
                   ? t('terminalExitedCode', { code: status.exit_code ?? -1 })
-                  : t('terminalStartHint')}
+                  : startHint}
               </p>
               {status?.error && (
                 <p className="max-w-md text-[11px] text-rose-500 dark:text-rose-400">{status.error}</p>

@@ -79,6 +79,7 @@ type AgentModel struct {
 	LastSeenAt       *time.Time
 	RuntimeType      string    `gorm:"type:text;not null;default:'external'"`
 	BinaryPath       string    `gorm:"type:text;not null;default:''"`
+	TerminalCommand  string    `gorm:"type:text;not null;default:''"`
 	WorkingDir       string    `gorm:"type:text;not null;default:''"`
 	WorktreeEnabled  bool      `gorm:"not null;default:false"`
 	AutoDispatch     bool      `gorm:"not null;default:false"`
@@ -320,6 +321,7 @@ func (m AgentModel) toDomain(pendingCount, awaitingCount int) domain.Agent {
 		AwaitingApprovalCount: awaitingCount,
 		RuntimeType:           rt,
 		BinaryPath:            m.BinaryPath,
+		TerminalCommand:       m.TerminalCommand,
 		WorkingDir:            m.WorkingDir,
 		WorktreeEnabled:       m.WorktreeEnabled,
 		AutoDispatch:          m.AutoDispatch,
