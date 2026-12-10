@@ -2,11 +2,14 @@ package api
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/songsong/ateam/backend/internal/access"
 	"github.com/songsong/ateam/backend/internal/runtime"
 )
 
@@ -118,6 +121,10 @@ func (s *Server) handleDispatchAgent(c *gin.Context) {
 }
 
 func (s *Server) handleListIDEClients(c *gin.Context) {
+	if s.accessPlugins != nil {
+		c.JSON(http.StatusOK, gin.H{"clients": s.accessPlugins.SyncTargets()})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{"clients": runtime.ListIDEClients()})
 }
 
@@ -137,31 +144,140 @@ func (s *Server) handleSyncIDEConfig(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
 		return
 	}
-	agent, err := s.hub.Store().GetAgent(c.Request.Context(), body.TeamID, body.AgentID)
-	if err != nil {
+	if err := s.hub.AssertTeamAccess(actor, body.TeamID); err != nil {
 		writeServiceError(c, err)
 		return
 	}
-	mcpURL := body.ServerURL
-	if mcpURL == "" && s.supervisor != nil && s.supervisor.ServerURL() != "" {
-		mcpURL = s.supervisor.ServerURL() + "/mcp"
-	}
-	if mcpURL == "" {
-		scheme := "http"
-		if c.Request.TLS != nil {
-			scheme = "https"
-		}
-		mcpURL = scheme + "://" + c.Request.Host + "/mcp"
-	} else if len(mcpURL) < 4 || mcpURL[len(mcpURL)-4:] != "/mcp" {
-		mcpURL = mcpURL + "/mcp"
-	}
-
-	res, err := runtime.SyncIDEMCPConfig(body.ClientType, agent.Name, mcpURL, agent.Token, "")
+	res, err := s.syncAgentAccess(c, body.TeamID, body.AgentID, body.ClientType, body.ServerURL)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
 	c.JSON(http.StatusOK, res)
+}
+
+func (s *Server) handleGetAgentAccess(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can view agent access configs"})
+		return
+	}
+	if s.accessPlugins == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "access plugins are not available"})
+		return
+	}
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), teamID, agentID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	team, err := s.hub.Store().GetTeam(c.Request.Context(), teamID)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+
+	serverURL := s.accessServerURL(c, "")
+	plugins, err := s.accessPlugins.Render(access.RenderContext{
+		Agent:      *agent,
+		Team:       *team,
+		ServerURL:  serverURL,
+		MCPURL:     serverURL + "/mcp",
+		BinaryPath: access.AteamBinaryPath(),
+		Lang:       accessLang(c),
+	})
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"plugins":      plugins,
+		"sync_targets": s.accessPlugins.SyncTargets(),
+	})
+}
+
+func (s *Server) handleSyncAgentAccess(c *gin.Context) {
+	actor := actorFromGin(c)
+	if !actor.IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "only human commander can sync local configs"})
+		return
+	}
+	teamID := c.Param("teamID")
+	agentID := c.Param("agentID")
+	if err := s.hub.AssertTeamAccess(actor, teamID); err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	var body struct {
+		TargetID  string `json:"target_id"`
+		ServerURL string `json:"server_url"`
+	}
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	res, err := s.syncAgentAccess(c, teamID, agentID, body.TargetID, body.ServerURL)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusOK, res)
+}
+
+func (s *Server) syncAgentAccess(c *gin.Context, teamID, agentID, targetID, serverOverride string) (runtime.SyncResult, error) {
+	if s.accessPlugins == nil {
+		return runtime.SyncResult{}, errors.New("access plugins are not available")
+	}
+	targetID = strings.TrimSpace(targetID)
+	target, ok := s.accessPlugins.SyncTarget(targetID)
+	if !ok {
+		return runtime.SyncResult{}, errors.New("unsupported access sync target: " + targetID)
+	}
+	agent, err := s.hub.Store().GetAgent(c.Request.Context(), teamID, agentID)
+	if err != nil {
+		return runtime.SyncResult{}, err
+	}
+	team, err := s.hub.Store().GetTeam(c.Request.Context(), teamID)
+	if err != nil {
+		return runtime.SyncResult{}, err
+	}
+	serverURL := s.accessServerURL(c, serverOverride)
+	return target.Sync(access.SyncContext{
+		Agent:     *agent,
+		Team:      *team,
+		ServerURL: serverURL,
+		MCPURL:    serverURL + "/mcp",
+	})
+}
+
+func (s *Server) accessServerURL(c *gin.Context, override string) string {
+	base := strings.TrimSpace(override)
+	if base == "" && s.supervisor != nil {
+		base = s.supervisor.ServerURL()
+	}
+	if base == "" {
+		scheme := "http"
+		if c.Request.TLS != nil {
+			scheme = "https"
+		}
+		base = scheme + "://" + c.Request.Host
+	}
+	base = strings.TrimRight(base, "/")
+	base = strings.TrimSuffix(base, "/mcp")
+	return base
+}
+
+func accessLang(c *gin.Context) string {
+	if strings.EqualFold(strings.TrimSpace(c.Query("lang")), "en") {
+		return "en"
+	}
+	return "zh"
 }
 
 func (s *Server) handleGetAgentWorktree(c *gin.Context) {

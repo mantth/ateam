@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/songsong/ateam/backend/internal/access"
 	"github.com/songsong/ateam/backend/internal/dispatcher"
 	"github.com/songsong/ateam/backend/internal/domain"
 	ateammcp "github.com/songsong/ateam/backend/internal/mcp"
@@ -27,6 +28,7 @@ type Server struct {
 	hub             *service.Hub
 	supervisor      *dispatcher.Supervisor
 	terminals       *runtime.TerminalManager
+	accessPlugins   *access.Registry
 	adminToken      string
 	frontendDistDir string
 	engine          *gin.Engine
@@ -48,6 +50,10 @@ func NewServer(hub *service.Hub, adminToken, frontendDistDir string) *Server {
 		engine:          engine,
 		mcpRouter:       ateammcp.NewPushRouter(hub),
 	}
+	accessRegistry := access.NewRegistry()
+	// Invalid manifest files are skipped; the built-in plugins remain usable.
+	_ = accessRegistry.LoadManifests(access.DefaultManifestDir())
+	s.accessPlugins = accessRegistry
 	engine.Use(s.corsMiddleware())
 	s.registerRoutes()
 	return s
@@ -92,6 +98,8 @@ func (s *Server) registerRoutes() {
 		v1.POST("/local/runtimes/test", s.handleTestLocalRuntime)
 		v1.GET("/local/ide-clients", s.handleListIDEClients)
 		v1.POST("/local/ide-config/sync", s.handleSyncIDEConfig)
+		v1.GET("/teams/:teamID/agents/:agentID/access", s.handleGetAgentAccess)
+		v1.POST("/teams/:teamID/agents/:agentID/access/sync", s.handleSyncAgentAccess)
 
 		// Teams
 		v1.GET("/teams", s.handleListTeams)

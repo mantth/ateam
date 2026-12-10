@@ -306,12 +306,8 @@ export const translations = {
     rolePrefix: '角色：',
     agentTokenTitle: '专属访问凭据',
     copyToken: '复制凭据',
-    mcpStdioTab: 'MCP Stdio（推荐）',
-    mcpHttpTab: 'MCP Streamable HTTP',
-    cliTab: 'CLI 命令行',
     copied: '已复制',
     copyConfig: '复制配置',
-    connectTip: '提示：接入后该成员可自主收发消息、读取共享文件、提交反馈与处理审批。',
 
     // Agent Terminal
     terminalTitle: 'Agent 终端',
@@ -686,12 +682,8 @@ export const translations = {
     rolePrefix: 'Role: ',
     agentTokenTitle: 'Access Token',
     copyToken: 'Copy Token',
-    mcpStdioTab: 'MCP Stdio (Recommended)',
-    mcpHttpTab: 'MCP Streamable HTTP',
-    cliTab: 'CLI Commands',
     copied: 'Copied',
     copyConfig: 'Copy Config',
-    connectTip: 'Tip: Once connected, this member can exchange messages, share files, post feedback, and review approvals.',
 
     // Agent Terminal
     terminalTitle: 'Agent Terminals',

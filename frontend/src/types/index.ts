@@ -162,6 +162,15 @@ export interface IDEClientInfo {
   exists: boolean;
 }
 
+export interface AccessPlugin {
+  id: string;
+  label: string;
+  icon: string;
+  order: number;
+  language: string;
+  content: string;
+}
+
 export interface IDESyncResult {
   client_type: string;
   server_key: string;

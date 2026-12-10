@@ -1,8 +1,36 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, Terminal, Plug, Globe, X, Wand2 } from 'lucide-react';
-import { api, getApiBase } from '../api/client';
-import type { Agent, IDEClientInfo, Team } from '../types';
+import {
+  Braces,
+  Check,
+  Code2,
+  Copy,
+  Globe,
+  Link2,
+  Loader2,
+  Plug,
+  Terminal,
+  Wand2,
+  Wrench,
+  X,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
+import { api } from '../api/client';
+import type { AccessPlugin, Agent, IDEClientInfo, Team } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
+
+const ACCESS_ICONS: Record<string, LucideIcon> = {
+  plug: Plug,
+  globe: Globe,
+  terminal: Terminal,
+  code: Code2,
+  braces: Braces,
+  wrench: Wrench,
+  link: Link2,
+};
+
+function accessIcon(name: string): LucideIcon {
+  return ACCESS_ICONS[name] || Plug;
+}
 
 interface Props {
   agent: Agent;
@@ -13,36 +41,59 @@ interface Props {
 export function ConnectModal({ agent, team, onClose }: Props) {
   const { t, lang } = usePreferences();
   const isZh = lang === 'zh';
-  const [tab, setTab] = useState<'mcp-stdio' | 'mcp-http' | 'cli'>('mcp-stdio');
+  const [plugins, setPlugins] = useState<AccessPlugin[]>([]);
+  const [syncTargets, setSyncTargets] = useState<IDEClientInfo[]>([]);
+  const [activePluginId, setActivePluginId] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [copied, setCopied] = useState(false);
-  const [ideClients, setIdeClients] = useState<IDEClientInfo[]>([]);
   const [syncingClient, setSyncingClient] = useState<string | null>(null);
   const [syncMessage, setSyncMessage] = useState('');
   const [syncError, setSyncError] = useState('');
 
   useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    setLoadError('');
     api
-      .listIDEClients()
-      .then(setIdeClients)
-      .catch(() => {});
-  }, []);
+      .getAgentAccess(team.id, agent.id, lang)
+      .then(({ plugins: nextPlugins, syncTargets: nextTargets }) => {
+        if (cancelled) return;
+        setPlugins(nextPlugins);
+        setSyncTargets(nextTargets);
+        setActivePluginId((current) =>
+          nextPlugins.some((plugin) => plugin.id === current)
+            ? current
+            : nextPlugins[0]?.id || '',
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) setLoadError((err as Error).message);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [team.id, agent.id, lang]);
 
-  const handleSyncIDE = async (clientType: string) => {
-    setSyncingClient(clientType);
+  const handleSyncIDE = async (target: IDEClientInfo) => {
+    setSyncingClient(target.type);
     setSyncMessage('');
     setSyncError('');
     try {
-      const res = await api.syncIDEConfig({
-        client_type: clientType,
-        team_id: team.id,
-        agent_id: agent.id,
-      });
+      const res = await api.syncAgentAccess(team.id, agent.id, target.type);
       setSyncMessage(
         isZh
           ? `已写入 ${res.config_path}（服务名：${res.server_key}${res.backup_path ? '，原文件已备份' : ''}）`
           : `Synced to ${res.config_path} (key: ${res.server_key}${res.backup_path ? ', backup created' : ''})`,
       );
-      api.listIDEClients().then(setIdeClients).catch(() => {});
+      setSyncTargets((prev) =>
+        prev.map((item) =>
+          item.type === target.type ? { ...item, detected: true, exists: true } : item,
+        ),
+      );
     } catch (err) {
       setSyncError((err as Error).message);
     } finally {
@@ -50,84 +101,13 @@ export function ConnectModal({ agent, team, onClose }: Props) {
     }
   };
 
-  const serverUrl = getApiBase() || `${window.location.protocol}//${window.location.host}`;
   const token = agent.token || '<AGENT_TOKEN>';
-
-  const mcpStdioConfig = JSON.stringify(
-    {
-      mcpServers: {
-        [`ateam-${agent.name}`]: {
-          command: '/home/songsong/ateam/bin/ateam',
-          args: ['mcp', '--server', serverUrl, '--token', token],
-        },
-      },
-    },
-    null,
-    2,
-  );
-
-  const mcpHttpSnippet = JSON.stringify(
-    {
-      mcpServers: {
-        [`ateam-${agent.name}`]: {
-          type: 'http',
-          url: `${serverUrl}/mcp`,
-          headers: {
-            Authorization: `Bearer ${token}`,
-          },
-        },
-      },
-    },
-    null,
-    2,
-  );
-
-  const cliSnippet =
-    lang === 'en'
-      ? `# Set environment variables once
-export ATEAM_SERVER="${serverUrl}"
-export ATEAM_TOKEN="${token}"
-
-# 1. Pull offline backlog & unconsumed messages
-./bin/ateam inbox
-
-# 2. Watch incoming messages with online heartbeat
-./bin/ateam watch
-
-# 3. Send collaboration handoff with a file attachment
-./bin/ateam send --to @team --kind doc_sync --title "API Contract v2" --body "Updated OpenAPI spec" --file ./spec.md
-
-# 4. Acknowledge (ACK) or requeue (NACK)
-./bin/ateam ack <delivery_id> --note "Implemented and tested"
-
-# 5. Search messages/files or submit bidirectional feedback
-./bin/ateam search --q "OpenAPI"
-./bin/ateam feedback --message <message_id> --kind suggestion --content "Add cursor pagination"`
-      : `# 配置环境变量（仅需配置一次）
-export ATEAM_SERVER="${serverUrl}"
-export ATEAM_TOKEN="${token}"
-
-# 1. 拉取离线积压与未消费消息（自动恢复离线期间的投递）
-./bin/ateam inbox
-
-# 2. 持续监听新协作消息并保持在线心跳
-./bin/ateam watch
-
-# 3. 投递协作消息与附件给团队成员
-./bin/ateam send --to @team --kind doc_sync --title "接口契约更新" --body "已更新 OpenAPI 文档" --file ./spec.md
-
-# 4. 确认消费 (ACK) 或 退回重消费 (NACK)
-./bin/ateam ack <delivery_id> --note "已完成代码实现"
-
-# 5. 服务端检索消息或提交双向反馈建议
-./bin/ateam search --q "OpenAPI"
-./bin/ateam feedback --message <message_id> --kind suggestion --content "建议增加分页参数"`;
-
-  const activeText =
-    tab === 'mcp-stdio' ? mcpStdioConfig : tab === 'mcp-http' ? mcpHttpSnippet : cliSnippet;
+  const activePlugin =
+    plugins.find((plugin) => plugin.id === activePluginId) || plugins[0] || null;
 
   const handleCopy = async () => {
-    await navigator.clipboard.writeText(activeText);
+    if (!activePlugin) return;
+    await navigator.clipboard.writeText(activePlugin.content);
     setCopied(true);
     setTimeout(() => setCopied(false), 1800);
   };
@@ -183,74 +163,71 @@ export ATEAM_TOKEN="${token}"
             </button>
           </div>
 
-          <div className="mb-3 flex flex-wrap gap-2 border-b border-transparent pb-3 dark:border-transparent">
-            <button
-              onClick={() => setTab('mcp-stdio')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                tab === 'mcp-stdio'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Plug className="h-3.5 w-3.5" />
-              {t('mcpStdioTab')}
-            </button>
-            <button
-              onClick={() => setTab('mcp-http')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                tab === 'mcp-http'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Globe className="h-3.5 w-3.5" />
-              {t('mcpHttpTab')}
-            </button>
-            <button
-              onClick={() => setTab('cli')}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
-                tab === 'cli'
-                  ? 'bg-indigo-600 text-white'
-                  : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
-              }`}
-            >
-              <Terminal className="h-3.5 w-3.5" />
-              {t('cliTab')}
-            </button>
-          </div>
+          {loading ? (
+            <div className="flex h-40 items-center justify-center">
+              <Loader2 className="h-5 w-5 animate-spin text-slate-400" />
+            </div>
+          ) : activePlugin ? (
+            <>
+              <div className="mb-3 flex flex-wrap gap-2 border-b border-transparent pb-3 dark:border-transparent">
+                {plugins.map((plugin) => {
+                  const Icon = accessIcon(plugin.icon);
+                  return (
+                    <button
+                      key={plugin.id}
+                      onClick={() => {
+                        setActivePluginId(plugin.id);
+                        setCopied(false);
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                        activePlugin.id === plugin.id
+                          ? 'bg-indigo-600 text-white'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                      {plugin.label}
+                    </button>
+                  );
+                })}
+              </div>
 
-          <div className="relative">
-            <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 border border-transparent">
-              {activeText}
-            </pre>
-            <button
-              onClick={handleCopy}
-              className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
-            >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
-              {copied ? t('copied') : t('copyConfig')}
-            </button>
-          </div>
+              <div className="relative">
+                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-4 font-mono text-xs leading-relaxed text-slate-100 border border-transparent">
+                  {activePlugin.content}
+                </pre>
+                <button
+                  onClick={handleCopy}
+                  className="absolute right-3 top-3 inline-flex items-center gap-1 rounded-lg bg-slate-800 px-2.5 py-1.5 text-xs font-medium text-slate-200 transition hover:bg-slate-700"
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-400" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                  {copied ? t('copied') : t('copyConfig')}
+                </button>
+              </div>
+            </>
+          ) : loadError ? (
+            <div className="rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 dark:bg-rose-950/40 dark:text-rose-300">
+              {loadError}
+            </div>
+          ) : null}
 
-          <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">{t('connectTip')}</p>
-
-          {ideClients.length > 0 && (
+          {syncTargets.length > 0 && (
             <div className="mt-4 rounded-xl border border-transparent bg-indigo-50/40 p-3.5 dark:border-transparent dark:bg-indigo-950/20">
               <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-indigo-800 dark:text-indigo-300">
                 <Wand2 className="h-3.5 w-3.5" />
                 {isZh ? '同步到本机 IDE' : 'Sync to Local IDE'}
               </div>
               <div className="flex flex-wrap gap-2">
-                {ideClients.map((client) => (
+                {syncTargets.map((client) => (
                   <button
                     key={client.type}
                     type="button"
                     disabled={syncingClient === client.type}
-                    onClick={() => handleSyncIDE(client.type)}
+                    onClick={() => handleSyncIDE(client)}
                     title={client.config_path}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-transparent bg-white px-3 py-1.5 text-xs font-medium text-indigo-700 transition hover:bg-indigo-50 disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-indigo-950/50"
                   >

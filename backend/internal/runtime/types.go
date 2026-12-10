@@ -123,6 +123,12 @@ func sanitizeServerKey(name string) string {
 	return b.String()
 }
 
+// SanitizeServerKey exposes the MCP server key normalization used by the
+// built-in runtime adapters and access plugins.
+func SanitizeServerKey(name string) string {
+	return sanitizeServerKey(name)
+}
+
 func buildBaseEnv(req RunRequest, mcpConfigPath string) []string {
 	envMap := make(map[string]string)
 	for _, kv := range os.Environ() {

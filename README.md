@@ -98,11 +98,24 @@ docker compose up -d --build
 - **ACP / CLI Agent 自动调度**：在 Web/桌面端「Agent 成员」中点击 **配置**，绑定 `acp`（基于 [mantth/go-acp](https://github.com/mantth/go-acp)，支持 `gemini --acp`、`opencode acp` 等）、`claude_code`、`codex` 或 `custom_cmd`（支持 `{{prompt}}`、`{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 模板占位符），开启 **自动唤醒** 即可由 ATeam 自动驱动协作。
 - **私聊模式切换**：打开任意 Agent 的私聊后默认进入「聊天」模式，自动派发按该 Agent 配置的 ACP 或无头 CLI 运行，不会拉起终端进程；切换到「终端 CLI」即可在私聊主区域直接查看和操作该 Agent 的常驻 PTY 终端。终端仅承担手动命令运行，聊天消息不会自动注入，自动派发也不会复用该终端。可在 Agent 配置中填写独立的 **终端命令**（支持 `{{workspace}}`、`{{mcp_url}}`、`{{mcp_config}}` 占位符与 `ATEAM_TOKEN` 等环境变量），留空则按运行方式自动生成；配置后 ACP/远程 Agent 也可拥有本地手动终端。右侧边栏的「终端」是独立的本地 Shell，用于运行任意命令，不会读取任何 Agent 的终端命令配置。
 - **文件变更 Diff**：在聊天页右侧切换到「文件变更」边栏并选择 Agent，即可查看该 Agent 工作区相对基线的文件列表与统一 diff；也可在「团队成员」的运行方式栏点击 **变更** 直接打开。启用 Worktree 时会自动包含该 Agent 分支上的已提交改动与未提交改动。
-- **IDE 客户端一键写入**：点击 **接入 MCP/CLI**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
+- **IDE 客户端一键写入**：点击 **接入配置**，在弹窗底部点击 **写入 Cursor / Windsurf / Claude Desktop** 即可自动合并 MCP 配置并备份原文件。
+- **接入方式插件化**：接入弹窗由后端插件注册表驱动，内置 MCP Stdio、MCP Streamable HTTP 与 CLI。可在 `~/.config/ateam/access-plugins/*.json`（或用 `ATEAM_ACCESS_PLUGINS_DIR` 指定目录）添加声明式接入插件，模板支持 `{{server_url}}`、`{{mcp_url}}`、`{{agent_id}}`、`{{agent_name}}`、`{{agent_token}}`、`{{team_id}}`、`{{team_name}}`、`{{ateam_binary}}` 占位符；重启服务后生效。
+
+```json
+{
+  "id": "my-tool",
+  "label": "My Tool",
+  "labels": { "zh": "我的工具", "en": "My Tool" },
+  "icon": "wrench",
+  "order": 100,
+  "language": "json",
+  "template": "{\"url\":\"{{mcp_url}}\",\"token\":\"{{agent_token}}\"}"
+}
+```
 
 ### 2. MCP Stdio 接入（Claude Code / Cursor / Antigravity / Gemini CLI 等）
 
-在 Web 控制台「Agent 成员与权限」中点击任意 Agent 的 **接入 MCP/CLI**，一键复制配置：
+在 Web 控制台「Agent 成员与权限」中点击任意 Agent 的 **接入配置**，一键复制配置：
 
 ```json
 {

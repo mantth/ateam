@@ -1,4 +1,5 @@
 import type {
+  AccessPlugin,
   Agent,
   AgentDiffSummary,
   AgentFileDiff,
@@ -240,6 +241,20 @@ export const api = {
     }).then((r) => r.runtime),
   listIDEClients: () =>
     request<{ clients: IDEClientInfo[] }>('/api/v1/local/ide-clients').then((r) => r.clients || []),
+  getAgentAccess: (teamId: string, agentId: string, lang: string) =>
+    request<{ plugins: AccessPlugin[]; sync_targets: IDEClientInfo[] }>(
+      `/api/v1/teams/${teamId}/agents/${agentId}/access?lang=${encodeURIComponent(lang)}`,
+    ).then((r) => ({ plugins: r.plugins || [], syncTargets: r.sync_targets || [] })),
+  syncAgentAccess: (
+    teamId: string,
+    agentId: string,
+    targetId: string,
+    serverUrl?: string,
+  ) =>
+    request<IDESyncResult>(`/api/v1/teams/${teamId}/agents/${agentId}/access/sync`, {
+      method: 'POST',
+      body: JSON.stringify({ target_id: targetId, server_url: serverUrl }),
+    }),
   syncIDEConfig: (payload: { client_type: string; team_id: string; agent_id: string; server_url?: string }) =>
     request<IDESyncResult>('/api/v1/local/ide-config/sync', {
       method: 'POST',
