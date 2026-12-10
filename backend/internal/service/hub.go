@@ -1256,6 +1256,10 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	if in.ApproverScope != "" && !domain.IsValidApproverScope(in.ApproverScope) {
 		return nil, fmt.Errorf("%w: approver_scope must be 'human_only', 'human_or_agent', 'target_self', or 'any_member'", ErrBadRequest)
 	}
+	deliveryPolicy, mentionAgentIDs, err := parseDeliveryPolicy(in.Metadata)
+	if err != nil {
+		return nil, err
+	}
 
 	var parentMsg *domain.Message
 	if pid := strings.TrimSpace(in.ParentID); pid != "" {
@@ -1307,11 +1311,14 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 				targetType = domain.TargetTeam
 			}
 		}
+		if deliveryPolicy != "" && targetType != domain.TargetTeam {
+			return nil, fmt.Errorf("%w: delivery_policy is only supported for team and group messages", ErrBadRequest)
+		}
 
 		if targetType == domain.TargetHuman && actor.IsHuman() {
 			return nil, fmt.Errorf("%w: target_type=human is reserved for agents replying to the Human Commander", ErrBadRequest)
 		}
-		if targetType == domain.TargetTeam {
+		if targetType == domain.TargetTeam && (deliveryPolicy == "" || deliveryPolicy == "all") {
 			if !actor.HasPermission(domain.PermMessageBroadcast) {
 				return nil, fmt.Errorf("%w: missing permission %s", ErrForbidden, domain.PermMessageBroadcast)
 			}
@@ -1375,7 +1382,7 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 	// existing cross-project thread.
 	if (targetType == domain.TargetTeam || targetType == domain.TargetRole) && !crossProjectReply {
 		recipients = filterAgentsByProject(recipients, project.Key, defaultProject)
-		if len(recipients) == 0 {
+		if len(recipients) == 0 && deliveryPolicy != "none" {
 			return nil, fmt.Errorf("%w: no %s recipients in project %q", ErrBadRequest, targetType, project.Name)
 		}
 	}
@@ -1397,6 +1404,16 @@ func (h *Hub) SendMessage(ctx context.Context, actor domain.Actor, teamID string
 					ErrForbidden, domain.PermProjectCross,
 				)
 			}
+		}
+	}
+
+	switch deliveryPolicy {
+	case "none":
+		recipients = nil
+	case "mentioned":
+		recipients, err = filterMentionedRecipients(recipients, mentionAgentIDs)
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -2499,6 +2516,83 @@ func isPrivateApproval(ap *domain.Approval) bool {
 }
 
 // ---------- Helpers ----------
+
+// parseDeliveryPolicy reads the opt-in delivery routing metadata used by
+// chatroom and group messages. An empty policy preserves the legacy fanout
+// behavior for existing REST, MCP, and CLI clients.
+func parseDeliveryPolicy(metadata map[string]any) (string, []string, error) {
+	policy := ""
+	if raw, ok := metadata["delivery_policy"]; ok {
+		value, ok := raw.(string)
+		if !ok {
+			return "", nil, fmt.Errorf("%w: metadata.delivery_policy must be a string", ErrBadRequest)
+		}
+		policy = strings.TrimSpace(value)
+	}
+	switch policy {
+	case "", "none", "mentioned", "all":
+	default:
+		return "", nil, fmt.Errorf("%w: metadata.delivery_policy must be 'none', 'mentioned', or 'all'", ErrBadRequest)
+	}
+
+	var mentionAgentIDs []string
+	if raw, ok := metadata["mention_agent_ids"]; ok && raw != nil {
+		switch values := raw.(type) {
+		case []string:
+			mentionAgentIDs = append(mentionAgentIDs, values...)
+		case []any:
+			mentionAgentIDs = make([]string, 0, len(values))
+			for _, rawID := range values {
+				id, ok := rawID.(string)
+				if !ok {
+					return "", nil, fmt.Errorf("%w: metadata.mention_agent_ids must contain only strings", ErrBadRequest)
+				}
+				mentionAgentIDs = append(mentionAgentIDs, id)
+			}
+		default:
+			return "", nil, fmt.Errorf("%w: metadata.mention_agent_ids must be an array of strings", ErrBadRequest)
+		}
+	}
+	for i, id := range mentionAgentIDs {
+		mentionAgentIDs[i] = strings.TrimSpace(id)
+		if mentionAgentIDs[i] == "" {
+			return "", nil, fmt.Errorf("%w: metadata.mention_agent_ids cannot contain empty IDs", ErrBadRequest)
+		}
+	}
+	if policy == "" && len(mentionAgentIDs) > 0 {
+		return "", nil, fmt.Errorf("%w: delivery_policy=mentioned is required with mention_agent_ids", ErrBadRequest)
+	}
+	if policy == "mentioned" && len(mentionAgentIDs) == 0 {
+		return "", nil, fmt.Errorf("%w: mention_agent_ids is required for delivery_policy=mentioned", ErrBadRequest)
+	}
+	if policy != "mentioned" && len(mentionAgentIDs) > 0 {
+		return "", nil, fmt.Errorf("%w: mention_agent_ids is only valid for delivery_policy=mentioned", ErrBadRequest)
+	}
+	return policy, mentionAgentIDs, nil
+}
+
+func filterMentionedRecipients(recipients []domain.Agent, mentionAgentIDs []string) ([]domain.Agent, error) {
+	byKey := make(map[string]domain.Agent, len(recipients)*2)
+	for _, recipient := range recipients {
+		byKey[recipient.ID] = recipient
+		byKey[recipient.Name] = recipient
+	}
+	wanted := make(map[string]struct{}, len(mentionAgentIDs))
+	for _, key := range mentionAgentIDs {
+		recipient, ok := byKey[key]
+		if !ok {
+			return nil, fmt.Errorf("%w: mentioned agent %q is not an eligible recipient", ErrBadRequest, key)
+		}
+		wanted[recipient.ID] = struct{}{}
+	}
+	out := make([]domain.Agent, 0, len(wanted))
+	for _, recipient := range recipients {
+		if _, ok := wanted[recipient.ID]; ok {
+			out = append(out, recipient)
+		}
+	}
+	return out, nil
+}
 
 func resolveRecipients(teamAgents []domain.Agent, sender domain.Actor, targetType string, targetIDs []string, targetRole string) ([]domain.Agent, error) {
 	byKey := make(map[string]domain.Agent, len(teamAgents)*2)

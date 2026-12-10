@@ -130,6 +130,21 @@ function liveLogSummary(chunk: RunLogChunk, isZh: boolean): string {
   return `${prefix}${chunk.text}`;
 }
 
+function hasMention(text: string, name: string): boolean {
+  const escapedName = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^\\w@])@${escapedName}(?![\\p{L}\\p{N}_@])`, 'u').test(text);
+}
+
+function hasBroadcastMention(text: string): boolean {
+  return hasMention(text, 'all') || hasMention(text, 'team');
+}
+
+function appendMention(text: string, name: string): string {
+  if (hasMention(text, name)) return text;
+  const separator = text && !/\s$/.test(text) ? ' ' : '';
+  return `${text}${separator}@${name} `;
+}
+
 /** Returns a match rank (lower is better) or -1 when the query is not a fuzzy match. */
 function fuzzyScore(text: string, query: string): number {
   if (!query) return 0;
@@ -486,6 +501,7 @@ export function CollaborationFeed({
   // Composer state
   const [targetType, setTargetType] = useState<'team' | 'agent' | 'role'>('team');
   const [selectedAgents, setSelectedAgents] = useState<string[]>([]);
+  const [mentionedAgentIds, setMentionedAgentIds] = useState<string[]>([]);
   const [memberPickerOpen, setMemberPickerOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState('');
   const [targetRole, setTargetRole] = useState('developer');
@@ -652,6 +668,7 @@ export function CollaborationFeed({
     setShowVaultPicker(false);
     setTargetType('team');
     setSelectedAgents([]);
+    setMentionedAgentIds([]);
     setForceApproval(false);
     setApproverScope('');
     setComposerMenuOpen(false);
@@ -661,9 +678,12 @@ export function CollaborationFeed({
   }, [team.id, dmAgent?.id, group?.id]);
 
   useEffect(() => {
-    if (!activeProjectKey) return;
+    if (!activeProjectKey || isGroup || isDm) return;
     setSelectedAgents((prev) => prev.filter((id) => agentById.get(id)?.project === activeProjectKey));
-  }, [activeProjectKey, agentById]);
+    setMentionedAgentIds((prev) =>
+      prev.filter((id) => agentById.get(id)?.project === activeProjectKey),
+    );
+  }, [activeProjectKey, agentById, isGroup, isDm]);
 
   // Chronological order (oldest -> newest) for chatroom feel
   const chronologicalMessages = useMemo(() => {
@@ -737,16 +757,30 @@ export function CollaborationFeed({
     );
   };
 
-  const quickTargetAgent = (agent: Agent) => {
-    if (!isDm) {
-      setTargetType('agent');
-      setSelectedAgents((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+  const addAgentMention = (agent: Agent) => {
+    setBody((prev) => appendMention(prev, agent.name));
+    setMentionedAgentIds((prev) => (prev.includes(agent.id) ? prev : [...prev, agent.id]));
+    setMentionQuery(null);
+    if (!isDm && !isGroup) {
+      setTargetType('team');
+      setSelectedAgents([]);
     }
+    textareaRef.current?.focus();
+  };
+
+  const quickTargetAgent = (agent: Agent) => {
+    if (!isDm) addAgentMention(agent);
     textareaRef.current?.focus();
   };
 
   const handleBodyChange = (val: string) => {
     setBody(val);
+    setMentionedAgentIds((prev) =>
+      prev.filter((id) => {
+        const agent = agentById.get(id);
+        return Boolean(agent && hasMention(val, agent.name));
+      }),
+    );
     // Start at the beginning or after a non-word character, so email-like text
     // does not open the picker while Chinese/punctuation before @ still does.
     const match = val.match(/(^|[^\w@])@([^\s@]*)$/);
@@ -761,11 +795,17 @@ export function CollaborationFeed({
     if (mentionQuery === null) return [];
     const query = mentionQuery.trim();
     const list: { id: string; label: string; sub: string; isTeam?: boolean; agent?: Agent }[] = [];
-    if (!isDm && !isGroup && ('team'.includes(query) || 'all'.includes(query) || query === '')) {
+    if (!isDm && ('team'.includes(query) || 'all'.includes(query) || query === '')) {
       list.push({
         id: '__team__',
         label: '@team',
-        sub: isZh ? '项目广播' : 'Broadcast to project',
+        sub: isGroup
+          ? isZh
+            ? '群内广播'
+            : 'Broadcast to group'
+          : isZh
+            ? '项目广播'
+            : 'Broadcast to project',
         isTeam: true,
       });
     }
@@ -818,16 +858,15 @@ export function CollaborationFeed({
     });
     setBody(nextBody);
     setMentionQuery(null);
-    if (isDm || isGroup) {
-      textareaRef.current?.focus();
-      return;
-    }
-    if (cand.isTeam) {
-      setTargetType('team');
-      setSelectedAgents([]);
-    } else if (cand.agent) {
-      setTargetType('agent');
-      setSelectedAgents((prev) => (prev.includes(cand.agent!.id) ? prev : [...prev, cand.agent!.id]));
+    if (!isDm) {
+      if (cand.agent) {
+        const agentId = cand.agent.id;
+        setMentionedAgentIds((prev) => (prev.includes(agentId) ? prev : [...prev, agentId]));
+      }
+      if (!isGroup) {
+        setTargetType('team');
+        setSelectedAgents([]);
+      }
     }
     textareaRef.current?.focus();
   };
@@ -844,6 +883,28 @@ export function CollaborationFeed({
         ? 'group'
         : targetType;
     const effectiveAgentIds = isDm && dmAgent ? [dmAgent.id] : selectedAgents;
+    const mentionableAgentIds = new Set(
+      (isGroup ? groupMemberAgents : projectAgents).map((agent) => agent.id),
+    );
+    const currentMentionAgentIds = mentionedAgentIds.filter((id) => {
+      const agent = agentById.get(id);
+      return mentionableAgentIds.has(id) && Boolean(agent && hasMention(body, agent.name));
+    });
+    const currentBroadcastMention = hasBroadcastMention(body);
+    const metadata =
+      effectiveTargetType === 'team' || effectiveTargetType === 'group'
+        ? {
+            delivery_policy: currentBroadcastMention
+              ? 'all'
+              : currentMentionAgentIds.length > 0
+                ? 'mentioned'
+                : 'none',
+            mention_agent_ids:
+              currentBroadcastMention || currentMentionAgentIds.length === 0
+                ? []
+                : currentMentionAgentIds,
+          }
+        : undefined;
     setSending(true);
     setError('');
     try {
@@ -856,6 +917,7 @@ export function CollaborationFeed({
         kind,
         title: isDm ? '' : title.trim(),
         body: body.trim(),
+        metadata,
         file_ids: attachedFileIds.length > 0 ? attachedFileIds : undefined,
         parent_id: replyTo?.id || undefined,
         force_approval: forceApproval || undefined,
@@ -868,6 +930,7 @@ export function CollaborationFeed({
       setForceApproval(false);
       setApproverScope('');
       setMentionQuery(null);
+      setMentionedAgentIds([]);
       onRefresh();
       // Sending a targeted message from the chatroom moves the conversation to
       // that member's private channel instead of leaving it invisible here.
@@ -1657,11 +1720,11 @@ export function CollaborationFeed({
                       type="button"
                       onClick={() => {
                         setReplyTo(msg);
-                        if (!isHuman && senderAgent) {
-                          setTargetType('agent');
-                          setSelectedAgents([senderAgent.id]);
+                        if (!isDm && !isHuman && senderAgent) {
+                          addAgentMention(senderAgent);
+                        } else {
+                          textareaRef.current?.focus();
                         }
-                        textareaRef.current?.focus();
                       }}
                       title={isZh ? '回复此消息' : 'Reply'}
                       className="rounded p-1 text-slate-400 hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"

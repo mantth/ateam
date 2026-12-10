@@ -467,6 +467,7 @@ export const api = {
       kind: string;
       title: string;
       body: string;
+      metadata?: Record<string, unknown>;
       file_ids?: string[];
       parent_id?: string;
       force_approval?: boolean;

@@ -473,6 +473,8 @@ func (c *cliClient) cmdSend(args []string) error {
 	body := fs.String("body", "", "Message body (Markdown)")
 	filePath := fs.String("file", "", "Optional local file to upload and attach")
 	parentID := fs.String("parent", "", "Optional parent message ID for reply")
+	deliveryPolicy := fs.String("delivery-policy", "", "Team delivery policy: none|mentioned|all (default: legacy all-member delivery)")
+	mentions := fs.String("mention", "", "Comma-separated agent IDs/names for --delivery-policy mentioned")
 	forceApp := fs.Bool("require-approval", false, "Force approval gate on this message")
 	_ = fs.Parse(args)
 
@@ -495,6 +497,23 @@ func (c *cliClient) cmdSend(args []string) error {
 	}
 	if strings.TrimSpace(*project) != "" {
 		payload["project"] = strings.TrimSpace(*project)
+	}
+	if strings.TrimSpace(*deliveryPolicy) != "" || strings.TrimSpace(*mentions) != "" {
+		metadata := map[string]any{}
+		if strings.TrimSpace(*deliveryPolicy) != "" {
+			metadata["delivery_policy"] = strings.TrimSpace(*deliveryPolicy)
+		}
+		if strings.TrimSpace(*mentions) != "" {
+			parts := strings.Split(*mentions, ",")
+			targets := make([]string, 0, len(parts))
+			for _, part := range parts {
+				if target := strings.TrimSpace(part); target != "" {
+					targets = append(targets, target)
+				}
+			}
+			metadata["mention_agent_ids"] = targets
+		}
+		payload["metadata"] = metadata
 	}
 
 	switch {

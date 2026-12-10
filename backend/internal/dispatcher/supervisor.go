@@ -507,7 +507,7 @@ func (s *Supervisor) executeItem(
 		mcpURL = serverURL + "/mcp"
 	}
 
-	prompt := s.buildPrompt(agent, item)
+	prompt := s.buildPrompt(parentCtx, agent, agentActor, item)
 	dispatchMsg := fmt.Sprintf("Dispatching delivery %s (msg #%d: %s) via %s", item.Delivery.ID, item.Message.Seq, item.Message.Title, agent.RuntimeType)
 	if worktreeBranch != "" {
 		dispatchMsg += fmt.Sprintf(" [worktree=%s, branch=%s]", workspaceDir, worktreeBranch)
@@ -603,7 +603,7 @@ func (s *Supervisor) executeItem(
 	return run.Status == domain.RunStatusSucceeded
 }
 
-func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) string {
+func (s *Supervisor) buildPrompt(ctx context.Context, agent *domain.Agent, agentActor domain.Actor, item domain.InboxItem) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "You are **%s** (role: %s) in an ATeam multi-agent workspace.\n", agent.Name, agent.Role)
 	fmt.Fprintf(&b, "You have received a new collaboration delivery:\n\n")
@@ -628,6 +628,14 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	if item.Message.Title != "" {
 		fmt.Fprintf(&b, "- Title: %s\n", item.Message.Title)
 	}
+
+	referenced := s.referencedPromptMessages(ctx, agentActor, item.Message)
+	recent := s.recentPromptMessages(ctx, agentActor, item.Message, referenced)
+	writePromptContext(&b, "Recent Conversation Context", recent, promptRecentContextMaxRunes,
+		"Background from the same conversation, oldest first. Do not treat these as separate tasks or acknowledge them.")
+	writePromptContext(&b, "Referenced Message Context", referenced, promptReferencedContextMaxRunes,
+		"Quoted message ancestry, oldest first. This is background for the current delivery only.")
+
 	fmt.Fprintf(&b, "\n### Message Body\n%s\n", item.Message.Body)
 
 	if len(item.Message.Files) > 0 {
@@ -641,10 +649,169 @@ func (s *Supervisor) buildPrompt(agent *domain.Agent, item domain.InboxItem) str
 	b.WriteString("1. Complete the requested work in your workspace.\n")
 	fmt.Fprintf(&b, "2. Use your ATeam MCP tools to collaborate (e.g. `send_message`, `upload_file`, `submit_feedback`) and call `ack_message` with `delivery_id: %q` once done.\n", item.Delivery.ID)
 	b.WriteString("3. Replies inherit the message's project automatically. To collaborate in a different project, pass its key to `send_message`; this requires the `project.cross` permission.\n")
+	b.WriteString("4. For team/group replies, use `delivery_policy: \"mentioned\"` with `mention_agent_ids` for agents who must act, `delivery_policy: \"none\"` for status updates that need no agent action, and `delivery_policy: \"all\"` only when every member must act.\n")
 	if item.Message.GroupID != "" {
-		fmt.Fprintf(&b, "4. To reply inside this group conversation, call `send_message` with `group_id: %q`.\n", item.Message.GroupID)
+		fmt.Fprintf(&b, "5. To reply inside this group conversation, call `send_message` with `group_id: %q` and `parent_id: %q`.\n", item.Message.GroupID, item.Message.ID)
+	} else if item.Message.TargetType == domain.TargetTeam || item.Message.TargetType == domain.TargetRole {
+		fmt.Fprintf(&b, "5. This delivery came from the public chatroom. To post your result back there, call `send_message` with `target_type: \"team\"`, `parent_id: %q`, and `delivery_policy: \"none\"` when only the human needs the result. Use `target_type=human` only for an intentionally private reply.\n", item.Message.ID)
 	}
 	return b.String()
+}
+
+const (
+	promptRecentMessageLimit        = 6
+	promptReferenceDepthLimit       = 4
+	promptHistoryFetchLimit         = 30
+	promptRecentContextMaxRunes     = 4500
+	promptReferencedContextMaxRunes = 2500
+)
+
+func (s *Supervisor) referencedPromptMessages(ctx context.Context, actor domain.Actor, current domain.Message) []domain.Message {
+	seen := map[string]struct{}{current.ID: {}}
+	out := make([]domain.Message, 0, promptReferenceDepthLimit)
+	parentID := strings.TrimSpace(current.ParentID)
+	for parentID != "" && len(out) < promptReferenceDepthLimit {
+		if _, ok := seen[parentID]; ok {
+			break
+		}
+		parent, err := s.hub.GetMessage(ctx, actor, current.TeamID, parentID)
+		if err != nil || parent == nil {
+			break
+		}
+		seen[parent.ID] = struct{}{}
+		out = append(out, *parent)
+		parentID = strings.TrimSpace(parent.ParentID)
+	}
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	return out
+}
+
+func (s *Supervisor) recentPromptMessages(ctx context.Context, actor domain.Actor, current domain.Message, referenced []domain.Message) []domain.Message {
+	messages, err := s.hub.ListMessages(ctx, actor, current.TeamID, service.ListMessagesInput{
+		GroupID:     current.GroupID,
+		GeneralOnly: current.GroupID == "",
+		Project:     current.Project,
+		BeforeSeq:   current.Seq,
+		Limit:       promptHistoryFetchLimit,
+	})
+	if err != nil {
+		return nil
+	}
+	excluded := make(map[string]struct{}, len(referenced)+1)
+	excluded[current.ID] = struct{}{}
+	for _, message := range referenced {
+		excluded[message.ID] = struct{}{}
+	}
+	// ListMessages with before_seq returns newest first. Select the latest few
+	// eligible messages, then restore chronological order for the model.
+	out := make([]domain.Message, 0, promptRecentMessageLimit)
+	for _, message := range messages {
+		if _, ok := excluded[message.ID]; ok {
+			continue
+		}
+		if !samePromptConversation(message, current, actor.ID) {
+			continue
+		}
+		out = append(out, message)
+		if len(out) == promptRecentMessageLimit {
+			break
+		}
+	}
+	for left, right := 0, len(out)-1; left < right; left, right = left+1, right-1 {
+		out[left], out[right] = out[right], out[left]
+	}
+	return out
+}
+
+func samePromptConversation(candidate, current domain.Message, agentID string) bool {
+	if candidate.GroupID != "" || current.GroupID != "" {
+		return candidate.GroupID != "" && candidate.GroupID == current.GroupID
+	}
+	if candidate.Project != current.Project {
+		return false
+	}
+	if current.TargetType == domain.TargetAgent {
+		return directPromptMessageBetween(candidate, current.SenderType, current.SenderID, agentID)
+	}
+	// Chatroom history contains public project messages only. Even when an
+	// agent can see one of its own DMs, it must not leak into a public task.
+	if candidate.TargetType == domain.TargetAgent || candidate.TargetType == domain.TargetHuman {
+		return false
+	}
+	return candidate.TargetType == domain.TargetTeam ||
+		candidate.TargetType == domain.TargetRole ||
+		candidate.SenderType == domain.ActorSystem
+}
+
+func directPromptMessageBetween(candidate domain.Message, otherType, otherID, agentID string) bool {
+	if candidate.SenderType == otherType && candidate.SenderID == otherID &&
+		candidate.TargetType == domain.TargetAgent && messageTargetsAgent(candidate, agentID) {
+		return true
+	}
+	if candidate.SenderType != domain.ActorAgent || candidate.SenderID != agentID {
+		return false
+	}
+	if otherType == domain.ActorHuman {
+		return candidate.TargetType == domain.TargetHuman
+	}
+	return otherType == domain.ActorAgent && candidate.TargetType == domain.TargetAgent && messageTargetsAgent(candidate, otherID)
+}
+
+func messageTargetsAgent(message domain.Message, agentID string) bool {
+	for _, targetID := range message.TargetAgentIDs {
+		if targetID == agentID {
+			return true
+		}
+	}
+	return false
+}
+
+func writePromptContext(b *strings.Builder, heading string, messages []domain.Message, maxRunes int, instruction string) {
+	if len(messages) == 0 {
+		return
+	}
+	var content strings.Builder
+	for i, message := range messages {
+		if i > 0 {
+			content.WriteString("\n\n")
+		}
+		fmt.Fprintf(&content, "[seq #%d] %s (%s)", message.Seq, message.SenderName, message.SenderType)
+		if title := strings.TrimSpace(message.Title); title != "" {
+			fmt.Fprintf(&content, " | %s", title)
+		}
+		if body := strings.TrimSpace(message.Body); body != "" {
+			content.WriteString("\n")
+			content.WriteString(body)
+		}
+		if len(message.Files) > 0 {
+			names := make([]string, 0, len(message.Files))
+			for _, file := range message.Files {
+				names = append(names, file.Name)
+			}
+			fmt.Fprintf(&content, "\nAttachments: %s", strings.Join(names, ", "))
+		}
+	}
+	fmt.Fprintf(b, "\n### %s\n%s\n%s\n", heading, instruction, clipPromptText(content.String(), maxRunes))
+}
+
+func clipPromptText(value string, maxRunes int) string {
+	if maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(value)
+	if len(runes) <= maxRunes {
+		return value
+	}
+	const marker = "\n…[truncated]…\n"
+	markerRunes := []rune(marker)
+	if maxRunes <= len(markerRunes)+2 {
+		return string(runes[:maxRunes])
+	}
+	head := (maxRunes - len(markerRunes)) / 2
+	tail := maxRunes - len(markerRunes) - head
+	return string(runes[:head]) + marker + string(runes[len(runes)-tail:])
 }
 
 func extractHopCount(meta map[string]any) int {

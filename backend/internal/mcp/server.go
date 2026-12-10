@@ -59,7 +59,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 		Name:    "ateam-mcp",
 		Version: "1.0.0",
 	}, &sdkmcp.ServerOptions{
-		Instructions: "ATeam Multi-Agent Collaboration Hub. Collaboration is project-scoped: every message belongs to a project, and send_message defaults to your home project. Use list_projects to inspect available projects; collaborating in another project requires the project.cross permission. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply privately to the Human Commander, call send_message with target_type=human (optionally parent_id set to their message); use list_chat_groups and send_message with group_id to participate in group conversations.",
+		Instructions: "ATeam Multi-Agent Collaboration Hub. Collaboration is project-scoped: every message belongs to a project, and send_message defaults to your home project. Use list_projects to inspect available projects; collaborating in another project requires the project.cross permission. Subscribe to ateam://inbox/pending and ateam://approvals/pending (via resources/subscribe or 2026-07-28 subscriptions/listen) for real-time SSE notifications, use poll_inbox to recover offline messages, ack_message after completing each item, and send_message/upload_file/submit_feedback/review_approval to collaborate. Use wake_member to wake a teammate with pending work when they need a nudge. To reply publicly to a chatroom message, call send_message with target_type=team, parent_id set to that message, and delivery_policy=none when no agent needs to act; use target_type=human only for an intentionally private reply to the Human Commander. Use list_chat_groups and send_message with group_id to participate in group conversations. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
 		Capabilities: &sdkmcp.ServerCapabilities{
 			Resources: &sdkmcp.ResourceCapabilities{
 				Subscribe:   true,
@@ -326,28 +326,40 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 
 	// 3. send_message
 	type sendMessageArgs struct {
-		TeamID         string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
-		TargetType     string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, team, group, or human (use human to reply privately to the Human Commander)"`
-		TargetAgentIDs []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
-		TargetRole     string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
-		GroupID        string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership and targets all group members"`
-		Project        string   `json:"project,omitempty" jsonschema:"Project ID, key, or name. Defaults to your home project; collaborating in another project requires the project.cross permission"`
-		Kind           string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
-		Title          string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
-		Body           string   `json:"body" jsonschema:"Markdown collaboration message body"`
-		FileIDs        []string `json:"file_ids,omitempty" jsonschema:"Attached collaboration file IDs returned by upload_file"`
-		ParentID       string   `json:"parent_id,omitempty" jsonschema:"Optional parent message ID for threaded replies"`
-		ForceApproval  bool     `json:"force_approval,omitempty" jsonschema:"Require approval even if recipient approval_mode is auto"`
-		ApproverScope  string   `json:"approver_scope,omitempty" jsonschema:"Optional approval scope override: human_only, human_or_agent, target_self, or any_member. target_self is not allowed for single-recipient private messages."`
+		TeamID          string   `json:"team_id,omitempty" jsonschema:"Optional for agents (defaults to own team)"`
+		TargetType      string   `json:"target_type,omitempty" jsonschema:"Delivery target scope: agent, role, team, group, or human (use human to reply privately to the Human Commander)"`
+		TargetAgentIDs  []string `json:"target_agent_ids,omitempty" jsonschema:"Agent IDs or names within your team when target_type is agent"`
+		TargetRole      string   `json:"target_role,omitempty" jsonschema:"Target role name when target_type is role"`
+		GroupID         string   `json:"group_id,omitempty" jsonschema:"Chat group ID for group conversations; requires membership. Use delivery_policy to control which members receive deliveries"`
+		Project         string   `json:"project,omitempty" jsonschema:"Project ID, key, or name. Defaults to your home project; collaborating in another project requires the project.cross permission"`
+		Kind            string   `json:"kind,omitempty" jsonschema:"Message kind: task, handoff, doc_sync, question, or update"`
+		Title           string   `json:"title,omitempty" jsonschema:"Short summary title for the message"`
+		Body            string   `json:"body" jsonschema:"Markdown collaboration message body"`
+		FileIDs         []string `json:"file_ids,omitempty" jsonschema:"Attached collaboration file IDs returned by upload_file"`
+		ParentID        string   `json:"parent_id,omitempty" jsonschema:"Optional parent message ID for threaded replies"`
+		DeliveryPolicy  string   `json:"delivery_policy,omitempty" jsonschema:"For team/group messages: none shares without creating deliveries, mentioned delivers only to mention_agent_ids, all delivers to every eligible member. Omit for legacy all-member delivery."`
+		MentionAgentIDs []string `json:"mention_agent_ids,omitempty" jsonschema:"Agent IDs or names to deliver to when delivery_policy is mentioned; must be eligible members of the target project or group"`
+		ForceApproval   bool     `json:"force_approval,omitempty" jsonschema:"Require approval even if recipient approval_mode is auto"`
+		ApproverScope   string   `json:"approver_scope,omitempty" jsonschema:"Optional approval scope override: human_only, human_or_agent, target_self, or any_member. target_self is not allowed for single-recipient private messages."`
 	}
 	sdkmcp.AddTool(srv, &sdkmcp.Tool{
 		Name:        "send_message",
-		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, the entire project, or a chat group, optionally attaching uploaded file IDs. Messages default to your home project; use the project field to collaborate elsewhere when you have project.cross. Use target_type=human to reply privately to the Human Commander, or group_id to reply inside a group conversation.",
+		Description: "Send a collaboration message, handoff, or doc sync to specific agents, a role, the entire project, or a chat group, optionally attaching uploaded file IDs. For team/group messages, delivery_policy=none shares without waking agents, mentioned delivers only to mention_agent_ids, and all explicitly broadcasts. Messages default to your home project; use the project field to collaborate elsewhere when you have project.cross. To reply publicly to a chatroom message, use target_type=team with parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander, or group_id to reply inside a group conversation.",
 	}, func(ctx context.Context, _ *sdkmcp.CallToolRequest, in sendMessageArgs) (*sdkmcp.CallToolResult, any, error) {
 		touch(ctx)
 		teamID, err := resolveTeam(in.TeamID)
 		if err != nil {
 			return nil, nil, err
+		}
+		var metadata map[string]any
+		if strings.TrimSpace(in.DeliveryPolicy) != "" || in.MentionAgentIDs != nil {
+			metadata = map[string]any{}
+			if strings.TrimSpace(in.DeliveryPolicy) != "" {
+				metadata["delivery_policy"] = in.DeliveryPolicy
+			}
+			if in.MentionAgentIDs != nil {
+				metadata["mention_agent_ids"] = in.MentionAgentIDs
+			}
 		}
 		msg, err := hub.SendMessage(ctx, actor, teamID, service.SendMessageInput{
 			TargetType:     in.TargetType,
@@ -360,6 +372,7 @@ func NewServerWithWaker(hub *service.Hub, actor domain.Actor, waker AgentWaker, 
 			Body:           in.Body,
 			FileIDs:        in.FileIDs,
 			ParentID:       in.ParentID,
+			Metadata:       metadata,
 			ForceApproval:  in.ForceApproval,
 			ApproverScope:  in.ApproverScope,
 		})

@@ -3,6 +3,7 @@ package dispatcher
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,258 @@ func setupTestSupervisor(t *testing.T) (*service.Hub, *Supervisor, domain.Actor)
 		Role: "commander",
 	}
 	return hub, sup, human
+}
+
+func newPromptAgent(t *testing.T, hub *service.Hub, human domain.Actor, teamID, name string) *domain.Agent {
+	t.Helper()
+	agent, err := hub.CreateAgent(context.Background(), human, teamID, service.CreateAgentInput{
+		Name:         name,
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+		RuntimeType:  domain.RuntimeExternal,
+	})
+	if err != nil {
+		t.Fatalf("create prompt agent %s: %v", name, err)
+	}
+	return agent
+}
+
+func renderPromptForTest(agent *domain.Agent, message *domain.Message, sup *Supervisor) string {
+	actor := domain.Actor{
+		Type:   domain.ActorAgent,
+		ID:     agent.ID,
+		Name:   agent.Name,
+		Role:   agent.Role,
+		TeamID: agent.TeamID,
+		Agent:  agent,
+	}
+	return sup.buildPrompt(context.Background(), agent, actor, domain.InboxItem{
+		Delivery: domain.Delivery{ID: "dlv_prompt_test"},
+		Message:  *message,
+	})
+}
+
+func TestBuildPromptIncludesPublicAndReferencedContext(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Prompt Team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice := newPromptAgent(t, hub, human, team.ID, "alice")
+	bob := newPromptAgent(t, hub, human, team.ID, "bob")
+
+	root, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "ROOT-REFERENCE",
+		Metadata:   map[string]any{"delivery_policy": "none"},
+	})
+	if err != nil {
+		t.Fatalf("send root context: %v", err)
+	}
+	parent, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "PARENT-REFERENCE",
+		ParentID:   root.ID,
+		Metadata:   map[string]any{"delivery_policy": "none"},
+	})
+	if err != nil {
+		t.Fatalf("send parent context: %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "PUBLIC-RECENT-CONTEXT",
+		Metadata:   map[string]any{"delivery_policy": "none"},
+	}); err != nil {
+		t.Fatalf("send recent context: %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{bob.ID},
+		Body:           "BOB-PRIVATE-SECRET",
+	}); err != nil {
+		t.Fatalf("send bob private message: %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType:     domain.TargetAgent,
+		TargetAgentIDs: []string{alice.ID},
+		Body:           "ALICE-DM-NOT-CHATROOM-CONTEXT",
+	}); err != nil {
+		t.Fatalf("send alice private message: %v", err)
+	}
+	task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "@alice CURRENT-TASK",
+		ParentID:   parent.ID,
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{alice.ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("send current task: %v", err)
+	}
+
+	prompt := renderPromptForTest(alice, task, sup)
+	for _, expected := range []string{"ROOT-REFERENCE", "PARENT-REFERENCE", "PUBLIC-RECENT-CONTEXT", "CURRENT-TASK", "Referenced Message Context", "Recent Conversation Context"} {
+		if !strings.Contains(prompt, expected) {
+			t.Fatalf("expected prompt to contain %q, got:\n%s", expected, prompt)
+		}
+	}
+	for _, unexpected := range []string{"BOB-PRIVATE-SECRET", "ALICE-DM-NOT-CHATROOM-CONTEXT"} {
+		if strings.Contains(prompt, unexpected) {
+			t.Fatalf("prompt leaked unrelated private context %q:\n%s", unexpected, prompt)
+		}
+	}
+	if strings.Count(prompt, "ROOT-REFERENCE") != 1 || strings.Count(prompt, "PARENT-REFERENCE") != 1 {
+		t.Fatalf("referenced messages should not be duplicated in recent context:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, `target_type: "team"`) || !strings.Contains(prompt, fmt.Sprintf("parent_id: %q", task.ID)) {
+		t.Fatalf("expected explicit public-chatroom reply routing with the current parent ID:\n%s", prompt)
+	}
+	if !strings.Contains(prompt, "target_type=human` only for an intentionally private reply") {
+		t.Fatalf("expected private human replies to be explicitly discouraged for public results:\n%s", prompt)
+	}
+}
+
+func TestBuildPromptUsesGroupAndDirectConversationBoundaries(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Prompt Boundaries"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice := newPromptAgent(t, hub, human, team.ID, "alice")
+	bob := newPromptAgent(t, hub, human, team.ID, "bob")
+
+	t.Run("group", func(t *testing.T) {
+		group, err := hub.CreateChatGroup(ctx, human, team.ID, service.CreateChatGroupInput{
+			Name:           "Prompt Group",
+			MemberAgentIDs: []string{alice.ID, bob.ID},
+		})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			GroupID:  group.ID,
+			Body:     "GROUP-SHARED-CONTEXT",
+			Metadata: map[string]any{"delivery_policy": "none"},
+		}); err != nil {
+			t.Fatalf("send group context: %v", err)
+		}
+		task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			GroupID: group.ID,
+			Body:    "GROUP-CURRENT-TASK",
+			Metadata: map[string]any{
+				"delivery_policy":   "mentioned",
+				"mention_agent_ids": []string{alice.ID},
+			},
+		})
+		if err != nil {
+			t.Fatalf("send group task: %v", err)
+		}
+		prompt := renderPromptForTest(alice, task, sup)
+		if !strings.Contains(prompt, "GROUP-SHARED-CONTEXT") {
+			t.Fatalf("expected shared group context in prompt:\n%s", prompt)
+		}
+		if !strings.Contains(prompt, fmt.Sprintf("parent_id: %q", task.ID)) {
+			t.Fatalf("expected group reply instructions to retain the current thread:\n%s", prompt)
+		}
+	})
+
+	t.Run("direct", func(t *testing.T) {
+		if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			TargetType: domain.TargetTeam,
+			Body:       "PUBLIC-NOT-DM-CONTEXT",
+			Metadata:   map[string]any{"delivery_policy": "none"},
+		}); err != nil {
+			t.Fatalf("send public message: %v", err)
+		}
+		previous, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			TargetType:     domain.TargetAgent,
+			TargetAgentIDs: []string{alice.ID},
+			Body:           "PREVIOUS-HUMAN-DM-CONTEXT",
+		})
+		if err != nil {
+			t.Fatalf("send previous DM: %v", err)
+		}
+		if _, err := hub.SendMessage(ctx, domain.Actor{Type: domain.ActorAgent, ID: alice.ID, Name: alice.Name, Role: alice.Role, TeamID: alice.TeamID, Agent: alice}, team.ID, service.SendMessageInput{
+			TargetType: domain.TargetHuman,
+			Body:       "PREVIOUS-AGENT-DM-CONTEXT",
+			ParentID:   previous.ID,
+		}); err != nil {
+			t.Fatalf("send agent DM reply: %v", err)
+		}
+		task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			TargetType:     domain.TargetAgent,
+			TargetAgentIDs: []string{alice.ID},
+			Body:           "CURRENT-DM-TASK",
+		})
+		if err != nil {
+			t.Fatalf("send current DM: %v", err)
+		}
+		prompt := renderPromptForTest(alice, task, sup)
+		for _, expected := range []string{"PREVIOUS-HUMAN-DM-CONTEXT", "PREVIOUS-AGENT-DM-CONTEXT", "CURRENT-DM-TASK"} {
+			if !strings.Contains(prompt, expected) {
+				t.Fatalf("expected DM prompt to contain %q:\n%s", expected, prompt)
+			}
+		}
+		if strings.Contains(prompt, "PUBLIC-NOT-DM-CONTEXT") || strings.Contains(prompt, "GROUP-SHARED-CONTEXT") {
+			t.Fatalf("DM prompt included another conversation:\n%s", prompt)
+		}
+		if strings.Contains(prompt, "This delivery came from the public chatroom") {
+			t.Fatalf("DM prompt should not contain public-chatroom reply instructions:\n%s", prompt)
+		}
+	})
+}
+
+func TestBuildPromptRecentContextLimitAndRuneSafeClipping(t *testing.T) {
+	ctx := context.Background()
+	hub, sup, human := setupTestSupervisor(t)
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Prompt Limits"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	alice := newPromptAgent(t, hub, human, team.ID, "alice")
+	for i := 1; i <= 8; i++ {
+		if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			TargetType: domain.TargetTeam,
+			Body:       fmt.Sprintf("CONTEXT-%02d", i),
+			Metadata:   map[string]any{"delivery_policy": "none"},
+		}); err != nil {
+			t.Fatalf("send context %d: %v", i, err)
+		}
+	}
+	task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "CURRENT-LIMIT-TASK",
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{alice.ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("send limit task: %v", err)
+	}
+	prompt := renderPromptForTest(alice, task, sup)
+	for i := 1; i <= 8; i++ {
+		marker := fmt.Sprintf("CONTEXT-%02d", i)
+		contains := strings.Contains(prompt, marker)
+		if i <= 2 && contains {
+			t.Fatalf("expected %s to fall outside the recent-six window:\n%s", marker, prompt)
+		}
+		if i >= 3 && !contains {
+			t.Fatalf("expected %s in the recent-six window:\n%s", marker, prompt)
+		}
+	}
+
+	clipped := clipPromptText(strings.Repeat("界", 300), 101)
+	if got := len([]rune(clipped)); got != 101 {
+		t.Fatalf("expected clipped string to contain 101 runes, got %d", got)
+	}
+	if !strings.Contains(clipped, "[truncated]") || !strings.HasPrefix(clipped, "界") || !strings.HasSuffix(clipped, "界") {
+		t.Fatalf("expected rune-safe clipping with head, tail, and marker, got %q", clipped)
+	}
 }
 
 func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
@@ -117,6 +370,77 @@ func TestSupervisorAutoDispatchAndRunHistory(t *testing.T) {
 	}
 	if !messageSeen {
 		t.Fatalf("expected structured message entry in persisted logs, got: %+v", entries)
+	}
+}
+
+func TestSupervisorDispatchesOnlyMentionedAgents(t *testing.T) {
+	ctx := context.Background()
+	hub, _, human := setupTestSupervisor(t)
+
+	team, err := hub.CreateTeam(ctx, human, service.CreateTeamInput{Name: "Mention Team"})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	newLocalAgent := func(name string) *domain.Agent {
+		t.Helper()
+		agent, err := hub.CreateAgent(ctx, human, team.ID, service.CreateAgentInput{
+			Name:         name,
+			Role:         domain.RoleDeveloper,
+			ApprovalMode: domain.ApprovalModeAuto,
+			RuntimeType:  domain.RuntimeCustomCmd,
+			BinaryPath:   "/bin/sh",
+			ExtraArgs:    []string{"-c", "echo handled:$ATEAM_AGENT_NAME"},
+			AutoDispatch: true,
+		})
+		if err != nil {
+			t.Fatalf("create agent %s: %v", name, err)
+		}
+		return agent
+	}
+	alice := newLocalAgent("alice")
+	bob := newLocalAgent("bob")
+
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "share without waking anyone",
+		Metadata:   map[string]any{"delivery_policy": "none"},
+	}); err != nil {
+		t.Fatalf("send share-only message: %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "@alice please handle this",
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{alice.ID},
+		},
+	}); err != nil {
+		t.Fatalf("send mentioned message: %v", err)
+	}
+
+	deadline := time.Now().Add(5 * time.Second)
+	aliceFinished := false
+	for time.Now().Before(deadline) {
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, alice.ID, "", 10, 0)
+		if err == nil && len(runs) == 1 && runs[0].Status == domain.RunStatusSucceeded {
+			aliceFinished = true
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !aliceFinished {
+		runs, err := hub.ListAgentRuns(ctx, human, team.ID, alice.ID, "", 10, 0)
+		t.Fatalf("expected alice's mentioned delivery to run, got %+v, err=%v", runs, err)
+	}
+	// Give any incorrectly enqueued work for bob a chance to surface before
+	// asserting that neither the share-only nor the mentioned message ran him.
+	time.Sleep(100 * time.Millisecond)
+	runs, err := hub.ListAgentRuns(ctx, human, team.ID, bob.ID, "", 10, 0)
+	if err != nil {
+		t.Fatalf("list bob runs: %v", err)
+	}
+	if len(runs) != 0 {
+		t.Fatalf("bob was not mentioned and should not have run, got %+v", runs)
 	}
 }
 

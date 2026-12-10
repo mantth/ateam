@@ -350,6 +350,54 @@ func TestMCPProtocolFlow(t *testing.T) {
 	if !strings.Contains(textOut, "Hello via Official MCP SDK") {
 		t.Fatalf("expected MCP poll_inbox to contain 'Hello via Official MCP SDK', got %s", textOut)
 	}
+	// Release the strict per-project FIFO head so the subsequent public mention
+	// can be consumed without changing the ordering behavior under test.
+	pending, err := hub.PollInbox(ctx, agentActor(a2), team.ID, "", 0, false, true, 10, true)
+	if err != nil || len(pending) != 1 {
+		t.Fatalf("expected the direct MCP delivery at the FIFO head, got %+v, err=%v", pending, err)
+	}
+	ackRes, err := s2.CallTool(ctx, &sdkmcp.CallToolParams{
+		Name: "ack_message",
+		Arguments: map[string]any{
+			"delivery_id": pending[0].Delivery.ID,
+		},
+	})
+	if err != nil || ackRes.IsError {
+		t.Fatalf("MCP ack of direct message failed: err=%v res=%+v", err, ackRes)
+	}
+
+	// Team delivery policies are exposed as first-class MCP arguments.
+	for _, args := range []map[string]any{
+		{
+			"target_type":     "team",
+			"body":            "SHARE-ONLY-MCP",
+			"delivery_policy": "none",
+		},
+		{
+			"target_type":       "team",
+			"body":              "MENTIONED-MCP",
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{a2.ID},
+		},
+	} {
+		res, err := s1.CallTool(ctx, &sdkmcp.CallToolParams{Name: "send_message", Arguments: args})
+		if err != nil || res.IsError {
+			t.Fatalf("MCP delivery-policy send failed: args=%v err=%v res=%+v", args, err, res)
+		}
+	}
+	pollRes, err = s2.CallTool(ctx, &sdkmcp.CallToolParams{Name: "poll_inbox", Arguments: map[string]any{}})
+	if err != nil || pollRes.IsError {
+		t.Fatalf("MCP poll after delivery policies failed: err=%v res=%+v", err, pollRes)
+	}
+	textOut = ""
+	for _, content := range pollRes.Content {
+		if text, ok := content.(*sdkmcp.TextContent); ok {
+			textOut += text.Text
+		}
+	}
+	if strings.Contains(textOut, "SHARE-ONLY-MCP") || !strings.Contains(textOut, "MENTIONED-MCP") {
+		t.Fatalf("expected only the mentioned MCP message in agent-two inbox, got %s", textOut)
+	}
 }
 
 func TestMessageEditDeleteAndSearch(t *testing.T) {
@@ -1482,6 +1530,166 @@ func TestAgentRunPaginationAndDelete(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(logDir, "run_2.log")); !os.IsNotExist(err) {
 		t.Fatalf("expected run log to be removed, got %v", err)
+	}
+}
+
+func TestChatDeliveryPolicies(t *testing.T) {
+	ctx := context.Background()
+	hub, cleanup := setupTestHub(t, filepath.Join(t.TempDir(), "delivery-policies.db"))
+	defer cleanup()
+
+	team, _ := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{Name: "RoutingTeam"})
+	alice, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "alice", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	bob, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "bob", Role: domain.RoleDeveloper, ApprovalMode: domain.ApprovalModeAuto})
+	reviewer, _ := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{Name: "reviewer", Role: domain.RoleReviewer, ApprovalMode: domain.ApprovalModeAuto})
+
+	// Requests without the new metadata retain the legacy fanout behavior.
+	legacy, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "legacy broadcast",
+	})
+	if err != nil || len(legacy.Deliveries) != 3 {
+		t.Fatalf("expected legacy team delivery to all 3 agents, got %+v, err=%v", legacy, err)
+	}
+
+	// Reviewers can send public updates and mentions without broadcast permission.
+	shared, err := hub.SendMessage(ctx, agentActor(reviewer), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "FYI only",
+		Metadata: map[string]any{
+			"delivery_policy":   "none",
+			"mention_agent_ids": []string{},
+		},
+	})
+	if err != nil {
+		t.Fatalf("send share-only message: %v", err)
+	}
+	if len(shared.Deliveries) != 0 || len(shared.TargetAgentIDs) != 0 {
+		t.Fatalf("expected no deliveries for share-only message, got %+v", shared)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(bob), team.ID, shared.ID); err != nil {
+		t.Fatalf("unmentioned project member should still read shared message: %v", err)
+	}
+	if !hub.CanActorSeeEvent(ctx, agentActor(bob), domain.Event{Type: "message.created", TeamID: team.ID, Payload: shared}) {
+		t.Fatalf("unmentioned project member should still receive the public WebSocket event")
+	}
+	inbox, err := hub.PollInbox(ctx, agentActor(bob), team.ID, "", shared.Seq-1, false, true, 10, true)
+	if err != nil || len(inbox) != 0 {
+		t.Fatalf("share-only message must not enter bob's inbox, got %+v, err=%v", inbox, err)
+	}
+
+	mentioned, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "@alice @bob please review",
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []any{alice.Name, alice.ID, bob.ID},
+		},
+	})
+	if err != nil {
+		t.Fatalf("send mentioned message: %v", err)
+	}
+	if len(mentioned.Deliveries) != 2 || len(mentioned.TargetAgentIDs) != 2 {
+		t.Fatalf("expected deduplicated alice/bob deliveries, got %+v", mentioned)
+	}
+	for _, delivery := range mentioned.Deliveries {
+		if delivery.RecipientAgentID != alice.ID && delivery.RecipientAgentID != bob.ID {
+			t.Fatalf("unexpected mentioned recipient: %+v", delivery)
+		}
+	}
+	inbox, err = hub.PollInbox(ctx, agentActor(reviewer), team.ID, "", mentioned.Seq-1, false, true, 10, true)
+	if err != nil || len(inbox) != 0 {
+		t.Fatalf("unmentioned reviewer must not receive a delivery, got %+v, err=%v", inbox, err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(reviewer), team.ID, mentioned.ID); err != nil {
+		t.Fatalf("unmentioned reviewer should still read the public message: %v", err)
+	}
+
+	if _, err := hub.SendMessage(ctx, agentActor(reviewer), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "reviewer broadcast",
+		Metadata:   map[string]any{"delivery_policy": "all"},
+	}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("explicit all-member delivery should require broadcast permission, got %v", err)
+	}
+	all, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		TargetType: domain.TargetTeam,
+		Body:       "explicit broadcast",
+		Metadata:   map[string]any{"delivery_policy": "all"},
+	})
+	if err != nil || len(all.Deliveries) != 3 {
+		t.Fatalf("expected explicit all-member delivery, got %+v, err=%v", all, err)
+	}
+
+	group, err := hub.CreateChatGroup(ctx, humanActor(), team.ID, service.CreateChatGroupInput{
+		Name:           "Delivery Group",
+		MemberAgentIDs: []string{alice.ID, bob.ID},
+	})
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	groupShared, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		GroupID:  group.ID,
+		Body:     "group FYI",
+		Metadata: map[string]any{"delivery_policy": "none"},
+	})
+	if err != nil || len(groupShared.Deliveries) != 0 {
+		t.Fatalf("expected share-only group message, got %+v, err=%v", groupShared, err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(alice), team.ID, groupShared.ID); err != nil {
+		t.Fatalf("group member should read share-only message: %v", err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(reviewer), team.ID, groupShared.ID); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("non-member should not read share-only group message, got %v", err)
+	}
+	groupMention, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		GroupID: group.ID,
+		Body:    "@bob please handle",
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{bob.ID},
+		},
+	})
+	if err != nil || len(groupMention.Deliveries) != 1 || groupMention.Deliveries[0].RecipientAgentID != bob.ID {
+		t.Fatalf("expected only bob to receive group mention, got %+v, err=%v", groupMention, err)
+	}
+	if _, err := hub.GetMessage(ctx, agentActor(alice), team.ID, groupMention.ID); err != nil {
+		t.Fatalf("unmentioned group member should still read group mention: %v", err)
+	}
+	if _, err := hub.SendMessage(ctx, humanActor(), team.ID, service.SendMessageInput{
+		GroupID: group.ID,
+		Body:    "invalid escalation",
+		Metadata: map[string]any{
+			"delivery_policy":   "mentioned",
+			"mention_agent_ids": []string{reviewer.ID},
+		},
+	}); !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("mention must not expand beyond group membership, got %v", err)
+	}
+
+	for name, input := range map[string]service.SendMessageInput{
+		"unknown policy": {
+			TargetType: domain.TargetTeam,
+			Body:       "bad policy",
+			Metadata:   map[string]any{"delivery_policy": "sometimes"},
+		},
+		"missing mentions": {
+			TargetType: domain.TargetTeam,
+			Body:       "missing mentions",
+			Metadata:   map[string]any{"delivery_policy": "mentioned"},
+		},
+		"direct policy": {
+			TargetType:     domain.TargetAgent,
+			TargetAgentIDs: []string{alice.ID},
+			Body:           "private message",
+			Metadata:       map[string]any{"delivery_policy": "none"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := hub.SendMessage(ctx, humanActor(), team.ID, input); !errors.Is(err, service.ErrBadRequest) {
+				t.Fatalf("expected ErrBadRequest, got %v", err)
+			}
+		})
 	}
 }
 
