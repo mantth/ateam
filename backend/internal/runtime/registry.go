@@ -54,6 +54,20 @@ func (r *Registry) Test(ctx context.Context, runtimeType, binaryOverride string)
 	return a.Detect(ctx, binaryOverride), nil
 }
 
+// EvictAgent discards any cached session or process state for an agent across
+// stateful adapters (for example the persistent ACP process pool). The next run
+// then starts from a clean session.
+func (r *Registry) EvictAgent(agentID string) {
+	if agentID == "" {
+		return
+	}
+	for _, a := range r.adapters {
+		if evictor, ok := a.(interface{ EvictAgent(string) }); ok {
+			evictor.EvictAgent(agentID)
+		}
+	}
+}
+
 // Close shuts down any stateful adapters (such as persistent ACP process pools).
 func (r *Registry) Close() {
 	for _, a := range r.adapters {

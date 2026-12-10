@@ -26,11 +26,18 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
   const [worktreeEnabled, setWorktreeEnabled] = useState(Boolean(agent.worktree_enabled));
   const [extraArgsText, setExtraArgsText] = useState((agent.extra_args || []).join(' '));
   const [maxHops, setMaxHops] = useState(agent.max_hops || 6);
+  const [sessionId, setSessionId] = useState(agent.session_id || '');
 
   const [testResult, setTestResult] = useState<DetectedRuntime | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetNotice, setResetNotice] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    setSessionId(agent.session_id || '');
+  }, [agent.id, agent.session_id]);
 
   const detect = async () => {
     setLoadingDetect(true);
@@ -91,6 +98,27 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
       setError((err as Error).message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleResetSession = async () => {
+    if (resetting) return;
+    setResetting(true);
+    setError('');
+    setResetNotice('');
+    try {
+      await api.updateAgent(team.id, agent.id, { session_id: '' });
+      setSessionId('');
+      setResetNotice(
+        isZh
+          ? '会话已重置，下次对话将创建新会话。'
+          : 'Session reset. A new session will be created on the next turn.',
+      );
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setResetting(false);
     }
   };
 
@@ -208,6 +236,11 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
               type="text"
               value={terminalCommand}
               onChange={(e) => setTerminalCommand(e.target.value)}
+              title={
+                isZh
+                  ? '私聊「终端 CLI」模式手动启动时使用；留空则按运行方式自动生成（ACP/远程 Agent 需填写）。支持 {{workspace}}、{{mcp_url}}、{{mcp_config}} 等占位符和 ATEAM_TOKEN 等环境变量。'
+                  : 'Used when manually starting Terminal CLI in a private chat. Leave empty to derive it from the runtime (ACP/remote agents need this field to enable Terminal mode). Supports {{workspace}}, {{mcp_url}}, {{mcp_config}}, and ATEAM_TOKEN-style env vars.'
+              }
               placeholder={
                 runtimeType === 'acp'
                   ? 'gemini / opencode'
@@ -219,11 +252,6 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
               }
               className="w-full rounded-xl border border-transparent bg-white px-3 py-2 font-mono text-xs text-slate-800 dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
             />
-            <p className="mt-1 text-[10px] leading-relaxed text-slate-400 dark:text-slate-500">
-              {isZh
-                ? '私聊「终端 CLI」模式手动启动时使用；留空则按运行方式自动生成（ACP/远程 Agent 需填写后才会启用终端）。支持 {{workspace}}、{{mcp_url}}、{{mcp_config}} 等占位符，以及 ATEAM_TOKEN 等环境变量。'
-                : 'Used when manually starting Terminal CLI in a private chat. Leave empty to derive it from the runtime (ACP/remote agents need this field to enable Terminal mode). Supports {{workspace}}, {{mcp_url}}, {{mcp_config}}, and ATEAM_TOKEN-style env vars.'}
-            </p>
           </div>
 
           {runtimeType === 'acp' && (
@@ -368,24 +396,35 @@ export function LocalRuntimeModal({ team, agent, onClose, onSaved }: Props) {
                 </label>
               </div>
 
-              {agent.session_id && (
+              {sessionId && (
                 <div className="flex items-center justify-between rounded-xl border border-transparent bg-slate-50 px-3 py-2 text-[11px] dark:border-transparent dark:bg-slate-800/60">
                   <div className="min-w-0 truncate text-slate-600 dark:text-slate-300">
                     {isZh ? '当前复用会话 ID：' : 'Active Session ID: '}
                     <span className="font-mono text-indigo-600 dark:text-indigo-400">
-                      {agent.session_id}
+                      {sessionId}
                     </span>
                   </div>
                   <button
                     type="button"
-                    onClick={async () => {
-                      await api.updateAgent(team.id, agent.id, { session_id: '' });
-                      onSaved();
-                    }}
-                    className="ml-2 shrink-0 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
+                    onClick={handleResetSession}
+                    disabled={resetting}
+                    className="ml-2 shrink-0 rounded-lg border border-transparent bg-white px-2 py-0.5 text-[11px] text-slate-600 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-transparent dark:bg-slate-900 dark:text-slate-300"
                   >
-                    {isZh ? '重置会话' : 'Reset Session'}
+                    {resetting
+                      ? isZh
+                        ? '重置中...'
+                        : 'Resetting...'
+                      : isZh
+                        ? '重置会话'
+                        : 'Reset Session'}
                   </button>
+                </div>
+              )}
+
+              {resetNotice && (
+                <div className="flex items-center gap-2 rounded-xl border border-transparent bg-emerald-50 px-3 py-2 text-[11px] text-emerald-700 dark:border-transparent dark:bg-emerald-950/40 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                  {resetNotice}
                 </div>
               )}
             </>

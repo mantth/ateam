@@ -124,3 +124,15 @@ func TestRegistryDetectAll(t *testing.T) {
 		t.Fatalf("expected 4 registered runtimes (claude_code, codex, acp, custom_cmd), got %d", len(list))
 	}
 }
+
+func TestRegistryEvictAgent(t *testing.T) {
+	reg := NewRegistry()
+	acp := NewACPAdapter()
+	reg.Register(acp)
+
+	acp.sessions["agt_test"] = &acpPooledSession{}
+	reg.EvictAgent("agt_test")
+	if _, ok := acp.sessions["agt_test"]; ok {
+		t.Fatal("expected EvictAgent to remove the cached ACP session")
+	}
+}

@@ -239,6 +239,14 @@ func (s *Server) handleUpdateAgent(c *gin.Context) {
 	if s.terminals != nil {
 		s.terminals.Evict(agent.ID)
 	}
+	// An explicit session_id change (normally a reset to "") must also drop the
+	// cached ACP process; otherwise the next turn would silently reuse the old
+	// conversation even though the database no longer references it.
+	if in.SessionID != nil && s.supervisor != nil {
+		if reg := s.supervisor.Registry(); reg != nil {
+			reg.EvictAgent(agent.ID)
+		}
+	}
 	c.JSON(http.StatusOK, agent)
 }
 

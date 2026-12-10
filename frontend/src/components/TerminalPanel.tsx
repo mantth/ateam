@@ -337,7 +337,6 @@ export function TerminalPanel({
 
   const status = shell ? shellStatus : selected ? statuses[selected.id] : undefined;
   const running = Boolean(status?.running);
-  const startHint = shell ? t('terminalShellStartHint') : t('terminalStartHint');
 
   const send = (msg: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -519,9 +518,6 @@ export function TerminalPanel({
                 </span>
               )}
             </div>
-            <div className="mt-0.5 truncate text-[11px] text-slate-400 dark:text-slate-500">
-              {running ? t('terminalReuseHint') : startHint}
-            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -627,11 +623,11 @@ export function TerminalPanel({
           {connState === 'open' && !running && (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-white/85 px-6 text-center backdrop-blur-[1px] dark:bg-slate-950/85">
               <SquareTerminal className="h-8 w-8 text-slate-300 dark:text-slate-600" />
-              <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
-                {status?.exited_at
-                  ? t('terminalExitedCode', { code: status.exit_code ?? -1 })
-                  : startHint}
-              </p>
+              {status?.exited_at && (
+                <p className="max-w-md text-xs text-slate-500 dark:text-slate-400">
+                  {t('terminalExitedCode', { code: status.exit_code ?? -1 })}
+                </p>
+              )}
               {status?.error && (
                 <p className="max-w-md text-[11px] text-rose-500 dark:text-rose-400">{status.error}</p>
               )}
@@ -647,17 +643,16 @@ export function TerminalPanel({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[10px] text-slate-400 dark:text-slate-500">
-          {!compact && <span>{t('terminalReuseHint')}</span>}
-          {status?.command && (
+        {status?.command && (
+          <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-[10px] text-slate-400 dark:text-slate-500">
             <span
               className={`truncate font-mono ${compact ? 'w-full' : 'max-w-[60%]'}`}
               title={status.command}
             >
               {status.command}
             </span>
-          )}
-        </div>
+          </div>
+        )}
       </section>
     </div>
   );
