@@ -1381,7 +1381,7 @@ export default function App() {
                               (project.message_count ?? 0) === 0;
                             return (
                               <div key={project.id}>
-                                <div className="flex items-center gap-0.5">
+                                <div className={`${projectNavItemClass(projectActive)} gap-0.5`}>
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1392,7 +1392,7 @@ export default function App() {
                                       }
                                     }}
                                     title={project.key}
-                                    className={`${projectNavItemClass(projectActive)} min-w-0 flex-1`}
+                                    className="flex min-w-0 flex-1 items-center justify-between gap-2 py-0 text-left"
                                   >
                                     <span className="flex min-w-0 items-center gap-2">
                                       <FolderKanban className="h-3.5 w-3.5 shrink-0" />
