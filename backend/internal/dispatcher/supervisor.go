@@ -678,6 +678,10 @@ func (s *Supervisor) referencedPromptMessages(ctx context.Context, actor domain.
 		if err != nil || parent == nil {
 			break
 		}
+		if !samePromptConversation(*parent, current, actor.ID) {
+			// Quoted ancestry must stay in the delivery's own chat source.
+			break
+		}
 		seen[parent.ID] = struct{}{}
 		out = append(out, *parent)
 		parentID = strings.TrimSpace(parent.ParentID)
@@ -727,7 +731,9 @@ func (s *Supervisor) recentPromptMessages(ctx context.Context, actor domain.Acto
 
 func samePromptConversation(candidate, current domain.Message, agentID string) bool {
 	if candidate.GroupID != "" || current.GroupID != "" {
-		return candidate.GroupID != "" && candidate.GroupID == current.GroupID
+		return candidate.GroupID != "" &&
+			candidate.GroupID == current.GroupID &&
+			candidate.Project == current.Project
 	}
 	if candidate.Project != current.Project {
 		return false

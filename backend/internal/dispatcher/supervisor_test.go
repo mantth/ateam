@@ -183,9 +183,18 @@ func TestBuildPromptUsesGroupAndDirectConversationBoundaries(t *testing.T) {
 		}); err != nil {
 			t.Fatalf("send group context: %v", err)
 		}
+		chatroomParent, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			TargetType: domain.TargetTeam,
+			Body:       "CHATROOM-PARENT-NOT-IN-GROUP",
+			Metadata:   map[string]any{"delivery_policy": "none"},
+		})
+		if err != nil {
+			t.Fatalf("send cross-source parent: %v", err)
+		}
 		task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
-			GroupID: group.ID,
-			Body:    "GROUP-CURRENT-TASK",
+			GroupID:  group.ID,
+			ParentID: chatroomParent.ID,
+			Body:     "GROUP-CURRENT-TASK",
 			Metadata: map[string]any{
 				"delivery_policy":   "mentioned",
 				"mention_agent_ids": []string{alice.ID},
@@ -198,8 +207,53 @@ func TestBuildPromptUsesGroupAndDirectConversationBoundaries(t *testing.T) {
 		if !strings.Contains(prompt, "GROUP-SHARED-CONTEXT") {
 			t.Fatalf("expected shared group context in prompt:\n%s", prompt)
 		}
+		if strings.Contains(prompt, "CHATROOM-PARENT-NOT-IN-GROUP") {
+			t.Fatalf("group prompt included referenced context from another conversation:\n%s", prompt)
+		}
 		if !strings.Contains(prompt, fmt.Sprintf("parent_id: %q", task.ID)) {
 			t.Fatalf("expected group reply instructions to retain the current thread:\n%s", prompt)
+		}
+	})
+
+	t.Run("group project", func(t *testing.T) {
+		group, err := hub.CreateChatGroup(ctx, human, team.ID, service.CreateChatGroupInput{
+			Name:           "Prompt Project Group",
+			MemberAgentIDs: []string{alice.ID, bob.ID},
+		})
+		if err != nil {
+			t.Fatalf("create group: %v", err)
+		}
+		if _, err := hub.CreateProject(ctx, human, team.ID, service.CreateProjectInput{
+			Name: "Other Project",
+			Key:  "other",
+		}); err != nil {
+			t.Fatalf("create other project: %v", err)
+		}
+		parent, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			GroupID:  group.ID,
+			Project:  "other",
+			Body:     "GROUP-OTHER-PROJECT-PARENT",
+			Metadata: map[string]any{"delivery_policy": "none"},
+		})
+		if err != nil {
+			t.Fatalf("send other-project group context: %v", err)
+		}
+		task, err := hub.SendMessage(ctx, human, team.ID, service.SendMessageInput{
+			GroupID:  group.ID,
+			Project:  "default",
+			ParentID: parent.ID,
+			Body:     "GROUP-DEFAULT-PROJECT-TASK",
+			Metadata: map[string]any{
+				"delivery_policy":   "mentioned",
+				"mention_agent_ids": []string{alice.ID},
+			},
+		})
+		if err != nil {
+			t.Fatalf("send group task: %v", err)
+		}
+		prompt := renderPromptForTest(alice, task, sup)
+		if strings.Contains(prompt, "GROUP-OTHER-PROJECT-PARENT") {
+			t.Fatalf("group prompt included context from another project:\n%s", prompt)
 		}
 	})
 
