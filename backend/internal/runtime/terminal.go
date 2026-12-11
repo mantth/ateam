@@ -289,25 +289,30 @@ func (m *TerminalManager) Start(agent domain.Agent, cols, rows int) (TerminalSta
 	return status, nil
 }
 
-func shellTerminalAgent(sessionID, teamID, workDir string) domain.Agent {
+func shellTerminalAgent(sessionID, teamID, workDir, shellID string) domain.Agent {
 	return domain.Agent{
 		ID:              sessionID,
 		TeamID:          teamID,
 		Name:            "local-terminal",
-		RuntimeType:     domain.RuntimeExternal,
-		TerminalCommand: defaultTerminalShell(),
+		RuntimeType:     runtimeTerminalShell,
+		TerminalCommand: shellID,
 		WorkingDir:      strings.TrimSpace(workDir),
 	}
 }
 
 // StartShell launches a plain local shell for the generic terminal panel.
 // It deliberately ignores every agent runtime/terminal-command setting.
-func (m *TerminalManager) StartShell(sessionID, teamID, workDir string, cols, rows int) (TerminalStatus, error) {
-	return m.Start(shellTerminalAgent(sessionID, teamID, workDir), cols, rows)
+func (m *TerminalManager) StartShell(sessionID, teamID, workDir, shellID string, cols, rows int) (TerminalStatus, error) {
+	shell, err := ResolveTerminalShell(shellID)
+	if err != nil {
+		return TerminalStatus{AgentID: sessionID}, err
+	}
+	m.evictTeamShellSessions(teamID, sessionID)
+	return m.Start(shellTerminalAgent(sessionID, teamID, workDir, shell.ID), cols, rows)
 }
 
 // RestartShell restarts the generic local shell session.
-func (m *TerminalManager) RestartShell(sessionID, teamID, workDir string, cols, rows int) (TerminalStatus, error) {
+func (m *TerminalManager) RestartShell(sessionID, teamID, workDir, shellID string, cols, rows int) (TerminalStatus, error) {
 	if st := m.existingState(sessionID); st != nil {
 		st.mu.Lock()
 		sess := st.session
@@ -320,7 +325,28 @@ func (m *TerminalManager) RestartShell(sessionID, teamID, workDir string, cols, 
 			}
 		}
 	}
-	return m.StartShell(sessionID, teamID, workDir, cols, rows)
+	return m.StartShell(sessionID, teamID, workDir, shellID, cols, rows)
+}
+
+// evictTeamShellSessions stops other generic-shell sessions for the same team
+// so switching shells does not leave orphaned processes behind.
+func (m *TerminalManager) evictTeamShellSessions(teamID, keep string) {
+	prefix := "shell:" + teamID + ":"
+	legacy := "shell:" + teamID
+	m.mu.Lock()
+	ids := make([]string, 0, 2)
+	for id := range m.agents {
+		if id == keep {
+			continue
+		}
+		if id == legacy || strings.HasPrefix(id, prefix) {
+			ids = append(ids, id)
+		}
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Evict(id)
+	}
 }
 
 // Restart stops the current terminal process and starts a fresh one.
@@ -613,6 +639,14 @@ func (m *TerminalManager) terminalCommand(agent domain.Agent) (string, []string,
 		}
 	}
 	req.WorkspaceDir = workDir
+
+	if agent.RuntimeType == runtimeTerminalShell {
+		shell, err := ResolveTerminalShell(agent.TerminalCommand)
+		if err != nil {
+			return "", nil, nil, "", nil, err
+		}
+		return shell.Path, shell.Args, buildBaseEnv(req, ""), workDir, nil, nil
+	}
 
 	if custom := strings.TrimSpace(agent.TerminalCommand); custom != "" {
 		mcpPath := ""

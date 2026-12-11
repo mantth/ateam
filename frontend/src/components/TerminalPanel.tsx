@@ -22,6 +22,7 @@ import type {
   AgentTerminalStatus,
   Team,
   TerminalServerEvent,
+  TerminalShell,
 } from '../types';
 import { usePreferences } from '../contexts/AppPreferencesContext';
 import { PopupSelect } from './PopupSelect';
@@ -41,6 +42,7 @@ interface Props {
 }
 
 const TERMINAL_RUNTIMES = new Set(['claude_code', 'codex', 'custom_cmd']);
+const TERMINAL_SHELL_STORAGE_KEY = 'ateam.terminalShellId';
 
 export function isTerminalAgent(agent: Agent): boolean {
   return (
@@ -141,6 +143,15 @@ export function TerminalPanel({
 
   const [statuses, setStatuses] = useState<Record<string, AgentTerminalStatus>>({});
   const [shellStatus, setShellStatus] = useState<AgentTerminalStatus | undefined>(undefined);
+  const [shells, setShells] = useState<TerminalShell[]>([]);
+  const [shellId, setShellId] = useState(() => {
+    try {
+      return localStorage.getItem(TERMINAL_SHELL_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [shellsLoading, setShellsLoading] = useState(shell);
   const [connState, setConnState] = useState<'connecting' | 'open' | 'closed'>('connecting');
   const [error, setError] = useState('');
   const [connectNonce, setConnectNonce] = useState(0);
@@ -180,6 +191,48 @@ export function TerminalPanel({
     }, 10000);
     return () => window.clearInterval(timer);
   }, [refreshStatuses, shell]);
+
+  useEffect(() => {
+    if (!shell) {
+      setShellsLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setShellsLoading(true);
+    api
+      .listTerminalShells()
+      .then((info) => {
+        if (cancelled) return;
+        const available = (info.shells || []).filter((item) => item.available);
+        setShells(available);
+        setShellId((prev) => {
+          if (prev && available.some((item) => item.id === prev)) return prev;
+          return info.default_id || available[0]?.id || '';
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setShells([]);
+          setShellId('');
+          setError((err as Error).message);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setShellsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shell]);
+
+  useEffect(() => {
+    if (!shell || !shellId) return;
+    try {
+      localStorage.setItem(TERMINAL_SHELL_STORAGE_KEY, shellId);
+    } catch {
+      // storage may be unavailable
+    }
+  }, [shell, shellId]);
 
   // Create the xterm instance once.
   useEffect(() => {
@@ -256,10 +309,12 @@ export function TerminalPanel({
   const selectedId = selected?.id;
   useEffect(() => {
     if (!shell && !selectedId) return;
+    if (shell && shellsLoading) return;
     const term = termRef.current;
     term?.reset();
     setConnState('connecting');
     setError('');
+    if (shell) setShellStatus(undefined);
 
     const handleEvent = (ev: TerminalServerEvent) => {
       if (ev.type === 'state' && ev.status) {
@@ -300,7 +355,7 @@ export function TerminalPanel({
     };
 
     const ws = shell
-      ? createTeamTerminalWebSocket(team.id, handleEvent)
+      ? createTeamTerminalWebSocket(team.id, shellId, handleEvent)
       : createAgentTerminalWebSocket(team.id, selectedId!, handleEvent);
     wsRef.current = ws;
     ws.onopen = () => {
@@ -334,7 +389,7 @@ export function TerminalPanel({
       }
       ws.close();
     };
-  }, [team.id, selectedId, isZh, refreshStatuses, connectNonce, shell]);
+  }, [team.id, selectedId, isZh, refreshStatuses, connectNonce, shell, shellId, shellsLoading]);
 
   const status = shell ? shellStatus : selected ? statuses[selected.id] : undefined;
   const running = Boolean(status?.running);
@@ -477,9 +532,24 @@ export function TerminalPanel({
             <div className="flex items-center gap-2">
               <SquareTerminal className="h-4 w-4 shrink-0 text-slate-400" />
               {shell ? (
-                <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  {t('terminalShellTitle')}
-                </span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                    {t('terminalShellTitle')}
+                  </span>
+                  {shells.length > 1 && (
+                    <PopupSelect
+                      value={shellId}
+                      options={shells.map((item) => ({
+                        value: item.id,
+                        label: item.label,
+                      }))}
+                      onChange={setShellId}
+                      ariaLabel={t('terminalShellSelect')}
+                      title={t('terminalShellSelect')}
+                      className="max-w-[9rem] rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                    />
+                  )}
+                </div>
               ) : compact && !hideAgentSelector ? (
                 <PopupSelect
                   value={selected?.id || ''}

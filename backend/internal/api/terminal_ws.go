@@ -21,6 +21,15 @@ type terminalWSMessage struct {
 	Error    string                  `json:"error,omitempty"`
 }
 
+// handleListTerminalShells probes the interactive shells installed on the host.
+func (s *Server) handleListTerminalShells(c *gin.Context) {
+	if !actorFromGin(c).IsHuman() {
+		c.JSON(http.StatusForbidden, gin.H{"error": "terminal access is restricted to the Human Commander"})
+		return
+	}
+	c.JSON(http.StatusOK, runtime.ListTerminalShells())
+}
+
 // handleListAgentTerminals returns PTY status for every CLI agent in the team.
 func (s *Server) handleListAgentTerminals(c *gin.Context) {
 	actor := actorFromGin(c)
@@ -111,12 +120,17 @@ func (s *Server) handleTeamTerminalWS(c *gin.Context) {
 		writeServiceError(c, err)
 		return
 	}
-	sessionID := "shell:" + teamID
+	shell, err := runtime.ResolveTerminalShell(c.Query("shell"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	sessionID := "shell:" + teamID + ":" + shell.ID
 	start := func(cols, rows int) (runtime.TerminalStatus, error) {
-		return s.terminals.StartShell(sessionID, teamID, "", cols, rows)
+		return s.terminals.StartShell(sessionID, teamID, "", shell.ID, cols, rows)
 	}
 	restart := func(cols, rows int) (runtime.TerminalStatus, error) {
-		return s.terminals.RestartShell(sessionID, teamID, "", cols, rows)
+		return s.terminals.RestartShell(sessionID, teamID, "", shell.ID, cols, rows)
 	}
 	s.serveTerminalWS(c, sessionID, start, restart)
 }

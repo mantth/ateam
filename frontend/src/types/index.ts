@@ -149,6 +149,21 @@ export interface AgentTerminalStatus {
   error?: string;
 }
 
+export interface TerminalShell {
+  id: string;
+  label: string;
+  path?: string;
+  args?: string[];
+  available: boolean;
+  default: boolean;
+}
+
+export interface TerminalShellsInfo {
+  platform: string;
+  default_id: string;
+  shells: TerminalShell[];
+}
+
 export interface TerminalServerEvent {
   type: 'state' | 'output' | 'history' | 'exit' | 'error';
   data?: string;

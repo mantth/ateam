@@ -95,6 +95,7 @@ func (s *Server) registerRoutes() {
 
 		// Local runtime discovery, IDE config sync & testing
 		v1.GET("/local/runtimes", s.handleListLocalRuntimes)
+		v1.GET("/local/terminal-shells", s.handleListTerminalShells)
 		v1.POST("/local/runtimes/test", s.handleTestLocalRuntime)
 		v1.GET("/local/ide-clients", s.handleListIDEClients)
 		v1.POST("/local/ide-config/sync", s.handleSyncIDEConfig)

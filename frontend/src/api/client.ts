@@ -20,6 +20,7 @@ import type {
   Team,
   TeamRole,
   TerminalServerEvent,
+  TerminalShellsInfo,
   WorktreeStatus,
 } from '../types';
 
@@ -236,6 +237,7 @@ export const api = {
 
   listLocalRuntimes: () =>
     request<{ runtimes: DetectedRuntime[] }>('/api/v1/local/runtimes').then((r) => r.runtimes || []),
+  listTerminalShells: () => request<TerminalShellsInfo>('/api/v1/local/terminal-shells'),
   testLocalRuntime: (payload: { runtime_type: RuntimeType; binary_path?: string }) =>
     request<{ runtime: DetectedRuntime }>('/api/v1/local/runtimes/test', {
       method: 'POST',
@@ -605,9 +607,11 @@ export function createAgentTerminalWebSocket(
 
 export function createTeamTerminalWebSocket(
   teamId: string,
+  shellId: string,
   onEvent: (ev: TerminalServerEvent) => void,
 ) {
   const token = encodeURIComponent(getStoredToken());
-  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/terminal?token=${token}`;
+  const shell = shellId ? `&shell=${encodeURIComponent(shellId)}` : '';
+  const url = `${getWebSocketBase()}/api/v1/teams/${encodeURIComponent(teamId)}/terminal?token=${token}${shell}`;
   return createTerminalSocket(url, onEvent);
 }
