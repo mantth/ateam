@@ -280,6 +280,11 @@ export const api = {
   listTeams: () => request<{ teams: Team[] }>('/api/v1/teams').then((r) => r.teams || []),
   createTeam: (payload: { name: string; slug?: string; description?: string }) =>
     request<Team>('/api/v1/teams', { method: 'POST', body: JSON.stringify(payload) }),
+  updateTeam: (teamId: string, payload: Partial<{ name: string; description: string }>) =>
+    request<Team>(`/api/v1/teams/${teamId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
   deleteTeam: (teamId: string) =>
     request<void>(`/api/v1/teams/${teamId}`, { method: 'DELETE' }),
 

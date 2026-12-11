@@ -98,6 +98,20 @@ func (s *Server) handleGetTeam(c *gin.Context) {
 	c.JSON(http.StatusOK, team)
 }
 
+func (s *Server) handleUpdateTeam(c *gin.Context) {
+	var in service.UpdateTeamInput
+	if err := c.ShouldBindJSON(&in); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid json body"})
+		return
+	}
+	team, err := s.hub.UpdateTeam(c.Request.Context(), actorFromGin(c), c.Param("teamID"), in)
+	if err != nil {
+		writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, team)
+}
+
 func (s *Server) handleDeleteTeam(c *gin.Context) {
 	if err := s.hub.DeleteTeam(c.Request.Context(), actorFromGin(c), c.Param("teamID")); err != nil {
 		writeServiceError(c, err)

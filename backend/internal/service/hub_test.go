@@ -109,6 +109,57 @@ func TestTeamIsolationAndRBAC(t *testing.T) {
 	}
 }
 
+func TestUpdateTeam(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "ateam.db")
+	hub, cleanup := setupTestHub(t, dbPath)
+	defer cleanup()
+
+	team, err := hub.CreateTeam(ctx, humanActor(), service.CreateTeamInput{
+		Name:        "Original Team",
+		Description: "original description",
+	})
+	if err != nil {
+		t.Fatalf("create team: %v", err)
+	}
+	agent, err := hub.CreateAgent(ctx, humanActor(), team.ID, service.CreateAgentInput{
+		Name:         "member",
+		Role:         domain.RoleDeveloper,
+		ApprovalMode: domain.ApprovalModeAuto,
+	})
+	if err != nil {
+		t.Fatalf("create agent: %v", err)
+	}
+
+	newName := "Renamed Team"
+	newDescription := "updated description"
+	updated, err := hub.UpdateTeam(ctx, humanActor(), team.ID, service.UpdateTeamInput{
+		Name:        &newName,
+		Description: &newDescription,
+	})
+	if err != nil {
+		t.Fatalf("update team: %v", err)
+	}
+	if updated.Name != newName || updated.Description != newDescription {
+		t.Fatalf("unexpected updated team: %+v", updated)
+	}
+	reloaded, err := hub.GetTeam(ctx, humanActor(), team.ID)
+	if err != nil {
+		t.Fatalf("get team after update: %v", err)
+	}
+	if reloaded.Name != newName || reloaded.Description != newDescription {
+		t.Fatalf("team was not persisted: %+v", reloaded)
+	}
+
+	if _, err := hub.UpdateTeam(ctx, agentActor(agent), team.ID, service.UpdateTeamInput{Name: &newName}); !errors.Is(err, service.ErrForbidden) {
+		t.Fatalf("expected ErrForbidden for agent update, got %v", err)
+	}
+	empty := "  "
+	if _, err := hub.UpdateTeam(ctx, humanActor(), team.ID, service.UpdateTeamInput{Name: &empty}); !errors.Is(err, service.ErrBadRequest) {
+		t.Fatalf("expected ErrBadRequest for empty name, got %v", err)
+	}
+}
+
 func TestApprovalFlowAndBidirectionalFeedback(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "ateam.db")

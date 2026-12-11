@@ -105,6 +105,7 @@ func (s *Server) registerRoutes() {
 		v1.GET("/teams", s.handleListTeams)
 		v1.POST("/teams", s.handleCreateTeam)
 		v1.GET("/teams/:teamID", s.handleGetTeam)
+		v1.PATCH("/teams/:teamID", s.handleUpdateTeam)
 		v1.DELETE("/teams/:teamID", s.handleDeleteTeam)
 
 		// Team Custom Roles

@@ -121,6 +121,37 @@ func (h *Hub) GetTeam(ctx context.Context, actor domain.Actor, teamID string) (*
 	return t, nil
 }
 
+type UpdateTeamInput struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+}
+
+func (h *Hub) UpdateTeam(ctx context.Context, actor domain.Actor, teamID string, in UpdateTeamInput) (*domain.Team, error) {
+	if !actor.IsHuman() {
+		return nil, fmt.Errorf("%w: only human commander can update teams", ErrForbidden)
+	}
+	team, err := h.store.GetTeam(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	if in.Name != nil {
+		name := strings.TrimSpace(*in.Name)
+		if name == "" {
+			return nil, fmt.Errorf("%w: team name cannot be empty", ErrBadRequest)
+		}
+		team.Name = name
+	}
+	if in.Description != nil {
+		team.Description = strings.TrimSpace(*in.Description)
+	}
+	team.UpdatedAt = time.Now().UTC()
+	if err := h.store.UpdateTeam(ctx, team); err != nil {
+		return nil, err
+	}
+	h.broker.Publish(domain.Event{Type: "team.updated", TeamID: team.ID, Payload: team})
+	return team, nil
+}
+
 func (h *Hub) DeleteTeam(ctx context.Context, actor domain.Actor, teamID string) error {
 	if !actor.IsHuman() {
 		return fmt.Errorf("%w: only human commander can delete teams", ErrForbidden)

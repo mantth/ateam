@@ -23,6 +23,9 @@ import {
   Moon,
   Languages,
   Menu,
+  MoreHorizontal,
+  Pencil,
+  Trash2,
   Terminal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -42,6 +45,7 @@ import {
 } from './api/client';
 import type { Agent, AgentRun, Approval, ArtifactFile, ChatGroup, HealthInfo, Message, Project, RunLogChunk, Team, TeamRole } from './types';
 import { usePreferences } from './contexts/AppPreferencesContext';
+import { useConfirm } from './contexts/ConfirmContext';
 import { CollaborationFeed } from './components/CollaborationFeed';
 import { EntityAvatar } from './components/EntityAvatar';
 import { ApprovalQueue } from './components/ApprovalQueue';
@@ -53,6 +57,7 @@ import { SettingsPanel } from './components/SettingsPanel';
 import { ChatGroupModal } from './components/ChatGroupModal';
 import { ProjectModal } from './components/ProjectModal';
 import { ProjectsPanel } from './components/ProjectsPanel';
+import { TeamModal } from './components/TeamModal';
 import { PopupSelect } from './components/PopupSelect';
 import { RightSidebar } from './sidebar/RightSidebar';
 import { defaultSidebarPanelId } from './sidebar/registry';
@@ -122,6 +127,7 @@ export default function App() {
     setSidebarPanelEnabled,
     t,
   } = usePreferences();
+  const confirmDialog = useConfirm();
 
   const [teams, setTeams] = useState<Team[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>('');
@@ -194,10 +200,13 @@ export default function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Create team modal
-  const [showCreateTeam, setShowCreateTeam] = useState(false);
-  const [newTeamName, setNewTeamName] = useState('');
-  const [newTeamDesc, setNewTeamDesc] = useState('');
+  // Team / project modal state
+  const [teamModalOpen, setTeamModalOpen] = useState(false);
+  const [editingTeam, setEditingTeam] = useState<Team | null>(null);
+  const [navActionMenu, setNavActionMenu] = useState<{
+    type: 'team' | 'project';
+    id: string;
+  } | null>(null);
 
   // Token config modal
   const [showTokenModal, setShowTokenModal] = useState(false);
@@ -354,12 +363,31 @@ export default function App() {
   }, [quickTeamSwitcherOpen]);
 
   useEffect(() => {
+    if (!navActionMenu) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const target = event.target;
+      if (target instanceof Element && target.closest('[data-nav-menu]')) return;
+      setNavActionMenu(null);
+    };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setNavActionMenu(null);
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [navActionMenu]);
+
+  useEffect(() => {
     if (selectedTeamId) {
       setExpandedTeamId(selectedTeamId);
     }
   }, [selectedTeamId]);
 
   const selectTeam = (teamId: string) => {
+    setNavActionMenu(null);
     if (selectedTeamId === teamId) {
       setExpandedTeamId(teamId);
       setFeedExpanded(true);
@@ -412,6 +440,7 @@ export default function App() {
     project: Project,
     opts: { openFeed?: boolean; preserveChannel?: boolean } = {},
   ) => {
+    setNavActionMenu(null);
     setActiveProjectKey(project.key);
     try {
       localStorage.setItem(`ateam.activeProject.${project.team_id}`, project.key);
@@ -710,19 +739,49 @@ export default function App() {
     void loadChannelMessages(selectedTeamId, activeGroupId, true);
   }, [selectedTeamId, activeGroupId, loadChannelMessages]);
 
-  const handleCreateTeam = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newTeamName.trim()) return;
+  const handleTeamSaved = (team: Team) => {
+    const wasEditing = Boolean(editingTeam);
+    setTeams((prev) => {
+      const exists = prev.some((tm) => tm.id === team.id);
+      if (!exists) return [...prev, team];
+      return prev.map((tm) =>
+        tm.id === team.id
+          ? { ...team, agent_count: tm.agent_count, pending_approvals: tm.pending_approvals }
+          : tm,
+      );
+    });
+    setTeamModalOpen(false);
+    setEditingTeam(null);
+    if (!wasEditing) {
+      selectTeam(team.id);
+    }
+    void loadTeams();
+  };
+
+  const handleTeamDeleted = async (team: Team) => {
+    const confirmed = await confirmDialog({
+      title: t('teamDelete'),
+      description: t('teamDeleteConfirm', { name: team.name }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
     try {
-      const created = await api.createTeam({
-        name: newTeamName.trim(),
-        description: newTeamDesc.trim(),
-      });
-      setNewTeamName('');
-      setNewTeamDesc('');
-      setShowCreateTeam(false);
+      await api.deleteTeam(team.id);
+      setTeams((prev) => prev.filter((tm) => tm.id !== team.id));
+      setTeamModalOpen(false);
+      setEditingTeam(null);
+      if (expandedTeamId === team.id) {
+        setExpandedTeamId(null);
+      }
+      if (selectedTeamId === team.id) {
+        setSelectedTeamId('');
+        setDmAgentId(null);
+        setActiveGroupId(null);
+        setActiveProjectKey('');
+        setSidebarParams(null);
+      }
       await loadTeams();
-      selectTeam(created.id);
     } catch (err) {
       setError((err as Error).message);
     }
@@ -822,6 +881,35 @@ export default function App() {
     if (event.currentTarget.hasPointerCapture(event.pointerId)) {
       event.currentTarget.releasePointerCapture(event.pointerId);
     }
+  };
+
+  const confirmDeleteProject = async (project: Project) => {
+    const confirmed = await confirmDialog({
+      title: t('projectDelete'),
+      description: t('projectDeleteConfirm', { name: project.name }),
+      confirmLabel: t('dialogDelete'),
+      tone: 'danger',
+    });
+    if (!confirmed) return;
+    await handleProjectDeleted(project);
+  };
+
+  const openTeamEditor = (team: Team) => {
+    setNavActionMenu(null);
+    setEditingTeam(team);
+    setTeamModalOpen(true);
+  };
+
+  const openTeamCreator = () => {
+    setNavActionMenu(null);
+    setEditingTeam(null);
+    setTeamModalOpen(true);
+  };
+
+  const openProjectEditor = (project: Project) => {
+    setNavActionMenu(null);
+    setEditingProject(project);
+    setProjectModalOpen(true);
   };
 
   return (
@@ -1138,7 +1226,7 @@ export default function App() {
                   {t('isolatedTeams')} ({teams.length})
                 </span>
                 <button
-                  onClick={() => setShowCreateTeam(true)}
+                  onClick={openTeamCreator}
                   className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-indigo-600 hover:bg-indigo-50 dark:text-indigo-400 dark:hover:bg-indigo-950/60"
                 >
                   <Plus className="h-3 w-3" />
@@ -1150,6 +1238,8 @@ export default function App() {
                 {teams.map((tm) => {
                   const active = tm.id === selectedTeamId;
                   const expanded = expandedTeamId === tm.id;
+                  const actionMenuOpen =
+                    navActionMenu?.type === 'team' && navActionMenu.id === tm.id;
                   return (
                     <div key={tm.id}>
                       <div
@@ -1182,6 +1272,57 @@ export default function App() {
                           <span className="font-mono text-[10px] opacity-60">
                             {tm.agent_count ?? 0}
                           </span>
+                          <div className="relative" data-nav-menu>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNavActionMenu((prev) =>
+                                  prev?.type === 'team' && prev.id === tm.id
+                                    ? null
+                                    : { type: 'team', id: tm.id },
+                                )
+                              }
+                              title={t('moreActions')}
+                              aria-label={t('moreActions')}
+                              aria-haspopup="menu"
+                              aria-expanded={actionMenuOpen}
+                              className={`inline-flex h-5 w-5 items-center justify-center rounded-md transition ${
+                                actionMenuOpen
+                                  ? 'bg-white text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                                  : 'text-slate-400 hover:bg-white hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300'
+                              }`}
+                            >
+                              <MoreHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                            {actionMenuOpen && (
+                              <div
+                                role="menu"
+                                className="absolute right-0 top-full z-50 mt-1 w-36 overflow-hidden rounded-xl border border-transparent bg-white p-1 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.3)] dark:bg-slate-900"
+                              >
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => openTeamEditor(tm)}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                                >
+                                  <Pencil className="h-3 w-3" />
+                                  {t('editTeam')}
+                                </button>
+                                <button
+                                  type="button"
+                                  role="menuitem"
+                                  onClick={() => {
+                                    setNavActionMenu(null);
+                                    void handleTeamDeleted(tm);
+                                  }}
+                                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-rose-600 transition hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40"
+                                >
+                                  <Trash2 className="h-3 w-3" />
+                                  {t('teamDelete')}
+                                </button>
+                              </div>
+                            )}
+                          </div>
                           <button
                             type="button"
                             onClick={() => toggleTeamMenu(tm.id)}
@@ -1231,37 +1372,121 @@ export default function App() {
                             const rowGroups = chatGroups.filter((g) =>
                               g.member_agent_ids.some((id) => rowAgentIds.has(id)),
                             );
+                            const projectMenuOpen =
+                              navActionMenu?.type === 'project' &&
+                              navActionMenu.id === project.id;
+                            const projectDeletable =
+                              projects.length > 1 &&
+                              (project.agent_count ?? 0) === 0 &&
+                              (project.message_count ?? 0) === 0;
                             return (
                               <div key={project.id}>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    if (projectActive) {
-                                      setFeedExpanded((v) => !v);
-                                    } else {
-                                      openProjectChat(project);
-                                    }
-                                  }}
-                                  title={project.key}
-                                  className={projectNavItemClass(projectActive)}
-                                >
-                                  <span className="flex min-w-0 items-center gap-2">
-                                    <FolderKanban className="h-3.5 w-3.5 shrink-0" />
-                                    <span className="truncate">{project.name}</span>
-                                  </span>
-                                  <span className="flex items-center gap-1.5">
-                                    <span className="font-mono text-[10px] opacity-70">
-                                      {project.agent_count ?? 0}
+                                <div className="flex items-center gap-0.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      if (projectActive) {
+                                        setFeedExpanded((v) => !v);
+                                      } else {
+                                        openProjectChat(project);
+                                      }
+                                    }}
+                                    title={project.key}
+                                    className={`${projectNavItemClass(projectActive)} min-w-0 flex-1`}
+                                  >
+                                    <span className="flex min-w-0 items-center gap-2">
+                                      <FolderKanban className="h-3.5 w-3.5 shrink-0" />
+                                      <span className="truncate">{project.name}</span>
                                     </span>
-                                    {projectActive && (
+                                    <span className="flex items-center gap-1.5">
+                                      <span className="font-mono text-[10px] opacity-70">
+                                        {project.agent_count ?? 0}
+                                      </span>
+                                    </span>
+                                  </button>
+                                  <div className="relative shrink-0" data-nav-menu>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setNavActionMenu((prev) =>
+                                          prev?.type === 'project' &&
+                                          prev.id === project.id
+                                            ? null
+                                            : { type: 'project', id: project.id },
+                                        )
+                                      }
+                                      title={t('moreActions')}
+                                      aria-label={t('moreActions')}
+                                      aria-haspopup="menu"
+                                      aria-expanded={projectMenuOpen}
+                                      className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition ${
+                                        projectMenuOpen
+                                          ? 'bg-white text-slate-700 dark:bg-slate-700 dark:text-slate-200'
+                                          : 'text-slate-400 hover:bg-white hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300'
+                                      }`}
+                                    >
+                                      <MoreHorizontal className="h-3.5 w-3.5" />
+                                    </button>
+                                    {projectMenuOpen && (
+                                      <div
+                                        role="menu"
+                                        className="absolute right-0 top-full z-50 mt-1 w-40 overflow-hidden rounded-xl border border-transparent bg-white p-1 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.3)] dark:bg-slate-900"
+                                      >
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          onClick={() => openProjectEditor(project)}
+                                          className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] text-slate-600 transition hover:bg-slate-50 dark:text-slate-300 dark:hover:bg-slate-800"
+                                        >
+                                          <Pencil className="h-3 w-3" />
+                                          {t('editProject')}
+                                        </button>
+                                        <button
+                                          type="button"
+                                          role="menuitem"
+                                          disabled={!projectDeletable}
+                                          title={
+                                            projectDeletable
+                                              ? undefined
+                                              : t('projectDeleteBlocked')
+                                          }
+                                          onClick={() => {
+                                            setNavActionMenu(null);
+                                            void confirmDeleteProject(project);
+                                          }}
+                                          className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[11px] transition ${
+                                            projectDeletable
+                                              ? 'text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-950/40'
+                                              : 'cursor-not-allowed text-slate-300 dark:text-slate-600'
+                                          }`}
+                                        >
+                                          <Trash2 className="h-3 w-3" />
+                                          {t('projectDelete')}
+                                        </button>
+                                      </div>
+                                    )}
+                                  </div>
+                                  {projectActive && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setFeedExpanded((v) => !v)}
+                                      title={
+                                        feedExpanded ? t('projectCollapse') : t('projectExpand')
+                                      }
+                                      aria-label={
+                                        feedExpanded ? t('projectCollapse') : t('projectExpand')
+                                      }
+                                      aria-expanded={feedExpanded}
+                                      className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition hover:bg-white hover:text-slate-600 dark:text-slate-500 dark:hover:bg-slate-700 dark:hover:text-slate-300"
+                                    >
                                       <ChevronDown
                                         className={`h-3 w-3 transition-transform ${
                                           feedExpanded ? 'rotate-180' : ''
                                         }`}
                                       />
-                                    )}
-                                  </span>
-                                </button>
+                                    </button>
+                                  )}
+                                </div>
 
                                 <Collapsible
                                   open={projectActive && feedExpanded}
@@ -1897,7 +2122,7 @@ export default function App() {
               <div className="rounded-2xl border border-dashed border-transparent bg-white p-8 text-center md:p-14 dark:border-transparent dark:bg-slate-900">
                 <p className="text-sm text-slate-600 dark:text-slate-400">{t('noTeamsYet')}</p>
                 <button
-                  onClick={() => setShowCreateTeam(true)}
+                  onClick={openTeamCreator}
                   className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
                 >
                   <Plus className="h-4 w-4" />
@@ -1987,57 +2212,16 @@ export default function App() {
         />
       )}
 
-      {/* Create Team Modal */}
-      {showCreateTeam && (
-        <div className="mobile-sheet-overlay fixed inset-0 z-50 m-0 flex items-end justify-center bg-slate-900/60 p-0 backdrop-blur-xs sm:items-center sm:p-4">
-          <form
-            onSubmit={handleCreateTeam}
-            className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl border border-transparent bg-white p-5 shadow-[0_16px_44px_-20px_rgba(0,0,0,0.24)] space-y-4 sm:rounded-2xl sm:p-6 dark:border-transparent dark:bg-slate-900"
-          >
-            <h3 className="text-base font-semibold text-slate-900 dark:text-slate-50">
-              {t('createTeamTitle')}
-            </h3>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('teamNameLabel')}
-              </label>
-              <input
-                required
-                value={newTeamName}
-                onChange={(e) => setNewTeamName(e.target.value)}
-                placeholder={t('teamNamePlaceholder')}
-                className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-xs font-medium text-slate-700 dark:text-slate-300">
-                {t('teamDescLabel')}
-              </label>
-              <textarea
-                rows={2}
-                value={newTeamDesc}
-                onChange={(e) => setNewTeamDesc(e.target.value)}
-                placeholder={t('teamDescPlaceholder')}
-                className="w-full rounded-xl border border-transparent bg-white px-3.5 py-2 text-xs outline-none focus:border-transparent dark:border-transparent dark:bg-slate-800 dark:text-slate-100"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
-                onClick={() => setShowCreateTeam(false)}
-                className="rounded-xl px-3.5 py-2 text-xs text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-800"
-              >
-                {t('cancel')}
-              </button>
-              <button
-                type="submit"
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
-              >
-                {t('createTeamBtn')}
-              </button>
-            </div>
-          </form>
-        </div>
+      {teamModalOpen && (
+        <TeamModal
+          key={editingTeam?.id || 'new-team'}
+          team={editingTeam}
+          onClose={() => {
+            setTeamModalOpen(false);
+            setEditingTeam(null);
+          }}
+          onSaved={handleTeamSaved}
+        />
       )}
 
       {/* Token Config Modal */}

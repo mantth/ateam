@@ -89,6 +89,23 @@ func (s *Store) GetTeam(ctx context.Context, id string) (*domain.Team, error) {
 	return &t, nil
 }
 
+func (s *Store) UpdateTeam(ctx context.Context, t *domain.Team) error {
+	res := s.db.WithContext(ctx).Model(&TeamModel{}).
+		Where("id = ?", t.ID).
+		Updates(map[string]any{
+			"name":        t.Name,
+			"description": t.Description,
+			"updated_at":  t.UpdatedAt.UTC(),
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) DeleteTeam(ctx context.Context, id string) error {
 	res := s.db.WithContext(ctx).Where("id = ?", id).Delete(&TeamModel{})
 	if res.Error != nil {
