@@ -490,10 +490,19 @@ func (a *ACPAdapter) acquireSession(
 
 	var systemPromptVal any
 	if initResp.AgentCapabilities.SupportsSystemPrompt() {
-		systemPromptVal = fmt.Sprintf(
-			"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply publicly to a chatroom message, call send_message with target_type=team and parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
-			req.Agent.Name, req.Agent.Role,
-		)
+		// ACP v1 schema requires systemPrompt as an object {mode, content[]},
+		// not a plain string; strict agents (e.g. @agentclientprotocol/sdk)
+		// reject strings with -32602 Invalid params.
+		systemPromptVal = map[string]any{
+			"mode": "append",
+			"content": []map[string]any{{
+				"type": "text",
+				"text": fmt.Sprintf(
+					"You are %s (role: %s) collaborating inside ATeam. Use your ATeam MCP tools (send_message, upload_file, ack_message) to coordinate with teammates. To reply publicly to a chatroom message, call send_message with target_type=team and parent_id set to that message; use target_type=human only for an intentionally private reply to the Human Commander. In team/group conversations, use delivery_policy=mentioned with mention_agent_ids for agents who must act, none for share-only updates, and all only for intentional broadcasts.",
+					req.Agent.Name, req.Agent.Role,
+				),
+			}},
+		}
 	}
 
 	// 2. session/load (if resuming & supported) or session/new

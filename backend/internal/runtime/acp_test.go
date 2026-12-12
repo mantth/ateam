@@ -2,10 +2,14 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 
+	"github.com/mantth/go-acp/acp"
 	"github.com/songsong/ateam/backend/internal/domain"
 )
 
@@ -38,7 +42,13 @@ for raw in sys.stdin:
     elif method == "session/new":
         mcps = params.get("mcpServers") or []
         has_mcp = len(mcps) == 1 and mcps[0].get("type") == "http" and mcps[0].get("url") == "http://127.0.0.1:19999/mcp"
-        has_sp = bool(params.get("systemPrompt"))
+        # emulate strict schema validation: required keys must be present even when empty
+        if has_mcp and not (isinstance(mcps[0].get("headers"), list)):
+            print(json.dumps({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "Invalid params", "data": {"mcpServers": {"0": {"headers": {"_errors": ["expected array, received undefined"]}}}}}}), flush=True)
+            continue
+        sp = params.get("systemPrompt")
+        # ACP v1: systemPrompt must be an object {mode, content[]} when present
+        has_sp = bool(sp) and isinstance(sp, dict) and sp.get("mode") == "append" and isinstance(sp.get("content"), list) and any(c.get("type") == "text" for c in sp["content"])
         sid = "sess_acp_ok" if (has_mcp and has_sp) else "sess_acp_mismatch"
         print(json.dumps({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid}}), flush=True)
     elif method == "session/prompt":
@@ -132,7 +142,7 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 			ID:         "agt_acp",
 			TeamID:     "team_1",
 			Name:       "acp-worker",
-			BinaryPath: "python3",
+			BinaryPath: acpMockAgentPython(),
 		},
 		DeliveryID:   "dlv_acp",
 		Prompt:       "fix bug #42",
@@ -237,7 +247,19 @@ func TestACPAdapterFullProtocolFlow(t *testing.T) {
 }
 
 func TestBuildACPMCPServersStdioFallback(t *testing.T) {
-	t.Setenv("ATEAM_CLI_BIN", "/bin/sh")
+	// Use an interpreter that exists on every platform so the stdio fallback
+	// path is exercised on Windows too (/bin/sh does not exist there).
+	binary := "/bin/sh"
+	if runtime.GOOS == "windows" {
+		binary = os.Getenv("ComSpec")
+		if binary == "" {
+			binary = `C:\Windows\System32\cmd.exe`
+		}
+	}
+	if _, err := os.Stat(binary); err != nil {
+		t.Skipf("skipping: shell binary %q not available", binary)
+	}
+	t.Setenv("ATEAM_CLI_BIN", binary)
 	req := RunRequest{
 		Agent:        domain.Agent{Name: "stdio-agent"},
 		ServerURL:    "http://127.0.0.1:18080",
@@ -251,7 +273,54 @@ func TestBuildACPMCPServersStdioFallback(t *testing.T) {
 	if servers[0].Type != "" {
 		t.Fatalf("McpServerStdio must not include 'type' field per ACP v1 schema, got %q", servers[0].Type)
 	}
-	if servers[0].Command != "/bin/sh" {
+	if servers[0].Command != binary {
 		t.Fatalf("unexpected command: %v", servers[0].Command)
 	}
+	// Regression guard: go-acp < v0.1.2 serialized MCPServer with omitempty,
+	// dropping required keys (args/env for stdio, headers for http) and causing
+	// strict agents to reject session/new with -32602 Invalid params.
+	verifyMCPServerRequiredKeys(t, servers[0])
+
+	httpServers := buildACPMCPServers(req, true)
+	if len(httpServers) != 1 {
+		t.Fatalf("expected 1 http MCP server, got %d", len(httpServers))
+	}
+	verifyMCPServerRequiredKeys(t, httpServers[0])
+}
+
+// verifyMCPServerRequiredKeys asserts that the wire encoding of an MCP server
+// entry always contains the keys required by the ACP v1 schema discriminated
+// union, even when collections are empty: stdio needs name/command/args/env,
+// http/sse needs type/name/url/headers.
+func verifyMCPServerRequiredKeys(t *testing.T, server acp.MCPServer) {
+	t.Helper()
+	data, err := json.Marshal(server)
+	if err != nil {
+		t.Fatalf("failed to marshal MCPServer: %v", err)
+	}
+	var entry map[string]json.RawMessage
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("failed to unmarshal marshaled MCPServer: %v", err)
+	}
+	required := []string{"name"}
+	if server.Type == "http" || server.Type == "sse" {
+		required = append(required, "type", "url", "headers")
+	} else {
+		required = append(required, "command", "args", "env")
+	}
+	for _, key := range required {
+		if _, ok := entry[key]; !ok {
+			t.Fatalf("marshaled MCPServer %s is missing required key %q (wire: %s); strict agents reject this with -32602", server.Name, key, data)
+		}
+	}
+}
+
+// acpMockAgentPython returns a python interpreter binary available on this
+// machine ("python3" on unix, "python" on Windows where python3 is usually
+// only a Store alias stub).
+func acpMockAgentPython() string {
+	if runtime.GOOS == "windows" {
+		return "python"
+	}
+	return "python3"
 }
